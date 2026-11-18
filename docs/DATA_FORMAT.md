@@ -304,8 +304,10 @@ proposal3 与 manifest3 的执行分支为 `project_trash@1`、execution6。`bef
 
 ## 直接写入接受证据（AG-144，分阶段实施）
 
-2026-11-18 用户将既有新增、追加和更新列为免业务预览范围，删除/分类/工作流和管理授权保留原合同。完整方案及范围见 [AG-144 计划](AI_AGENT_DIRECT_WRITE_PLAN.md)。A 阶段仅提供 `agent_direct_contract` 的纯契约校验，未改 ProposalStore 的 1～3 载入范围、HTTP 默认值、22 工具声明、凭据配置或真实数据。proposal4/manifest4/direct execution9 尚待执行器接入，不是当前可写格式；当前运行器遇该未来版本仍零写受阻。
+2026-11-18 用户将既有新增、追加和更新列为免业务预览范围，删除/分类/工作流和管理授权保留原合同。完整方案及范围见 [AG-144 计划](AI_AGENT_DIRECT_WRITE_PLAN.md)。A 阶段提供 `agent_direct_contract` 的纯契约校验；B 阶段已在唯一 ProposalStore 接入 proposal4/manifest4/direct execution9 的内部 Markdown 接点。公开 prepare 默认值和 22 工具仍未切换，图/附件/项目的 v4 尚不受理。凭据格式与真实用户配置未改变；未来版本和未知处理器仍零写受阻。
 
-拟采用 proposal4 / `sha256-json-v4`、`execution_mode=direct`，不含 previewed_version/preview_digest/approval/confirmation/user_confirmed/preview_ticket，即使这些伪事实为空也拒绝。规范候选、原内容/版本、原依赖、授权版本、访问目标、请求及提案身份、来源说明、计划/摘要及旧请求兼容选项由 audit_snapshot 绑定。请求哈希先补有效默认 mode：省略 mode 与显式 direct 等价，内容/base_revision/source_note/兼容确认选项改变产生不同哈希；显式 review 不得冒认 direct 原回执。旧请求哈希不据此重算。
+新内部接点采用 proposal4 / `sha256-json-v4`、`execution_mode=direct`，不含 previewed_version/preview_digest/approval/confirmation/user_confirmed/preview_ticket，即使这些伪事实为空也拒绝。规范候选、原内容/版本、原依赖、授权版本、访问目标、请求及提案身份、来源说明、计划/摘要及旧请求兼容选项由 audit_snapshot 绑定。请求哈希先补有效默认 mode：省略 mode 与显式 direct 等价，内容/base_revision/source_note/兼容确认选项改变产生不同哈希；显式 review 不得冒认 direct 原回执。旧请求哈希不据此重算。
 
 接受证据 schema1、`evidence_kind=service_acceptance`、政策 `direct-create-append-update@1`，actor 绑定服务端 client_id 与 client_version，accepted_at 必须 UTC。audit_digest 使用原规范 JSON 指纹算法，对完整绑定快照及接受证据（不含摘要自身）共同计算，来源说明、兼容选项、接受时间、身份、依赖或计划变化都必须使原证据校验失败。该证据不是权限授予、预览或人类批准，也不证明文件已发布；领域校验、当前权限/CAS 和磁盘执行证明仍由后续同一 ProposalStore/Prepared 接点负责。
+
+B 阶段 Markdown manifest4 原子包含 UTF-8 before/after 原字节字符串（创建 before 为 null）、固定目标、摘要、历史版本和受理时间，再调用原 PreparedMarkdownWrite。仅 recorded 无 manifest 不因 GET、管理查看或启动恢复发布；同请求显式重试须重验授权/依赖/CAS。manifest 已落后恢复同一计划，history 后正文发布前仍复验；after 加原 history 证明后仅补原回执。create applying 缺目标、第三方字节、未知版本或缺历史均保留。receipt→proposal→manifest 的断点不更换原 ID/时间/回执。v4 完整内容和接受依据不参与旧 30 天清理；管理查看返回 execution_record，不生成预览票据或批准事实。

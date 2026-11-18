@@ -28,7 +28,7 @@ from .paths import (
 
 
 APP_DIR = Path(__file__).resolve().parent.parent
-APP_VERSION = "2026.11.10.8"
+APP_VERSION = "2026.11.18.1"
 MAX_JSON_BODY_BYTES = 15_000_000
 
 

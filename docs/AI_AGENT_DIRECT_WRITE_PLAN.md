@@ -33,7 +33,7 @@
 | 阶段 | 精确范围 | 当前状态 |
 | --- | --- | --- |
 | A | 直接操作白名单、服务接受证据严格校验、旧格式拒写保护 | 已完成 |
-| B | 唯一 ProposalStore 的 v4/manifest4/Markdown Prepared 和恢复 | 待开始 |
+| B | 唯一 ProposalStore 的 v4/manifest4/Markdown Prepared 和恢复 | 已完成 |
 | C | 图、附件、项目执行版本化与原计划/回执恢复 | 待开始 |
 | D | 默认入口、工具规则、提案/设置 UI、文档、全家族门禁 | 待开始 |
 

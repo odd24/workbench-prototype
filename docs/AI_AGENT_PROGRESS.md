@@ -1904,3 +1904,17 @@ AG-142 的独立检查已验证 App Server 只配置 `workbench_ag142` 时可以
 - 服务接受证据绑定当前 client_id/client_version、完整规范内容/原内容/原依赖/计划、来源说明、兼容选项及 UTC 接受时间，不含伪预览/确认/批准。新增规范内容、来源、依赖、计划、时间和身份篡改回归，拒绝未来版本/政策、非有限 JSON 及不支持的新操作；真实文件往返证明字段换行保留。它只是记录契约，不能替代领域授权和磁盘发布证明。
 - `python -m unittest -v test_agent_direct_contract` 7 项通过；`python -m unittest -q test_agent_execution test_agent_proposals` 27 项通过；两个新增 Python 编译及差异检查通过。实际旧 store 对未来 v4 零写受阻，旧 draft 保持原格式、未预览、未发布。A 阶段未接管 HTTP、22 工具或公开 capabilities，未改凭据配置/旧确认字段或生产保存链路。
 - 实际文件为新契约模块及测试、独立计划、AGENTS、本台账、数据格式及旧本机方案的政策交接说明。监督接受保持 22 工具/prepare 正常入口、白名单默认 direct、其余 review 和旧最小确认分支；不需一次性配置或重新授权。A 阶段可独立回滚，AG-144 继续进行中，后续直接推进 B 的唯一 store/Markdown 与恢复，不等阶段性再次确认。
+
+### AG-144 B 阶段开工（2026-11-18）
+
+- A 阶段提交 `c77c350` 已获监督接受。B 仅接入同一 ProposalStore 的 v4 记录、manifest4/direct execution9 和四类 Markdown Prepared/CAS/history/恢复，先提供内部 service 接点验证，不提前改变公开 22 工具或默认 prepare 行为；图/附件/项目由 C 接续，D 才统一开放用户默认入口及 UI。
+- 新 Markdown manifest 原子持久完整 UTF-8 前后原字节、固定目标和执行计划，再执行同域 Prepared；不靠内存去重、伪预览或缺失快照推定成功。已发布只补原回执，未发布复验当前授权/依赖/基础版本，未知/第三方盘态保留。v4 内容/接受依据不参与旧 30 天正文清理，以保留用户要求的完整提案记录。
+- 预计修改 direct 执行模块、AgentService/ProposalStore 的分支与只读查询/清理/接受盘态入口、HTTP APP_VERSION、direct 回归与相关旧测试、本计划/台账/数据格式。计划运行四类三操作、幂等/并发/越权/CAS、各持久阶段中断/恢复/回执、旧格式/未知格式混合预检零写及既有执行/提案/管理专项、语法和差异检查。仅临时数据，生产缺陷另登记；AG-144 保持进行中。
+
+### AG-144 B 阶段通过与 C 交接（2026-11-18）
+
+- 唯一 ProposalStore 接入 proposal4/sha256-json-v4、manifest4/execution9 的 Markdown 内部入口；原 Prepared/CAS/history 复用，旧1～3及execution1～8保持。manifest 原子包含完整UTF-8前后字节，未受理记录不因查询发布；未知/第三方/缺history、create applying缺目标拒重建。已发布凭after及必要history仅补原回执，history后仍复验当前授权/依赖。完整v4记录不参与旧30天清理。
+- 实际文件：新增 `workbench/agent_direct_execution.py`、`test_agent_direct_execution.py`，调整 `agent_execution.py` 共享Markdown纯计划/依赖、`agent_proposals.py`、`agent_service.py`、`agent_proposal_management.py`，测试未来schema改为5；`http_api.py` APP_VERSION升至2026.11.18.1；同步独立方案、数据格式和本台账。无JS/CSS修改，不改缓存；公开prepare和22工具仍旧默认，C/D完成前不称用户全范围可用。
+- 自动检查：`python -m unittest -q test_agent_direct_execution test_agent_direct_contract test_agent_execution test_agent_proposals test_agent_proposal_management test_agent_recovery` 62项/146.032s全部通过；终版direct专项13项/59.115s通过，所有9个本阶段Python文件编译通过，diff检查通过。覆盖12对操作重载、幂等/并发/CAS、权限撤销、管理记录只读和未初始化HTTP零初始化；真实os._exit覆盖11个持久阶段，普通异常覆盖恢复中proposal已完成及manifest最终写失败。
+- 监督只读审查指出并已修复：管理摘要字段误插未初始化报告分支、recover收尾异常把已带原回执的committed降为recovery_required。前者被既有HTTP测试捕获；后者新增真实异常回归，保留已证明完成状态并补原manifest，不删除回执。另修正新局部导入遮蔽旧validate_manifest，旧review专项通过。初轮失败属于实现过程，以上为修复后实际结果。
+- 决定 `AG-144-DEC-001`：B只发布内部Markdown接点，接受证据不代表人类预览/批准；管理查看返回完整execution_record，不造票据。B可独立验证回滚，AG-144仍进行中；C继续图、附件、项目的新版本处理器，附件长copy/hash保持锁外和短锁重验，独立项目访问批准不变。未操作真实数据/私人配置，未启动模型turn。

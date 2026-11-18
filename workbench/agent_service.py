@@ -67,6 +67,48 @@ class AgentService:
         from .agent_uploads import UploadStore
         self.uploads = UploadStore(repository, security)
 
+    def write_direct(self, client, request):
+        """Internal AG-144 entry; public defaults are enabled after all families."""
+        from .agent_management import credential_lock
+        from .agent_direct_contract import direct_request_hash
+        from .agent_direct_execution import create_record, existing_request, commit, MARKDOWN_KINDS
+        with self.repository.write_lock, credential_lock(self.security.config_dir):
+            try:
+                direct_request_hash(request)
+            except (ValueError, TypeError):
+                raise AgentError('invalid_request', '直接请求的范围、模式或字段无效', 400) from None
+            if request['kind'] not in MARKDOWN_KINDS:
+                raise AgentError('unsupported_handler', '该直接处理器尚未开放', 503)
+            current = self.security.clients().get(client['client_id'])
+            if not current or not current.get('enabled') or current['client_id'] in self.security.manager().blocked_clients():
+                raise AgentError('authorization_revoked', '当前客户端授权不可用', 409)
+            for scope in ('read', 'propose', 'commit'):
+                require_scope(current, scope)
+            self.store.preflight()
+            proposal = existing_request(self.store, current, request)
+            if proposal and proposal['schema_version'] != 4:
+                return {**self.store.public(proposal), 'execution_mode': 'review', 'legacy_review': True,
+                        'result': proposal.get('receipt')}
+            if proposal and proposal['state'] in {'committed', 'cancelled'}:
+                return self.store.public(proposal)
+            if proposal and (self.store.operations / f"{proposal['proposal_id']}-{proposal['version']}" / 'manifest.json').exists():
+                self.store.recover()
+                proposal = self.store._load(proposal['proposal_id'], expire=False)
+                if proposal['state'] in {'committed', 'cancelled'}:
+                    return self.store.public(proposal)
+                raise AgentError('recovery_required', '原直接执行尚未确认，请查询该提案，不要重新创建', 503,
+                                 details={'proposal_id': proposal['proposal_id']})
+            self.store.guard_writes()
+            if proposal is None:
+                content, base = self.normalize_content(current, request['kind'], request['operation'], request['content'],
+                                                       request.get('target_id'), request.get('base_revision'))
+                proposal = create_record(self.store, current, request, content, base,
+                                         self.execution_dependencies(current, request['kind'], content))
+            self.store._current_authorization(proposal)
+            prepared = self.prepare_submission(current, proposal)
+            commit(self.store, proposal, prepared)
+            return self.store.public(self.store._load(proposal['proposal_id'], expire=False))
+
     def list_file_grants(self, client):
         from .agent_files import authorized_files, public_info
         from .agent_file_handles import SUPPORTED
@@ -550,6 +592,8 @@ class AgentService:
         if set(payload) - {"expected_version", "content", "base_revision"}:
             raise AgentError("unknown_field", "修改提案包含不支持的字段")
         proposal = self.store.owned(client, proposal_id)
+        if proposal['schema_version'] == 4:
+            raise AgentError('direct_record', '直接执行记录不可修订，请查询原结果', 409)
         self._enforce_confirmation_policy(client, proposal)
         self.store.editable(proposal, payload.get("expected_version"))
         revision = payload.get("base_revision", proposal["base_revision"])
@@ -651,6 +695,8 @@ class AgentService:
         require_scope(client, "read")
         self.store.recover()
         proposal = self.store.owned(client, proposal_id)
+        if proposal['schema_version'] == 4:
+            self.store.preflight()
         self._enforce_confirmation_policy(client, proposal)
         result = self.store.public(proposal)
         if proposal["state"] == "committed" and proposal["kind"] not in {"project", "category","workflow"}:
@@ -696,6 +742,8 @@ class AgentService:
         return self.store.cancel(proposal, payload.get("expected_version"))
 
     def _enforce_confirmation_policy(self, client, proposal):
+        if proposal['schema_version'] == 4:
+            return
         if client_confirmation_mode(client) == "local_web" and proposal.get("confirmation_mode", "agent_attested") != "local_web" and proposal["state"] in {"draft", "previewed", "conflicted"}:
             schema = 3 if proposal["schema_version"] == 3 else 2
             proposal.update(schema_version=schema, digest_algorithm=f"sha256-json-v{schema}", confirmation_mode="local_web", approval=None,
@@ -709,6 +757,8 @@ class AgentService:
         require_scope(client, "commit")
         with self.repository.write_lock:
             proposal = self.store.owned(client, proposal_id)
+        if proposal['schema_version'] == 4:
+            raise AgentError('direct_record', '直接请求无需再次提交，请查询原结果', 409)
         if proposal['kind'] == 'attachment':
             from .agent_attachment_execution import AttachmentExecution
             return AttachmentExecution(self).commit(client, proposal_id, payload)
@@ -767,7 +817,7 @@ class AgentService:
             from .agent_attachments import AttachmentService
             return AttachmentService(self).prepare_submission(client, proposal)
         saved = proposal["normalized_content"]
-        if proposal["schema_version"] == 3:
+        if proposal["schema_version"] in (3, 4):
             if authorization_revision(client) != proposal["authorization_revision"]:
                 raise AgentError("authorization_changed", "授权版本已变化，请修订并重新完整预览", 409)
             if self.execution_dependencies(client, proposal["kind"], saved) != proposal["dependencies"]:

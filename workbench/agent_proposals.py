@@ -94,10 +94,17 @@ class ProposalStore:
             value = read_json(path)
         except (ValueError, FileNotFoundError, TypeError):
             raise AgentError("not_found", "提案不存在或不可访问", 404)
-        if not isinstance(value, dict) or type(value.get("schema_version")) is not int or value.get("schema_version") not in (1, 2, 3) or value.get("workspace_id") != self.workspace_id:
+        if not isinstance(value, dict) or type(value.get("schema_version")) is not int or value.get("schema_version") not in (1, 2, 3, 4) or value.get("workspace_id") != self.workspace_id:
             raise AgentError("unsupported_schema", "提案格式或工作空间不受支持", 503)
         if value.get("proposal_id") != proposal_id:
             raise AgentError("invalid_manifest", "提案文件与内部身份不一致", 503)
+        if value['schema_version'] == 4:
+            from .agent_direct_execution import validate_record
+            try:
+                validate_record(value)
+            except (ValueError, KeyError, TypeError):
+                raise AgentError('unsupported_schema', '直接记录契约损坏或处理器不受支持', 503) from None
+            return value
         if value["schema_version"] == 2 and (value.get("digest_algorithm") != "sha256-json-v2" or value.get("confirmation_mode") not in {"agent_attested", "local_web"}):
             raise AgentError("unsupported_schema", "提案摘要或确认策略不受支持", 503)
         if value["schema_version"] == 1 and value.get("kind") not in {"issue", "document"}:
@@ -149,7 +156,10 @@ class ProposalStore:
         hidden = {"request_hash", "base_content", "delete_binding", "project_sort_details", "category_local_details", "workflow_local_details"}
         if proposal['kind'] in {'category','workflow'} and proposal['state'] == 'committed':
             hidden.add('normalized_content')
-        return {key: value for key, value in proposal.items() if key not in hidden}
+        result = {key: value for key, value in proposal.items() if key not in hidden}
+        if proposal['schema_version'] == 4:
+            result.update(review_state='not_requested', result=proposal.get('receipt'))
+        return result
 
     def find_request(self, client, request):
         for path in self.proposals.glob("*.json"):
@@ -249,6 +259,8 @@ class ProposalStore:
         return self.public(proposal)
 
     def revise(self, proposal, expected_version, content, base_revision, base_content, *, client=None, dependencies=None, graph_warnings=None, delete_binding=None, project_sort_details=None, category_local_details=None, workflow_local_details=None):
+        if proposal['schema_version'] == 4:
+            raise AgentError('direct_record', '直接执行记录不可改写，请查询原结果', 409)
         self.preflight()
         self.editable(proposal, expected_version)
         proposal.update(approval=None, version=proposal["version"] + 1, state="draft", normalized_content=content,
@@ -364,6 +376,8 @@ class ProposalStore:
         return {**preview, "preview_digest": preview_digest, "expires_at": proposal["expires_at"], "changes": changes, "body_diff": diff}
 
     def preview(self, proposal):
+        if proposal['schema_version'] == 4:
+            raise AgentError('direct_record', '该记录为直接执行请求，请查询原执行状态和回执', 409)
         self.preflight()
         self.editable(proposal, proposal["version"])
         result = self.preview_result(proposal)
@@ -373,6 +387,16 @@ class ProposalStore:
 
     def cancel(self, proposal, version):
         self.preflight()
+        if proposal['schema_version'] == 4:
+            if type(version) is not int or proposal['version'] != version:
+                raise AgentError('version_conflict', '直接记录版本不一致', 409)
+            if proposal['state'] == 'cancelled':
+                return self.public(proposal)
+            if proposal['state'] not in {'recorded', 'conflicted'} or any(self.operations.glob(f"{proposal['proposal_id']}-*/manifest.json")):
+                raise AgentError('invalid_state', '已受理的直接执行不能取消，请查询原结果', 409)
+            proposal.update(state='cancelled', finished_at=stamp())
+            self._save(proposal)
+            return self.public(proposal)
         if proposal["state"] == "cancelled" and proposal["version"] == version:
             return self.public(proposal)
         self.editable(proposal, version)
@@ -417,6 +441,8 @@ class ProposalStore:
         manifest["state"] = "committed"
         if manifest["schema_version"] == 3:
             manifest["step_states"] = ['completed'] * 4 if proposal['operation'] == 'delete' or proposal['kind'] in {'project', 'category','workflow'} else dict.fromkeys(manifest["step_states"], "completed") if proposal["kind"] == "attachment" else ["completed", "completed"]
+        elif manifest['schema_version'] == 4:
+            manifest['step_states'] = ['completed'] * len(manifest['step_states'])
         atomic_write_json(self.operations / manifest["operation_id"] / "manifest.json", manifest)
         if proposal['kind'] == 'category':
             from .agent_category_execution import discard_committed_private_plan
@@ -426,6 +452,8 @@ class ProposalStore:
             discard_private(self, manifest)
 
     def check_commit(self, proposal, version, preview_digest, confirmation, *, local_approval=None):
+        if proposal['schema_version'] == 4:
+            raise AgentError('direct_record', '直接请求无需旧确认提交，请查询原结果', 409)
         if proposal["state"] == "committed":
             if type(version) is not int or version != proposal["version"] or preview_digest != proposal["preview_digest"]:
                 raise AgentError("version_conflict", "提交版本与原回执不一致", 409)
@@ -643,13 +671,15 @@ class ProposalStore:
     def _progress(self, manifest, path):
         def checkpoint(stage):
             self.checkpoint(stage)  # An exit here occurs AFTER disk write, BEFORE progress log.
-            if manifest["schema_version"] == 3 and stage in {"history", "target"}:
+            if manifest["schema_version"] in (3, 4) and stage in {"history", "target"}:
                 manifest["step_states"] = ["completed", "applying" if stage == "history" else "completed"]
                 atomic_write_json(path, manifest)
                 self.checkpoint(stage + "_logged")
             if manifest.get('kind') == 'concept_map' and stage == 'history':
                 # History is already durable, but the graph has not published.
                 # Revocation/dependency changes still prevent the JSON write.
+                self._current_authorization(self._load(manifest['proposal_id'], expire=False))
+            elif manifest['schema_version'] == 4 and stage == 'history':
                 self._current_authorization(self._load(manifest['proposal_id'], expire=False))
         return checkpoint
 
@@ -665,6 +695,9 @@ class ProposalStore:
         return path
 
     def _validate_execution(self, manifest, proposal, *, snapshots=False):
+        if proposal['schema_version'] == 4:
+            from .agent_direct_execution import validate_manifest as validate_direct_manifest
+            return validate_direct_manifest(self, manifest, proposal)
         if proposal['kind'] == 'workflow':
             from .agent_workflow_execution import validate_execution
             return validate_execution(self, manifest, proposal, snapshots)
@@ -720,18 +753,28 @@ class ProposalStore:
     def _preflight(self):
         """Read/validate EVERY format before expiry, recovery, cleanup or acceptance writes."""
         for path in self.proposals.glob("*.json"):
-            self._load(path.stem, expire=False)
+            proposal = self._load(path.stem, expire=False)
+            if proposal['schema_version'] == 4 and proposal['state'] in {'committing', 'committed', 'recovery_required'}:
+                manifest = self.operations / f"{proposal['proposal_id']}-{proposal['version']}" / 'manifest.json'
+                if not manifest.exists():
+                    raise AgentError('invalid_manifest', '直接执行缺少原受理证据，保留记录并停止写入', 503)
         for path in self.operations.glob("*/manifest.json"):
             if path.resolve() != path.absolute():
                 raise AgentError("unsafe_state_path", "事务路径无效", 503)
             manifest = read_json(path)
-            if not isinstance(manifest, dict) or type(manifest.get("schema_version")) is not int or manifest["schema_version"] not in (1, 2, 3):
+            if not isinstance(manifest, dict) or type(manifest.get("schema_version")) is not int or manifest["schema_version"] not in (1, 2, 3, 4):
                 raise AgentError("unsupported_schema", "事务版本不受支持，保留原现场", 503)
             proposal = self._load(manifest["proposal_id"], expire=False)
             if manifest["workspace_id"] != self.workspace_id or manifest["operation_id"] != path.parent.name or manifest["version"] != proposal["version"] or manifest["schema_version"] != proposal["schema_version"]:
                 raise AgentError("invalid_manifest", "事务身份与提案不一致", 503)
             if manifest.get("state") not in {"prepared", "applying", "committed", "abandoned", "recovery_required"}:
                 raise AgentError("invalid_manifest", "事务状态无效", 503)
+            if manifest['schema_version'] == 4:
+                self._validate_execution(manifest, proposal, snapshots=True)
+                receipt_path = self.receipts / f"{proposal['proposal_id']}.json"
+                if receipt_path.exists() and read_json(receipt_path) != manifest['receipt'] or proposal['state'] == 'committed' and proposal.get('receipt') != manifest['receipt']:
+                    raise AgentError('invalid_manifest', '直接记录、执行与原回执不一致', 503)
+                continue
             if manifest["schema_version"] in (2, 3) and (manifest.get("digest_algorithm") != f"sha256-json-v{manifest['schema_version']}" or manifest.get("confirmation_mode") not in {"agent_attested", "local_web"} or manifest.get("preview_digest") != proposal.get("preview_digest")):
                 raise AgentError("invalid_manifest", "事务摘要或确认格式无效", 503)
             if manifest["schema_version"] == 3:
@@ -772,6 +815,12 @@ class ProposalStore:
             return client
         if service.execution_dependencies(client, proposal["kind"], proposal["normalized_content"]) != proposal["dependencies"]:
             raise AgentError("dependency_changed", "提案依赖或集合已变化", 409)
+        if proposal['schema_version'] == 4:
+            saved = proposal['normalized_content']
+            content, _ = service.normalize_content(client, proposal['kind'], 'create' if proposal['operation'] == 'create' else 'update',
+                {key: value for key, value in saved.items() if key != 'completed'}, proposal['target_id'], proposal['base_revision'])
+            if content != saved:
+                raise AgentError('configuration_conflict', '当前配置会改变原直接请求', 409)
         return client
 
     def _verify_approval(self, manifest, proposal, *, check_authorization):
@@ -825,13 +874,17 @@ class ProposalStore:
                 if manifest_path.resolve() != manifest_path.absolute():
                     raise ValueError("事务路径无效")
                 manifest = read_json(manifest_path)
-                if manifest.get("schema_version") not in (1, 2, 3) or manifest.get("workspace_id") != self.workspace_id or manifest.get("operation_id") != manifest_path.parent.name or manifest.get("state") not in {"prepared", "applying", "committed", "abandoned", "recovery_required"}:
+                if manifest.get("schema_version") not in (1, 2, 3, 4) or manifest.get("workspace_id") != self.workspace_id or manifest.get("operation_id") != manifest_path.parent.name or manifest.get("state") not in {"prepared", "applying", "committed", "abandoned", "recovery_required"}:
                     raise ValueError("不受支持的事务格式")
                 proposal = self._load(manifest["proposal_id"], expire=False)
                 if manifest["schema_version"] == 2 and (manifest.get("digest_algorithm") != "sha256-json-v2" or manifest.get("confirmation_mode") not in {"agent_attested", "local_web"} or manifest.get("preview_digest") != proposal.get("preview_digest")):
                     raise ValueError("事务确认策略或摘要不一致")
                 if proposal["version"] != manifest["version"] or proposal["schema_version"] != manifest["schema_version"]:
                     raise ValueError("事务提案版本不一致")
+                if manifest['schema_version'] == 4:
+                    from .agent_direct_execution import recover
+                    recover(self, manifest, proposal)
+                    continue
                 if manifest.get("confirmation_mode") == "local_web":
                     self._verify_approval(manifest, proposal, check_authorization=manifest["schema_version"] < 3 and manifest["state"] == "prepared")
                 if manifest["state"] == "abandoned":
@@ -942,8 +995,11 @@ class ProposalStore:
                 self.recovery_errors.append(manifest_path.parent.name)
                 try:
                     proposal = self._load(manifest_path.parent.name.rsplit("-", 1)[0])
-                    proposal["state"] = "recovery_required"
-                    self._save(proposal)
+                    # A proven original receipt survives a later journal-finish error.
+                    # In particular v4 forbids attaching receipts to nonterminal states.
+                    if proposal['state'] != 'committed':
+                        proposal["state"] = "recovery_required"
+                        self._save(proposal)
                 except Exception:
                     pass
             finally:
@@ -1015,12 +1071,12 @@ class ProposalStore:
             raise AgentError("not_unresolved", "该操作已恢复或不存在，无需放弃", 409)
         path = self.operations / operation_id / "manifest.json"
         manifest = read_json(path)
-        if manifest.get("schema_version") not in (1, 2, 3) or manifest.get("workspace_id") != self.workspace_id:
+        if manifest.get("schema_version") not in (1, 2, 3, 4) or manifest.get("workspace_id") != self.workspace_id:
             raise AgentError("unsupported_schema", "不能放弃未知格式的事务，请使用匹配版本核查", 503)
         proposal = self._load(manifest["proposal_id"])
         if manifest["operation_id"] != operation_id or manifest["version"] != proposal["version"]:
             raise AgentError("invalid_manifest", "事务身份不一致，拒绝修改", 503)
-        if manifest["schema_version"] == 3:
+        if manifest["schema_version"] in (3, 4):
             try:
                 if (proposal['operation'] == 'delete' or proposal['kind'] == 'project'):
                     self.preflight()
@@ -1040,6 +1096,8 @@ class ProposalStore:
         now = datetime.now(timezone.utc)
         for path in self.proposals.glob("*.json"):
             proposal = self._load(path.stem)
+            if proposal['schema_version'] == 4:
+                continue  # Direct records retain full accepted content and basis.
             manifests = [read_json(item) for item in self.operations.glob(f"{proposal['proposal_id']}-*/manifest.json")]
             if any(item["state"] not in {"committed", "abandoned"} for item in manifests):
                 continue

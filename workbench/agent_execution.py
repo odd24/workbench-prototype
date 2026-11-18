@@ -45,6 +45,11 @@ def logical_plan(proposal):
     handler = HANDLERS.get((proposal["kind"], proposal["operation"]))
     if handler is None:
         raise AgentError("unsupported_handler", "执行处理器不受支持", 503)
+    return markdown_plan(proposal, handler)
+
+
+def markdown_plan(proposal, handler):
+    """Shared Markdown domain steps; acceptance contracts are versioned separately."""
     content = proposal.get("normalized_content")
     candidate = fingerprint(content) if content is not None else proposal["execution_plan"]["candidate_digest"]
     return {"handler": handler, "kind": proposal["kind"], "operation": proposal["operation"],
@@ -92,6 +97,13 @@ def validate_context(proposal):
         from .agent_attachments import validate_dependencies
         validate_dependencies(proposal)
         return
+    validate_markdown_dependencies(proposal)
+    if proposal.get("execution_plan") != logical_plan(proposal) or proposal.get("plan_digest") != fingerprint(proposal["execution_plan"]):
+        raise ValueError("提案执行计划不一致")
+
+
+def validate_markdown_dependencies(proposal):
+    """Validate the existing Markdown dependency vocabulary without confirmation."""
     dependencies = proposal.get("dependencies")
     if not isinstance(dependencies, dict) or set(dependencies) != {"schema_version", "owner", "statuses", "tags", "references"} or type(dependencies["schema_version"]) is not int or dependencies["schema_version"] != 1:
         raise ValueError("提案依赖格式无效")
@@ -114,8 +126,6 @@ def validate_context(proposal):
                     raise ValueError("引用依赖无效")
             elif not isinstance(member["name"], str) or type(member.get("completed" if key == "statuses" else "exists")) is not bool:
                 raise ValueError("配置依赖无效")
-    if proposal.get("execution_plan") != logical_plan(proposal) or proposal.get("plan_digest") != fingerprint(proposal["execution_plan"]):
-        raise ValueError("提案执行计划不一致")
 
 
 def concrete_plan(manifest, proposal):

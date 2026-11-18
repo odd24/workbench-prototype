@@ -14,7 +14,7 @@ from .agent_security import AgentError, read_json
 from .agent_service import page, service_operation, AgentService
 from .persistence import atomic_write_json
 
-STATES = {"draft", "previewed", "committing", "committed", "conflicted", "cancelled", "expired", "recovery_required"}
+STATES = {"recorded", "draft", "previewed", "committing", "committed", "conflicted", "cancelled", "expired", "recovery_required"}
 
 
 def recovery_status(runtime):
@@ -63,8 +63,10 @@ class ProposalManagement:
         if proposal['kind'] == 'concept_map' and proposal['operation'] != 'delete':
             content = content.get('graph', {})
         result.update(client_name='本机网页' if proposal.get('local_category_origin') or proposal.get('local_workflow_origin') else clients.get(proposal["client_id"], {}).get("name", "已移除客户端"),
-                      title=proposal['access_target']['name'] if proposal['kind'] == 'category' else self._workflow_title(proposal, content) if proposal['kind'] == 'workflow' else content.get("title", proposal.get("receipt", {}).get("title", "正文已清理")),
+                      title=proposal['access_target']['name'] if proposal['kind'] == 'category' else self._workflow_title(proposal, content) if proposal['kind'] == 'workflow' else content.get("title", (proposal.get("receipt") or {}).get("title", "正文已清理")),
                       access_target=proposal["access_target"], receipt=proposal.get("receipt"))
+        if proposal['schema_version'] == 4:
+            result.update(execution_mode='direct', review_state='not_requested', acceptance=proposal['acceptance'])
         return result
 
     @staticmethod
@@ -92,6 +94,9 @@ class ProposalManagement:
     def detail(self, proposal_id):
         proposal = self._require_store()._load(proposal_id)
         clients = self._clients()
+        if proposal['schema_version'] == 4:
+            return {**self._summary(proposal, clients), 'workspace_id': self.workspace_id,
+                    'authorization_available': False, 'recovery_in_progress': proposal['state'] in {'committing', 'recovery_required'}}
         client = clients.get(proposal["client_id"])
         authorized = bool(client and client.get("enabled") and {"read", "propose", "commit"} <= set(client.get("scopes", [])) and proposal_allows(client, proposal, writing=True))
         if authorized:
@@ -120,6 +125,8 @@ class ProposalManagement:
     def preview(self, proposal_id):
         proposal = self._require_store()._load(proposal_id)
         detail = self.detail(proposal_id)
+        if proposal['schema_version'] == 4:
+            return {**detail, 'preview': None, 'execution_record': self.store.public(proposal)}
         if proposal.get("content_cleaned") or "normalized_content" not in proposal:
             return {**detail, "content_cleaned": True, "preview": None}
         # Review is read-only: no automatic submission, cancellation or recovery.

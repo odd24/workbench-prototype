@@ -145,11 +145,11 @@ class DirectContractTests(unittest.TestCase):
 
 
 class DirectLegacyFenceTests(AgentFixture, unittest.TestCase):
-    def test_unintegrated_v4_stops_existing_store_before_recovery_or_business_write(self):
+    def test_future_schema_stops_store_before_recovery_or_business_write(self):
         original = self.service.prepare_proposal(self.client, self.spec())
         path = self.store.proposals / (original['proposal_id'] + '.json')
         value = json.loads(path.read_text(encoding='utf-8'))
-        value.update(schema_version=4, execution_mode='direct')
+        value.update(schema_version=5, execution_mode='direct')
         atomic_write_json(path, value)
         def evidence():
             return {p.relative_to(self.repo.root).as_posix(): p.read_bytes() for p in self.repo.root.rglob('*')

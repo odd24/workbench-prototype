@@ -124,6 +124,7 @@ let lastRecordSignature = '';
 let documents = [];
 let currentDocument = null;
 let documentMode = 'read';
+let documentVisualNeedsRender = false;
 let documentFilters = {categoryQuery:''};
 let documentCategoryFileQueries = {};
 let documentOpenCategories = new Set();
@@ -2693,9 +2694,11 @@ function navigateDocumentOutline(button) {
   heading?.scrollIntoView({behavior:'smooth', block:'start'});
 }
 
-function setDocumentMode(mode) {
+function setDocumentMode(mode, {reset = false} = {}) {
   mode = mode === 'read' ? 'read' : 'visual';
-  if (documentMode === 'visual' && mode !== 'visual') $('#documentBody').value = editorToMarkdown($('#documentVisualEditor'));
+  if (!reset && documentMode === 'visual' && mode === 'read') {
+    $('#documentBody').value = editorToMarkdown($('#documentVisualEditor'));
+  }
   documentMode = mode;
   $('#documentSelectionToolbar').classList.remove('visible');
   $('#documentColorPalette').hidden = true;
@@ -2708,8 +2711,22 @@ function setDocumentMode(mode) {
   $('#documentVisualEditor').style.display = mode === 'visual' ? 'block' : 'none';
   $('#documentBody').style.display = 'none';
   $('#documentFormatToolbar').style.display = mode === 'visual' ? 'flex' : 'none';
-  if (reading) $('#documentReadPane').innerHTML = markdownToHtml($('#documentBody').value || currentDocument?.body || '', false, currentDocument);
+  if (reset) renderLoadedDocumentBody();
+  else if (reading) $('#documentReadPane').innerHTML = markdownToHtml($('#documentBody').value, false, currentDocument);
+  else if (documentVisualNeedsRender) renderLoadedDocumentBody();
   requestAnimationFrame(updateDocumentOutline);
+}
+
+function renderLoadedDocumentBody() {
+  const body = $('#documentBody').value;
+  if (documentMode === 'read') {
+    documentVisualNeedsRender = true;
+    $('#documentVisualEditor').replaceChildren();
+    $('#documentReadPane').innerHTML = markdownToHtml(body, false, currentDocument);
+  } else {
+    renderMarkdownEditor($('#documentVisualEditor'), body, true);
+    documentVisualNeedsRender = false;
+  }
 }
 
 function documentMarkdownContent() {
@@ -2964,7 +2981,6 @@ function openDocument(documentId = '', initialCategory = '', options = {}) {
   $('#documentCategory').value = content.category;
   renderDocumentTagOptions(content.tags || []);
   $('#documentBody').value = content.body;
-  renderMarkdownEditor($('#documentVisualEditor'), content.body || '', true);
   $('#documentCategoryOptions').innerHTML = [...new Set([...(configData?.document_categories || []), ...documents.map(item => item.category).filter(Boolean)])].map(value => `<option value="${escapeHtml(value)}"></option>`).join('');
   $('#deleteDocument').style.display = currentDocument ? '' : 'none';
   $('#exportDocument').style.display = currentDocument ? '' : 'none';
@@ -2973,10 +2989,9 @@ function openDocument(documentId = '', initialCategory = '', options = {}) {
   updateDocumentSaveState(documentSession.dirty ? '' : currentDocument ? '✓ 已保存' : '将保存为本地 Markdown');
   $('#documentDialog').classList.remove('expanded');
   $('#documentDialog').classList.toggle('outline-collapsed', documentOutlineCollapsed);
-  setDocumentMode(currentDocument ? 'read' : 'visual');
+  setDocumentMode(currentDocument ? 'read' : 'visual', {reset:true});
   $('#documentDialog').showModal();
   refreshDocumentBacklinks(currentDocument?.id || '');
-  requestAnimationFrame(updateDocumentOutline);
   if (!currentDocument) setTimeout(() => $('#documentTitle').focus(), 30);
   if (hasRecoveryDraft) notify('已恢复未保存的文档草稿', '草稿尚未写入 Markdown，请检查后手动保存');
 }
@@ -3028,8 +3043,7 @@ async function finishDocumentUpload(operation, result) {
   // used as the current editor payload or declared saved.
   currentDocument = {...currentDocument, attachments:latest.attachments, revision:receipt.revision, file_mtime:latest.file_mtime};
   $('#documentBody').value = body;
-  renderMarkdownEditor($('#documentVisualEditor'), body, true);
-  if (documentMode === 'read') $('#documentReadPane').innerHTML = markdownToHtml(body, false, currentDocument);
+  renderLoadedDocumentBody();
   documentSession.dirty = true;
   persistDocumentDraft();
   localStorage.removeItem(documentUploadStorageKey(operation.documentId));
@@ -3197,8 +3211,7 @@ function reloadCurrentDocumentFromDisk(latest) {
   $('#documentCategory').value = latest.category || '';
   renderDocumentTagOptions(latest.tags || []);
   $('#documentBody').value = latest.body || '';
-  renderMarkdownEditor($('#documentVisualEditor'), latest.body || '', true);
-  if (documentMode === 'read') $('#documentReadPane').innerHTML = markdownToHtml(latest.body || '', false, currentDocument);
+  renderLoadedDocumentBody();
   scheduleDocumentOutlineUpdate();
   updateDocumentSaveState('✓ 已同步外部修改');
   delete $('#documentDialog').dataset.pendingExternalMtime;

@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const {stopProcess} = require('./test_editor_workflows.js');
 
 const delay = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
@@ -156,26 +157,30 @@ async function main() {
         measurements.push({name, durationMs, maxEventLoopLagMs:maxLag});
         if (durationMs > 30000) throw new Error(name + ' 超过 30 秒，视为浏览器冻结');
       };
-      await measure('home', async () => { setPage('home'); });
+      await measure('home', async () => { await setPage('home'); });
       await measure('project', async () => {
         selectedProjectId = ${JSON.stringify(manifest.projectId)};
         projectTab = 'issues';
-        setPage('project');
+        await setPage('project');
         await loadProjectAssets(selectedProjectId, {force:true});
       });
       await measure('knowledge', async () => {
-        setPage('documents');
-        await renderManagePage('documents');
+        await setPage('documents');
+        const deadline = performance.now() + 20000;
+        while (documents.length !== ${manifest.documentCount} || $('#manageContent .empty-state')?.textContent === '正在加载文档…') {
+          if (performance.now() >= deadline) throw new Error('知识库文档未按时加载');
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
       });
       if (documents.length !== ${manifest.documentCount}) throw new Error('知识库文档数量不完整');
       await measure('long-document', async () => {
         await openDocument(${JSON.stringify(manifest.documentId)});
       });
+      if ($('#documentVisualEditor').childElementCount) throw new Error('阅读模式提前初始化了编辑器');
       const documentLength = Workbench.appState.editorState.currentDocument?.body?.length || 0;
       if ($('#documentDialog').open) $('#documentDialog').close();
       await measure('concept-library', async () => {
-        setPage('concept_maps');
-        await conceptMapFeature.renderLibrary();
+        await setPage('concept_maps');
       });
       await measure('concept-map-500', async () => {
         await conceptMapFeature.open(${JSON.stringify(manifest.conceptMapId)});
@@ -213,11 +218,11 @@ async function main() {
       ...metrics,
     }));
   } finally {
+    if (client) await Promise.race([client.call('Browser.close').catch(() => {}), delay(1500)]);
     client?.close();
-    browser?.kill();
-    server.kill();
-    await delay(200);
-    fs.rmSync(profileDirectory, {recursive:true, force:true, maxRetries:5, retryDelay:200});
+    await Promise.all([stopProcess(browser), stopProcess(server)]);
+    assert.ok(path.resolve(profileDirectory).startsWith(path.resolve(os.tmpdir()) + path.sep));
+    fs.rmSync(profileDirectory, {recursive:true, force:true, maxRetries:10, retryDelay:250});
     if (serverError) process.stderr.write(serverError);
   }
 }

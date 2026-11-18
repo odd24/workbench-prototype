@@ -111,6 +111,8 @@ class MCPBridgeTests(unittest.TestCase):
         self.rpc.notify("notifications/initialized")
 
     def tool(self, name, arguments=None):
+        if name == 'prepare_proposal':
+            arguments = {'execution_mode':'review', **(arguments or {})}
         return self.rpc.call("tools/call", {"name": "workbench_" + name, "arguments": arguments or {}})
 
     def test_real_stdio_full_workflow_eof_rotation_and_no_secret_output(self):

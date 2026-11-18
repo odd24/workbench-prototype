@@ -1,4 +1,5 @@
 """Independent local approval and persistence boundaries."""
+from test_agent_support import review_proposal
 import unittest
 from unittest.mock import patch
 from test_agent_support import AgentFixture
@@ -16,7 +17,7 @@ class WebApprovalTests(AgentFixture, unittest.TestCase):
 
     def web_preview(self):
         spec = self.spec(); spec["confirmation_mode"] = "local_web"
-        proposal = self.service.prepare_proposal(self.client, spec)
+        proposal = review_proposal(self.service, self.client, spec)
         return self.management.preview(proposal["proposal_id"])
 
     def approve_payload(self, detail, request_id="approve-one"):
@@ -75,7 +76,7 @@ class WebApprovalTests(AgentFixture, unittest.TestCase):
         self.assertEqual(fresh["version"], 2)
         self.assertIsNone(fresh["preview_digest"])
         request = self.spec(); request["confirmation_mode"] = "agent_attested"
-        proposal = self.service.prepare_proposal(self.client, request)
+        proposal = review_proposal(self.service, self.client, request)
         self.assertEqual(proposal["confirmation_mode"], "local_web")
         self.security.manager().run("edit", {**params, "minimum_confirmation_mode": "agent_attested"}, client["client_id"])
         self.client = self.security.clients()[client["client_id"]]
@@ -145,7 +146,7 @@ class WebApprovalTests(AgentFixture, unittest.TestCase):
                     if receipt:
                         item = self.service.get_item(self.client, kind, receipt["item_id"])
                         spec.update(target_id=item["id"], base_revision=item["revision"], content={"body": "新增正文"})
-                    proposal = self.service.prepare_proposal(self.client, spec)
+                    proposal = review_proposal(self.service, self.client, spec)
                     detail = self.management.preview(proposal["proposal_id"])
                     result = self.management.approve(proposal["proposal_id"], self.approve_payload(detail, kind + operation))
                     receipt = result["receipt"]
@@ -217,7 +218,7 @@ class WebApprovalTests(AgentFixture, unittest.TestCase):
         receipt = self.commit(self.prepare_preview())
         item = self.service.get_item(self.client, "issue", receipt["item_id"])
         spec = self.spec(operation="update", target_id=item["id"], base_revision=item["revision"], content={"body": "候选"}); spec["confirmation_mode"] = "local_web"
-        proposal = self.service.prepare_proposal(self.client, spec)
+        proposal = review_proposal(self.service, self.client, spec)
         detail = self.management.preview(proposal["proposal_id"])
         self.repo.update_record(item["id"], {"body": "磁盘修改"})
         with self.assertRaises(AgentError): self.management.approve(detail["proposal_id"], self.approve_payload(detail, "revision-changed"))

@@ -77,7 +77,7 @@ async function main() {
     await click('[data-agent-action=project-creation-confirm]');
     await confirm();
     await waitForPage(client, "!!$('#agentCategoryGrantPanel [data-agent-action=project-creation-revoke]') && !agentSettingsFeature.isBusy()");
-    const proposal = await agent('proposals', 'POST', {request_id:'category-browser-proposal', kind:'category', operation:'rename',
+    const proposal = await agent('proposals', 'POST', {execution_mode:'review', request_id:'category-browser-proposal', kind:'category', operation:'rename',
       content:{family:'document_category', name:oldName, new_name:newName}});
     assert.equal(Object.hasOwn(proposal, 'category_local_details'), false);
     await client.evaluate("setPage('agent_proposals').then(() => true)");

@@ -61,7 +61,7 @@ async function main() {
     const value = '  echo "quoted"\n  第二行与尾部空格  ';
     for (let index = 0; index < 25; index++) {
       const kind = ['issue', 'todo', 'info'][index % 3];
-      proposals.push(await agent('proposals', 'POST', {request_id:`browser-${index}`, operation:'create', kind, content:{title:`${index} 长中文提案`.repeat(6), project_id:project.id, body:'## 事实\n\n```sh\necho "stored only"\n```\n\n' + '长正文验收，保持完整阅读。\n\n'.repeat(80) + '最后一行完整内容', ...(kind === 'info' ? {info_fields:[{name:'命令', value, note:'  首尾说明  '}]} : {})}, source_note:'仅为一次性验收数据'}));
+      proposals.push(await agent('proposals', 'POST', {execution_mode:'review', request_id:`browser-${index}`, operation:'create', kind, content:{title:`${index} 长中文提案`.repeat(6), project_id:project.id, body:'## 事实\n\n```sh\necho "stored only"\n```\n\n' + '长正文验收，保持完整阅读。\n\n'.repeat(80) + '最后一行完整内容', ...(kind === 'info' ? {info_fields:[{name:'命令', value, note:'  首尾说明  '}]} : {})}, source_note:'仅为一次性验收数据'}));
     }
     await click('[data-proposal-action=refresh]');
     await waitForPage(client, "document.querySelectorAll('.agent-client').length === 20 && !agentProposalsFeature.isBusy()");
@@ -146,7 +146,7 @@ async function main() {
     await click('[data-proposal-action=resolve]');
     await waitForPage(client, "$('#proposalFeedback').textContent === '提案已取消。' && !agentProposalsFeature.isBusy()");
     assert.equal((await agent(`proposals/${selected}`)).state, 'cancelled');
-    const web = await agent('proposals', 'POST', {request_id:'browser-web', operation:'create', kind:'issue', confirmation_mode:'local_web', content:{title:'网页独立批准', body:'完整批准正文', project_id:project.id}});
+    const web = await agent('proposals', 'POST', {execution_mode:'review', request_id:'browser-web', operation:'create', kind:'issue', confirmation_mode:'local_web', content:{title:'网页独立批准', body:'完整批准正文', project_id:project.id}});
     await click('[data-proposal-action=close-preview]');
     await select('kind', 'issue');
     await waitForPage(client, '!agentProposalsFeature.isBusy()');
@@ -167,7 +167,7 @@ async function main() {
     await waitForPage(client, "$('#proposalFeedback').textContent === '已批准并入库。' && !agentProposalsFeature.isBusy()");
     assert.equal((await agent(`proposals/${web.proposal_id}`)).state, 'committed');
     assert.equal(await client.evaluate("$('#proposalPreviewDialog').open && !!$('#proposalPreviewDialog a.secondary-button') && document.querySelector('[data-proposal-action=approve]').disabled"), true);
-    const webLost = await agent('proposals', 'POST', {request_id:'browser-web-lost', operation:'create', kind:'issue', confirmation_mode:'local_web', content:{title:'批准回执丢失', body:'完整回执正文', project_id:project.id}});
+    const webLost = await agent('proposals', 'POST', {execution_mode:'review', request_id:'browser-web-lost', operation:'create', kind:'issue', confirmation_mode:'local_web', content:{title:'批准回执丢失', body:'完整回执正文', project_id:project.id}});
     await click('[data-proposal-action=close-preview]');
     await click('[data-proposal-action=refresh]');
     await waitForPage(client, '!agentProposalsFeature.isBusy()');

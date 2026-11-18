@@ -1,5 +1,6 @@
 """Schema-3 production Markdown execution and legacy journal compatibility."""
 
+from test_agent_support import review_proposal
 import copy
 import json
 import socket
@@ -175,7 +176,7 @@ class ExecutionTests(AgentFixture, unittest.TestCase):
         previews = []
         originals = {}
         for schema in (1, 2, 3):
-            proposal = self.service.prepare_proposal(self.client, self.candidate())
+            proposal = review_proposal(self.service, self.client, self.candidate())
             saved = self.store._load(proposal["proposal_id"])
             if schema < 3:
                 saved["schema_version"] = schema
@@ -200,7 +201,7 @@ class ExecutionTests(AgentFixture, unittest.TestCase):
             self.assertEqual(self.commit(preview), result["receipt"])
         # A real schema-2 update journal retains its original history replay behavior.
         item = self.service.get_item(self.client, "issue", result["receipt"]["item_id"])
-        legacy = self.service.prepare_proposal(self.client, self.candidate("issue", "update", item))
+        legacy = review_proposal(self.service, self.client, self.candidate("issue", "update", item))
         saved = self.store._load(legacy["proposal_id"])
         saved.update(schema_version=2, digest_algorithm="sha256-json-v2")
         for key in ("execution_plan", "plan_digest", "authorization_revision", "dependencies"): saved.pop(key)
@@ -253,7 +254,7 @@ class ExecutionTests(AgentFixture, unittest.TestCase):
         self.repo.agent_runtime = runtime
         management = ProposalManagement(runtime)
         request = self.candidate(); request["confirmation_mode"] = "local_web"
-        proposal = self.service.prepare_proposal(self.client, request)
+        proposal = review_proposal(self.service, self.client, request)
         detail = management.preview(proposal["proposal_id"])
         payload = {"workspace_id": self.security.workspace_id, "version": detail["version"], "preview_digest": detail["preview"]["preview_digest"], "preview_ticket": detail["preview_ticket"], "request_id": "web-plan"}
         with patch.object(management, "checkpoint", side_effect=lambda stage: (_ for _ in ()).throw(OSError()) if stage == "approval_committed" else None), self.assertRaises(OSError):

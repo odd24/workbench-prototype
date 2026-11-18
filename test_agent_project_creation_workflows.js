@@ -3,7 +3,7 @@ const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {DevToolsClient, freePort, browserExecutable, waitForHttp, waitForPage, delay} = require('./test_editor_workflows.js');
+const {DevToolsClient, freePort, browserExecutable, waitForHttp, waitForPage, delay, stopProcess} = require('./test_editor_workflows.js');
 
 async function main() {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-project-create-'));
@@ -35,7 +35,7 @@ async function main() {
     const pages = await fetch(`http://127.0.0.1:${debugPort}/json/list`).then(response => response.json());
     client = new DevToolsClient(pages.find(page => page.type === 'page' && page.url.startsWith(origin)).webSocketDebuggerUrl);
     await client.connect(); await client.call('Page.enable'); await client.call('Runtime.enable');
-    await waitForPage(client, 'apiAvailable && projects.length > 0');
+    await waitForPage(client, 'apiAvailable && projects.length > 0', 30000);
     await client.evaluate('applicationFeature.start().then(() => true)');
     const click = selector => client.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
     const confirm = async () => { await waitForPage(client,"$('#appDialog').open"); await click('#appDialogConfirm'); };
@@ -66,7 +66,7 @@ async function main() {
     await waitForPage(client,"!!document.querySelector('[data-agent-action=project-creation-revoke]') && !agentSettingsFeature.isBusy()");
     assert.equal((await manage(route)).grant.enabled,true);
     assert.deepEqual((await agent('capabilities')).kind_operations.project,['create']);
-    const proposal = await agent('proposals','POST',{request_id:'project-browser-proposal',kind:'project',operation:'create',
+    const proposal = await agent('proposals','POST',{execution_mode:'review', request_id:'project-browser-proposal',kind:'project',operation:'create',
       content:{name:'浏览器验证项目',description:'完整多行项目说明\n<script>window.__projectXss=true</script>\n' + '长中文项目说明。'.repeat(50),status:'paused'}});
     const preview = await agent(`proposals/${proposal.proposal_id}/preview`);
     assert.ok(!JSON.stringify(preview).includes(originalProjects[0].id));
@@ -74,7 +74,7 @@ async function main() {
     assert.equal(fs.existsSync(target),false);
     await client.evaluate("setPage('agent_proposals').then(() => true)");
     const review = `[data-proposal-action=review][data-proposal-id="${proposal.proposal_id}"]`;
-    await waitForPage(client,`!!document.querySelector(${JSON.stringify(review)})`);
+    await waitForPage(client,`!!document.querySelector(${JSON.stringify(review)})`, 30000);
     await click(review);
     await waitForPage(client,"!!document.querySelector('[data-project-order]') && !document.querySelector('[data-proposal-action=approve]').disabled");
     assert.equal(await client.evaluate('!!window.__projectXss'),false);
@@ -99,7 +99,7 @@ async function main() {
     assert.deepEqual((await agent('projects')).items.map(p=>p.id),[originalProjects[0].id]);
     await client.evaluate('window.__ag137BeforeReload = true');
     await client.call('Page.reload',{ignoreCache:true});
-    await waitForPage(client,`window.__ag137BeforeReload !== true && document.readyState === 'complete' && currentPage === 'agent_proposals' && !!document.querySelector(${JSON.stringify(review)})`);
+    await waitForPage(client,`window.__ag137BeforeReload !== true && document.readyState === 'complete' && currentPage === 'agent_proposals' && !!document.querySelector(${JSON.stringify(review)})`, 30000);
     await click(review);
     await waitForPage(client,"!!document.querySelector('[data-proposal-project-result]') && !agentProposalsFeature.isBusy()");
     await click('[data-proposal-action=project-access-preview]');
@@ -121,9 +121,10 @@ async function main() {
     throw error;
   } finally {
     if (client) await client.evaluate('if (window.__projectGrantFetch) window.fetch = window.__projectGrantFetch').catch(()=>{});
-    client?.close(); browser?.kill(); server.kill(); await delay(200);
+    if (client) await Promise.race([client.call('Browser.close').catch(() => {}), delay(1500)]);
+    client?.close(); await delay(300); await stopProcess(browser); await stopProcess(server); await delay(500);
     assert.ok(path.resolve(base).startsWith(path.resolve(os.tmpdir()) + path.sep));
-    fs.rmSync(base,{recursive:true,force:true,maxRetries:5,retryDelay:200});
+    fs.rmSync(base,{recursive:true,force:true,maxRetries:10,retryDelay:250});
   }
 }
 

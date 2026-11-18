@@ -28,7 +28,7 @@ from .paths import (
 
 
 APP_DIR = Path(__file__).resolve().parent.parent
-APP_VERSION = "2026.11.18.2"
+APP_VERSION = "2026.11.18.3"
 MAX_JSON_BODY_BYTES = 15_000_000
 
 
@@ -137,6 +137,9 @@ class WorkbenchHandler(SimpleHTTPRequestHandler):
             return True
         from .agent_attachment_http import dispatch_agent as dispatch_attachments
         if dispatch_attachments(self):
+            return True
+        from .agent_http import dispatch_prepare
+        if dispatch_prepare(self):
             return True
         with self.repository_switch_lock:
             dispatch(self)

@@ -87,6 +87,20 @@ class DirectFamilyTests(unittest.TestCase):
                 self.assertEqual(x.service.write_direct(x.client, request)['receipt'], result['receipt'])
                 self.assertEqual(len(list((x.repo.history_dir / graph['id']).glob('*.json'))), 1)
 
+    def test_identical_graph_bytes_still_follow_authorization_and_history(self):
+        x = self.fixture('graph')
+        request = x.graph_spec()
+        created = x.service.prepare_proposal(x.client, request)
+        graph, path = x.repo.get_concept_map(created['target_id'])
+        before = path.read_bytes()
+        request.update(request_id=uuid.uuid4().hex, operation='update', target_id=graph['id'], base_revision=graph['revision'])
+        with patch('workbench.markdown_io.now_iso', return_value=graph['updated']):
+            result = x.service.prepare_proposal(x.client, request)
+        _, manifest = self.manifest(x, result)
+        self.assertEqual(manifest['before_digest'], manifest['after_digest'])
+        self.assertEqual(x.store._history_path(manifest).read_bytes(), before)
+        self.assertEqual(result['state'], 'committed')
+
     def test_project_create_keeps_access_separate_and_new_record_is_durable(self):
         x = self.fixture('project')
         x.approve_grant()

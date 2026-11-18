@@ -274,7 +274,7 @@ Markdown
 - AG-138 项目级联删除使用独立 `project_delete_grants` schema1、registry7/auth8/log8。旧授权家族与格式下界保留，休眠授权不激活。必须有原项目读取、各实际子记录独立读删及逐个独立附件批准。本机完整预览项目及子目录、附件、影响和保留归属的关联图。外部活动附件引用、历史 idea 或未知树成员使整案拒绝。唯一 ProposalStore 的 `project_trash@1`/execution6 在同 NTFS 目录句柄无覆盖移动前后核验原树。未知盘态保留，已应用证据只补原索引、缓存和回执。回收 schema2 原 ID 固定，恢复碰撞 409，子 ID 永久占用。备份、在途保护和验收见数据格式、维护和台账。
 - 业务接口不得绑定 Codex、特定模型或聊天 ID。MCP 是协议适配层，必须调用工作台服务，不直接写业务文件或另建 Repository 进程。
 - 整理入库的日志证据按 docs/AGENT_USAGE.md：关键原文摘录至正文代码块，保留必要时间/错误码/上下文并脱敏，省略明确标注，区分事实与推测。外部日志路径仅作来源补充；确认文件已存工作台时才可引用已有文件/附件，关键片段仍优先入正文。未取得原文须标注待补充，不补造摘录或附件链接；维护时同步 MCP 的 AGENT_RULES，不能只依赖本文件约束其他客户端。
-- 2026-11-18 用户政策更新 AG-144：仅现有 issue/todo/info/document 的 create/append/update、concept_map create/update、attachment/create、project/create 在实现完成后默认无需业务预览或额外确认，仍先持久提案、规范内容、原依赖、计划、服务接受证据、状态与唯一回执。新增政策不要求重新授权已获类型/资源范围，不扩权，不虚构预览或批准；实现状态见独立台账和 `docs/AI_AGENT_DIRECT_WRITE_PLAN.md`。删除、分类、工作流命令及管理凭据/文件授权/独立项目访问授予仍按原管理与预览批准边界。
+- 2026-11-18 用户政策更新 AG-144：仅现有 issue/todo/info/document 的 create/append/update、concept_map create/update、attachment/create、project/create 默认无需业务预览或额外确认，仍先持久提案、规范内容、原依赖、计划、服务接受证据、状态与唯一回执。新增政策不要求重新授权已获类型/资源范围，不扩权，不虚构预览或批准；实现状态见独立台账和 `docs/AI_AGENT_DIRECT_WRITE_PLAN.md`。删除、分类、工作流命令及管理凭据/文件授权/独立项目访问授予仍按原管理与预览批准边界。
 - 旧 schema1～3 提案和显式 review 流程继续完整预览后确认；旧待批准不能因新默认值自动提交。direct 采用独立版本契约，不靠内部 preview、假 user_confirmed 或伪造 local_web 票据实现；旧请求键不能冒认新意图，超时先查询原 ID，不重建。当前阶段未启用的处理器不得对客户端宣称可用。
 - agent_attested 采用对话内确认，由 Agent 声明确认结果；local_web 必须在本机管理会话完整预览后独立批准，不能被自报确认绕过。两者均不得描述为现实人类身份认证。仓库规则不能替代对其他 Agent 的工具说明和接入指引。
 - Agent 提案与网页编辑器草稿、正式 Markdown 分离；不得提前创建正式条目作为预览，不把提案加入业务搜索、反向链接或普通导出。
@@ -388,3 +388,5 @@ Verification:
 AG-139 分类写入接点使用三类目录的领域原字节计划和唯一 ProposalStore。新鲜 `category_write_grants` schema1 只授具体分类操作，registry8/auth9/日志9，`category_mutation@1`/execution7。名称代次与墓碑复用同一身份记录，改名仅在完整最终业务证据及原客户端版本匹配时补发等价许可。普通独立附件分类命令保留记录附件分类和实际字节，旧混合 PUT 保留兼容语义。实施和验收状态见独立台账。
 
 AG-140 工作流接点以现有模板/全局状态配置和项目、记录 Markdown 为事实源。`workflow_write_grants` schema1、registry9/auth10/日志10、`workflow_mutation@1`/execution8；授权按模板身份与操作，状态细分至记录类型。新建、复制和项目切换许可一次消费。活动影响必须完整预览且可读取，使用中状态必须映射。旧 HTTP 实质变更也经同一计划及本机批准。保持原记录 ID、正文、手动排序、历史，待办完成由目标状态派生。过期历史状态由本机明确选择，原历史与回收字节保留。实施状态见独立台账。
+
+AG-144使用proposal4/sha256-json-v4、manifest4/execution9与四家族@2，同一ProposalStore及原领域Prepared。正常prepare白名单默认direct，explicit review及旧schema1～3保留原确认；旧pending返回legacy_review不代提交。服务接受不构成人类预览/批准，禁止伪preview_digest/approval。recorded无manifest只读查询不执行；已受理未知/第三方状态保留，已发布仅补原回执。v4完整提案长期保留。附件首次accept短锁重读state/version和全格式，长copy/hash/socket锁外，发布再验workspace/授权世代。管理完整记录无业务批准控件，独立项目访问继续本机完整预览批准。状态/实际门禁以独立台账为准。

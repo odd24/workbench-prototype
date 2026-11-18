@@ -210,3 +210,9 @@ agent_project_execution 只提供静态 project_create@1 及阶段证据，状�
 `workflow_changes` 验证八类操作、映射、终态及看板排序。`workflow_prepared` 扫描受控活动项目与记录，准备原字节计划和历史。`workflow_identity` 记录模板身份、名称代次及墓碑。`workflow_local` 为普通本机和旧 API 适配器复用同一计划。
 
 `agent_workflow_service` 分开 Agent 有权影响与本机的完整配置、README 和授权变化。`agent_workflow_execution` 在唯一 ProposalStore 中使用静态 `workflow_mutation@1`，经 CredentialManager 先收窄、再核验和写入成员及配置、最后持久回执。旧入口遇实质影响也需要同一预览批准。
+
+## AG-144 直接写入接点
+
+正常AgentService.prepare_proposal按精确类型/操作白名单选择direct或review；仍为22工具和同一POST。ProposalStore唯一保存proposal4接受记录与manifest4/execution9，四个@2处理器复用原领域Prepared、CAS、历史、目录/句柄身份和消费证据。原schema1～3及execution1～8保持旧语义。服务接受凭据不是人工批准；已受理执行只凭原盘态证明续办，recorded无manifest不因查询发布。
+
+POST prepare使用独立短锁捕获workspace/授权版本，附件copy/hash和socket发送锁外，发布短锁再次检查当前世代；普通网页编辑器和仓储不增加平行实现。管理查看为只读完整执行记录，业务批准控件仅给review；独立项目访问仍另行本机批准。详细契约见[直接写入方案](AI_AGENT_DIRECT_WRITE_PLAN.md)。

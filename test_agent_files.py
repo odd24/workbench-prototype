@@ -483,6 +483,8 @@ class FileHTTPTests(unittest.TestCase):
         self.temp.cleanup()
 
     def request(self, path, payload=None, method="GET", management=False, extra=None):
+        if path == '/api/agent/v1/proposals' and method == 'POST' and isinstance(payload, dict):
+            payload = {'execution_mode':'review', **payload}
         headers = {"Content-Type": "application/json", "Origin": self.workbench.base_url}
         if management:
             headers.update({"X-Workbench-Management": "1", "X-Workbench-Management-Token": self.token})

@@ -48,6 +48,8 @@ class AgentAPITests(unittest.TestCase):
         self.temp.cleanup()
 
     def request(self, path, method="GET", payload=None, headers=None, auth=True):
+        if path == '/api/agent/v1/proposals' and method == 'POST' and isinstance(payload, dict):
+            payload = {'execution_mode':'review', **payload}
         values = {"Authorization": "Bearer " + self.config["token"], "X-Workbench-Workspace": self.config["workspace_id"]} if auth else {}
         values.update(headers or {})
         data = json.dumps(payload, ensure_ascii=False).encode() if payload is not None else None

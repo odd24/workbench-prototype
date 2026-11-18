@@ -158,7 +158,7 @@ def verify_copied_pending_delete(base, original, security, transport, receipts):
     client = restored_security.clients()[client['client_id']]
     service = repo.agent_service
     _, path = repo.get_record(item['id'])
-    proposal = service.prepare_proposal(client, {
+    proposal = service.prepare_proposal(client, {'execution_mode':'review',
         'request_id': uuid.uuid4().hex, 'kind': 'info', 'operation': 'delete',
         'target_id': item['id'], 'base_revision': hashlib.sha256(path.read_bytes()).hexdigest()})
     management = ProposalManagement(runtime)
@@ -236,7 +236,7 @@ def run_acceptance():
                     content = {"title": kind + " " + mode, "body": "# 备份验收\n\n临时内容", **({"category": "未分类"} if kind == "document" else {"project_id": project["id"]})}
                     if kind == "info": content["info_fields"] = fields
                     if kind == "todo": content["due"] = "2028-02-29"
-                    proposal = service.prepare_proposal(client, {"request_id": kind + mode, "kind": kind, "operation": "create", "confirmation_mode": mode, "content": content})
+                    proposal = service.prepare_proposal(client, {'execution_mode':'review', "request_id": kind + mode, "kind": kind, "operation": "create", "confirmation_mode": mode, "content": content})
                     if mode == "local_web":
                         detail = management.preview(proposal["proposal_id"])
                         result = management.approve(proposal["proposal_id"], {"workspace_id": security.workspace_id, "version": detail["version"], "preview_digest": detail["preview"]["preview_digest"], "preview_ticket": detail["preview_ticket"], "request_id": kind + "-approved"})
@@ -355,7 +355,7 @@ def run_mixed_portable_acceptance():
             def approve_proposal(request):
                 client = security.clients()[client_id]
                 proposal = service.prepare_proposal(client, {
-                    "request_id": uuid.uuid4().hex, "confirmation_mode": "local_web", **request})
+                    "execution_mode":"review", "request_id": uuid.uuid4().hex, "confirmation_mode": "local_web", **request})
                 review = management.preview(proposal["proposal_id"])
                 preview = review["preview"]
                 result = management.approve(proposal["proposal_id"], {

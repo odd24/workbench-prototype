@@ -202,7 +202,7 @@ def check_graph(base, project_dir, entry, workbench, workspace, spec, local, cod
         caps = call('capabilities')
         assert caps['workspace_id'] == workspace and caps['kind_operations'] == {'concept_map':[spec['operation']]}
         assert caps['capability_authorization']['effective'] == ['concept_maps.read', 'concept_maps.write']
-        call('prepare_proposal', {'request_id':'ag142-graph-pilot-deny-issue', 'kind':'issue', 'operation':'create',
+        call('prepare_proposal', {'execution_mode':'review', 'request_id':'ag142-graph-pilot-deny-issue', 'kind':'issue', 'operation':'create',
              'content':{'title':'不得创建', 'body':'隔离拒绝对照', 'project_id':spec['content']['graph']['project_id']}},
              error='forbidden')
         assert [item['id'] for item in call('list_concept_maps')['items']] == ([target_id] if updating else [])
@@ -257,11 +257,11 @@ def check_graph(base, project_dir, entry, workbench, workspace, spec, local, cod
             [history] = history_dir.glob('*.json')
             assert history.read_bytes() == before and raw != before
             call('prepare_proposal', {**spec, 'request_id':'ag142-graph-pilot-deny-stale'}, error='revision_conflict')
-            call('prepare_proposal', {'request_id':'ag142-graph-pilot-deny-create', 'kind':'concept_map', 'operation':'create',
+            call('prepare_proposal', {'execution_mode':'review', 'request_id':'ag142-graph-pilot-deny-create', 'kind':'concept_map', 'operation':'create',
                  'content':{'graph':graph}}, error='not_found')
             assert len(list(store.proposals.glob('*.json'))) == 1 and path.read_bytes() == raw
         else:
-            call('prepare_proposal', {'request_id':'ag142-graph-pilot-deny-update', 'kind':'concept_map', 'operation':'update',
+            call('prepare_proposal', {'execution_mode':'review', 'request_id':'ag142-graph-pilot-deny-update', 'kind':'concept_map', 'operation':'update',
                  'target_id':path.stem, 'base_revision':read['revision'], 'content':{'graph':graph}}, error='not_found')
         return {'catalog':len(GRAPH_PILOT_TOOLS if codex else TOOLS), 'graph_count':1, 'receipt_count':1,
                 'proposal_id':key['proposal_id'], 'item_id':path.stem,
@@ -576,7 +576,7 @@ def run(check_only, codex=False, operation='create', anchor=None, confirmation_m
                 ticket = {key:grant[key] for key in ('workspace_id', 'expected_version', 'preview_id', 'preview_digest')}
                 local(route + '/confirm', {**ticket, 'approved':True, 'request_id':'ag142-graph-pilot-grant'})
                 audit['graph_granted'] = True
-                spec = {'request_id':f'ag142-graph-pilot-{operation}', 'kind':'concept_map', 'operation':operation,
+                spec = {'execution_mode':'review', 'request_id':f'ag142-graph-pilot-{operation}', 'kind':'concept_map', 'operation':operation,
                         **target, 'confirmation_mode':confirmation_mode, 'content':{'graph':graph}}
                 if attested and check_only:
                     from attachment_pilot import check_workbuddy

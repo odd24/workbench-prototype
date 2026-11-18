@@ -126,7 +126,10 @@ class ProposalManagement:
         proposal = self._require_store()._load(proposal_id)
         detail = self.detail(proposal_id)
         if proposal['schema_version'] == 4:
-            return {**detail, 'preview': None, 'execution_record': self.store.public(proposal)}
+            self.store.preflight()
+            manifest = self.store.operations / f"{proposal_id}-{proposal['version']}" / 'manifest.json'
+            return {**detail, 'preview': None, 'execution_record': proposal,
+                    'execution_manifest': read_json(manifest) if manifest.exists() else None}
         if proposal.get("content_cleaned") or "normalized_content" not in proposal:
             return {**detail, "content_cleaned": True, "preview": None}
         # Review is read-only: no automatic submission, cancellation or recovery.
@@ -206,7 +209,7 @@ class ProposalManagement:
             if action["state"] == "completed":
                 return action["result"]
         if not action:
-            store.editable(proposal, payload["expected_version"])
+            store.check_cancel(proposal, payload["expected_version"])
             action = {"schema_version": 1, "workspace_id": self.workspace_id, "request_id": payload["request_id"],
                       "operation": "cancel", "proposal_id": proposal_id, "version": payload["expected_version"],
                       "input_digest": signature, "state": "prepared", "created_at": stamp()}

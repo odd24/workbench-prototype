@@ -1,5 +1,6 @@
 """AG-139 category authorization, privacy and the common execution journal."""
 
+from test_agent_support import review_proposal
 import subprocess
 import sys
 import unittest
@@ -37,7 +38,7 @@ class AgentCategoryTests(AgentFixture, unittest.TestCase):
         self.client = self.security.clients()[key]
 
     def propose(self):
-        return self.service.prepare_proposal(self.client, {'kind':'category', 'operation':'rename',
+        return review_proposal(self.service, self.client, {'kind':'category', 'operation':'rename',
                                              'request_id':uuid.uuid4().hex,
                                              'content':{**self.selection, 'new_name':'新分类'}})
 
@@ -99,7 +100,7 @@ class AgentCategoryTests(AgentFixture, unittest.TestCase):
         self.assertEqual(self.security.clients()[self.client['client_id']]['category_write_grants']['grants'], [])
         self.repo.delete_document_category('未来名称')
         with self.assertRaises(AgentError):
-            self.service.prepare_proposal(self.security.clients()[self.client['client_id']], {
+            review_proposal(self.service, self.security.clients()[self.client['client_id']], {
                 'kind':'category', 'operation':'create', 'request_id':'stale-create', 'content':self.selection})
         self.assertNotIn('未来名称', self.repo.document_categories())
 

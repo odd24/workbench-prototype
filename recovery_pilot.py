@@ -147,7 +147,7 @@ class RecoveryCase:
         return self.workbench.security.clients()[self.client_id]
 
     def request(self, label, title):
-        return {'request_id':f'ag142-recovery-{label}', 'kind':'concept_map', 'operation':'update',
+        return {'execution_mode':'review', 'request_id':f'ag142-recovery-{label}', 'kind':'concept_map', 'operation':'update',
                 'target_id':self.graph_id, 'base_revision':content_revision(self.original),
                 'confirmation_mode':'agent_attested', 'content':{'graph':{**self.graph, 'title':title}}}
 

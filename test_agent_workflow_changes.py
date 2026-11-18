@@ -1,5 +1,6 @@
 """Workflow grants, complete previews, publication, and local compatibility."""
 
+from test_agent_support import review_proposal
 import subprocess
 import sys
 import unittest
@@ -44,7 +45,7 @@ class AgentWorkflowTests(AgentFixture, unittest.TestCase):
         return review
 
     def prepare(self, operation, selection):
-        return self.service.prepare_proposal(self.client, {'kind':'workflow','operation':operation,
+        return review_proposal(self.service, self.client, {'kind':'workflow','operation':operation,
             'request_id':uuid.uuid4().hex,'content':selection})
 
     def approval(self, proposal):

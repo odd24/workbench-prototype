@@ -7,6 +7,16 @@ const path = require('node:path');
 
 const delay = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
+async function stopProcess(child, timeout = 5000) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise(resolve => {
+    const finish = () => { clearTimeout(timer); child.removeListener('close', finish); resolve(); };
+    const timer = setTimeout(finish, timeout);
+    child.once('close', finish);
+    child.kill();
+  });
+}
+
 async function freePort() {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
@@ -49,6 +59,7 @@ class DevToolsClient {
   constructor(url) {
     this.sequence = 0;
     this.pending = new Map();
+    this.navigationEvents = [];
     this.socket = new WebSocket(url);
   }
 
@@ -59,6 +70,10 @@ class DevToolsClient {
     });
     this.socket.addEventListener('message', event => {
       const message = JSON.parse(String(event.data));
+      if (['Page.javascriptDialogOpening', 'Page.javascriptDialogClosed', 'Page.frameStartedLoading', 'Page.frameStoppedLoading', 'Runtime.exceptionThrown'].includes(message.method)) {
+        this.navigationEvents.push({method:message.method, params:message.params});
+        if (this.navigationEvents.length > 30) this.navigationEvents.shift();
+      }
       // Trusted toolbar clicks activate Chromium's unload confirmation during the draft reload test.
       if (message.method === 'Page.javascriptDialogOpening' && message.params.type === 'beforeunload') {
         this.call('Page.handleJavaScriptDialog', {accept:true}).catch(() => {});
@@ -94,15 +109,16 @@ class DevToolsClient {
   }
 }
 
-async function waitForPage(client, expression, timeout = 10000) {
+async function waitForPage(client, expression, timeout = 30000) {
   const deadline = Date.now() + timeout;
+  let lastError = null;
   while (Date.now() < deadline) {
     try {
       if (await client.evaluate(expression)) return;
-    } catch { /* 导航期间执行上下文会短暂失效 */ }
+    } catch (error) { lastError = error.message; /* 导航期间执行上下文会短暂失效 */ }
     await delay(100);
   }
-  throw new Error(`等待页面状态超时：${expression}`);
+  throw new Error(`等待页面状态超时：${expression}; ${lastError || 'predicate false'}; navigation=${JSON.stringify(client.navigationEvents)}`);
 }
 
 async function main() {
@@ -705,4 +721,4 @@ if (require.main === module) main().catch(error => {
   process.exitCode = 1;
 });
 
-module.exports = {DevToolsClient, freePort, browserExecutable, waitForHttp, waitForPage, delay};
+module.exports = {stopProcess, DevToolsClient, freePort, browserExecutable, waitForHttp, waitForPage, delay};

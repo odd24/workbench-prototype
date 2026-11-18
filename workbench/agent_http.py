@@ -67,6 +67,60 @@ def dispatch_files(handler):
         handler._json(AgentError("file_request_failed", "文件请求失败，未发布正文", 500).payload(request_id), 500)
 
 
+def dispatch_prepare(handler):
+    """Capture identity briefly; attachment copy/hash and sockets stay unlocked."""
+    path, _ = handler._route()
+    if path != '/api/agent/v1/proposals' or handler.command != 'POST':
+        return False
+    from .agent_management import client_version
+    from .agent_direct_contract import execution_mode
+    request_id = str(uuid.uuid4())
+    try:
+        if urlparse(handler.path).query:
+            raise AgentError('unknown_parameter', '创建提案不接受查询参数')
+        with handler.repository_switch_lock:
+            repository = handler.repository
+            service = getattr(repository, 'agent_service', None)
+            if service is None:
+                raise AgentError('disabled', '工作台Agent接入未启用', 404)
+            with repository.write_lock, credential_lock(service.security.config_dir):
+                client = service.security.authenticate(handler.headers.get('Authorization'), handler.headers.get('X-Workbench-Workspace'))
+                version = client_version(client)
+                service.accept_request(client)
+                runtime = getattr(repository, 'agent_runtime', None)
+                if runtime:
+                    runtime.diagnostics.observe(client['client_id'], handler.headers.get('X-Workbench-Diagnostic'))
+        payload = agent_body(handler)
+        def guard(action):
+            with handler.repository_switch_lock:
+                if handler.repository is not repository or getattr(repository, 'agent_service', None) is not service:
+                    raise AgentError('workspace_changed', '工作空间或接入状态已变化，请查询原提案', 409)
+                with repository.write_lock, credential_lock(service.security.config_dir):
+                    current = service.security.authenticate(handler.headers.get('Authorization'), handler.headers.get('X-Workbench-Workspace'))
+                    if client_version(current) != version:
+                        raise AgentError('authorization_changed', '授权版本已变化，请查询原提案', 409)
+                    return action()
+        mode = execution_mode(payload.get('kind'), payload.get('operation'), payload.get('execution_mode'))
+        if payload.get('kind') == 'attachment' and mode == 'direct':
+            result = service.write_direct(client, payload, guard=guard)
+        else:
+            result = guard(lambda:service.prepare_proposal(client, payload))
+        guard(lambda:None)
+        handler.connection.settimeout(5)
+        handler._json(display_links(result, handler.headers['Host']))
+    except AgentError as error:
+        accepted = locals().get('result')
+        if isinstance(accepted, dict) and accepted.get('schema_version') == 4:
+            error = AgentError(error.code, str(error), error.status, error.retryable,
+                {**error.details, **{key:accepted[key] for key in ('proposal_id', 'request_id', 'state')}})
+        handler._json(error.payload(request_id), error.status)
+    except (ValueError, KeyError, TypeError):
+        handler._json(AgentError('invalid_request', '创建提案参数无效').payload(request_id), 400)
+    except Exception:
+        handler._json(AgentError('request_interrupted', '写入结果尚未确认，请查询原请求记录', 503, True).payload(request_id), 503)
+    return True
+
+
 def dispatch(handler):
     path, _ = handler._route()
     raw_query = parse_qs(urlparse(handler.path).query, keep_blank_values=True)
@@ -123,28 +177,7 @@ def dispatch(handler):
                 runtime.diagnostics.observe(client["client_id"], handler.headers.get("X-Workbench-Diagnostic"))
             service.accept_request(client)
             result = action()
-        def display_links(value):
-            if isinstance(value.get("receipt"), dict):
-                value = {**value, "receipt": display_links(value["receipt"])}
-            if value.get('proposal_id') and value.get('kind') == 'project' and value.get('item_id') and value.get('deleted') is not True:
-                from .agent_project_execution import web_path
-                path = web_path(value['item_id'])
-                if value.get('web_path') != path or value.get('project_id') != value['item_id']:
-                    raise ValueError('项目回执链接与固定身份不一致')
-                return {**value, 'web_url':'http://' + handler.headers['Host'] + path}
-            if value.get("proposal_id") and value.get("item_id") and value.get("kind") in {"issue", "document", "todo", "info", "concept_map", "project"}:
-                if value.get('deleted') is True:
-                    from .deletion_prepared import deletion_token
-                    token = deletion_token(value['kind'], value['proposal_id'], value['version'])
-                    if value.get('trash_token') != token or value.get('web_path') != '/?item=trash&itemId=' + token:
-                        raise ValueError('删除回执链接与原操作不一致')
-                    return {**value, 'web_url':'http://' + handler.headers['Host'] + value['web_path']}
-                if value["kind"] == "todo" and not value["item_id"].startswith("TODO-"):
-                    return {**value, "web_path": None, "web_url": None}
-                path = "/?" + urlencode({"item": value["kind"], "itemId": value["item_id"]})
-                return {**value, "web_path": path, "web_url": "http://" + handler.headers["Host"] + path}
-            return value
-        handler._json(display_links(result))
+        handler._json(display_links(result, handler.headers["Host"]))
     except AgentError as error:
         handler._json(error.payload(request_id), error.status)
     except (ValueError, TypeError):
@@ -171,3 +204,28 @@ def agent_body(handler):
         return payload
     except (ValueError, UnicodeError):
         raise AgentError("invalid_json", "JSON 请求无效")
+
+
+def display_links(value, host):
+    if isinstance(value.get("receipt"), dict):
+        value = {**value, "receipt": display_links(value["receipt"], host)}
+        if value.get("execution_mode") == "direct" and isinstance(value.get("result"), dict):
+            value["result"] = value["receipt"]
+    if value.get('proposal_id') and value.get('kind') == 'project' and value.get('item_id') and value.get('deleted') is not True:
+        from .agent_project_execution import web_path
+        path = web_path(value['item_id'])
+        if value.get('web_path') != path or value.get('project_id') != value['item_id']:
+            raise ValueError('项目回执链接与固定身份不一致')
+        return {**value, 'web_url':'http://' + host + path}
+    if value.get("proposal_id") and value.get("item_id") and value.get("kind") in {"issue", "document", "todo", "info", "concept_map", "project"}:
+        if value.get('deleted') is True:
+            from .deletion_prepared import deletion_token
+            token = deletion_token(value['kind'], value['proposal_id'], value['version'])
+            if value.get('trash_token') != token or value.get('web_path') != '/?item=trash&itemId=' + token:
+                raise ValueError('删除回执链接与原操作不一致')
+            return {**value, 'web_url':'http://' + host + value['web_path']}
+        if value["kind"] == "todo" and not value["item_id"].startswith("TODO-"):
+            return {**value, "web_path": None, "web_url": None}
+        path = "/?" + urlencode({"item": value["kind"], "itemId": value["item_id"]})
+        return {**value, "web_path": path, "web_url": "http://" + host + path}
+    return value

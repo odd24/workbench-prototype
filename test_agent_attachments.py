@@ -1,5 +1,6 @@
 """Isolated formal attachment authorization, proposals and disk recovery."""
 
+from test_agent_support import review_proposal
 import hashlib
 import json
 import unittest
@@ -49,7 +50,7 @@ class AttachmentTests(AgentFixture, unittest.TestCase):
         payload = {'request_id':uuid.uuid4().hex, 'kind':'attachment', 'operation':'create', 'target_id':owner_id,
                    'base_revision':target['revision'], 'content':{'owner_kind':kind, 'owner_id':owner_id,
                     'upload_id':upload_id, 'display_name':'正式附件.txt', 'category':self.repo.get_document(owner_id)[0]['category'] if kind == 'document' else '', 'insert_link':kind != 'project' if insert_link is None else insert_link}}
-        return self.service.prepare_proposal(self.client, payload), upload_id, payload
+        return review_proposal(self.service, self.client, payload), upload_id, payload
 
     def test_document_joint_policy_commit_history_and_retirement(self):
         document = self.repo.create_document({'title':'文档附件', 'category':'允许', 'body':'保留正文'})
@@ -93,7 +94,7 @@ class AttachmentTests(AgentFixture, unittest.TestCase):
         self.assertEqual(proposal['kind'], 'attachment')
         self.assertEqual(proposal['execution_plan']['handler'], 'attachment@1')
         self.assertEqual(self.uploads.load(upload_id)['binding']['proposal_id'], proposal['proposal_id'])
-        self.assertEqual(self.service.prepare_proposal(self.client, payload)['proposal_id'], proposal['proposal_id'])
+        self.assertEqual(review_proposal(self.service, self.client, payload)['proposal_id'], proposal['proposal_id'])
         preview = self.service.preview_proposal(self.client, proposal['proposal_id'])
         self.assertEqual(preview['content']['attachment']['sha256'], hashlib.sha256(b'formal bytes').hexdigest())
         self.assertTrue(preview['content']['unparsed_binary'])
@@ -263,7 +264,7 @@ class AttachmentTests(AgentFixture, unittest.TestCase):
         self.uploads.receive(session['upload_id'], (chunk for _ in range(1600)), self.permit)
         self.uploads.complete(session['upload_id'], self.permit)
         target = self.attachments.target(self.client, 'project', self.project['id'])
-        proposal = self.service.prepare_proposal(self.client, {'request_id':uuid.uuid4().hex, 'kind':'attachment', 'operation':'create',
+        proposal = review_proposal(self.service, self.client, {'request_id':uuid.uuid4().hex, 'kind':'attachment', 'operation':'create',
                   'target_id':self.project['id'], 'base_revision':target['revision'], 'content':{'owner_kind':'project', 'owner_id':self.project['id'],
                   'upload_id':session['upload_id'], 'display_name':'large.bin', 'category':'', 'insert_link':False}})
         preview = self.service.preview_proposal(self.client, proposal['proposal_id'])
@@ -328,7 +329,7 @@ class AttachmentTests(AgentFixture, unittest.TestCase):
         self.client = self.security.clients()[self.client['client_id']]
         todo = self.repo.create_record({'type':'todo', 'title':'附件待办', 'project_id':self.project['id'], 'due':'2026-12-31'})
         attachment, upload_id, _payload = self.proposal('todo', todo['id'])
-        markdown = self.service.prepare_proposal(self.client, {'request_id':uuid.uuid4().hex, 'kind':'issue', 'operation':'create', 'content':{'title':'旧处理器', 'body':'原Markdown流程', 'project_id':self.project['id']}})
+        markdown = review_proposal(self.service, self.client, {'request_id':uuid.uuid4().hex, 'kind':'issue', 'operation':'create', 'content':{'title':'旧处理器', 'body':'原Markdown流程', 'project_id':self.project['id']}})
         preview = self.service.preview_proposal(self.client, markdown['proposal_id'])
         self.service.commit_proposal(self.client, markdown['proposal_id'], {'version':1, 'preview_digest':preview['preview_digest'], 'confirmation':{'mode':'agent_attested', 'user_confirmed':True}})
         preview = self.service.preview_proposal(self.client, attachment['proposal_id'])
@@ -603,7 +604,7 @@ def checkpoint(self,stage):
 ProposalStore.checkpoint=checkpoint
 repo=Repository(Path(sys.argv[1])); security=AgentSecurity(repo.root,Path(sys.argv[2])); service=AgentService(repo,security)
 client=security.clients()[sys.argv[4]]; payload=json.loads(sys.argv[6])
-if sys.argv[5]=='prepare': service.prepare_proposal(client,payload)
+if sys.argv[5]=='prepare': service.prepare_proposal(client,{'execution_mode':'review',**payload})
 elif sys.argv[5]=='cancel': service.cancel_proposal(client,payload['proposal_id'],{'expected_version':1})
 else: service.revise_proposal(client,payload['proposal_id'],{'expected_version':1,'content':payload['content']})
 '''
@@ -767,8 +768,10 @@ class AttachmentHTTPTests(unittest.TestCase):
             rpc.call('initialize', INITIALIZE); rpc.notify('notifications/initialized')
             self.assertEqual(len(rpc.call('tools/list')['tools']), 22)
             def tool(name, arguments):
+                if name == 'prepare_proposal':
+                    arguments = {'execution_mode':'review', **arguments}
                 return rpc.call('tools/call', {'name':'workbench_' + name, 'arguments':arguments})
-            self.assertEqual(tool('capabilities', {})['structuredContent']['execution_schema_versions'], [1, 2, 3, 4, 5, 6, 7, 8])
+            self.assertEqual(tool('capabilities', {})['structuredContent']['execution_schema_versions'], [1, 2, 3, 4, 5, 6, 7, 8, 9])
             self.assertFalse(tool('cancel_proposal', {'proposal_id':proposal['proposal_id'], 'expected_version':1})['isError'])
             target = tool('get_attachment_target', {'owner_kind':kind, 'owner_id':owner_id})
             self.assertFalse(target['isError'], target)

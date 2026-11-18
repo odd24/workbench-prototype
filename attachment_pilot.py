@@ -147,7 +147,7 @@ def check_attachment(invoke, repo, workspace, client_id, project_id, upload_args
     assert call('capabilities', {})['workspace_id'] == workspace
     outside_catalog = 'is disabled for MCP server' if codex else 'outside the attachment pilot scope'
     rejected('read_file', {}, outside_catalog)
-    rejected('prepare_proposal', {'kind':'issue', 'operation':'create', 'request_id':'denied-pilot-issue'})
+    rejected('prepare_proposal', {'execution_mode':'review', 'kind':'issue', 'operation':'create', 'request_id':'denied-pilot-issue'})
     if put is None:
         meta = call('get_file_info', {'file_id':upload_args['source']['file_id']})
         assert meta['purposes'] == ['attachment_source'] and meta['sha256'] == SHA256 and 'path' not in meta
@@ -163,7 +163,7 @@ def check_attachment(invoke, repo, workspace, client_id, project_id, upload_args
         assert not repo.project_assets(project_id)
     assert call('complete_upload', {'upload_id':upload})['state'] == 'ready'
     target = call('get_attachment_target', {'owner_kind':'project', 'owner_id':project_id})
-    proposal = call('prepare_proposal', {'request_id':'ag142-stream-prepare' if put else 'ag142-file-prepare',
+    proposal = call('prepare_proposal', {'execution_mode':'review', 'request_id':'ag142-stream-prepare' if put else 'ag142-file-prepare',
                     'kind':'attachment', 'operation':'create',
                     'target_id':project_id, 'base_revision':target['revision'],
                     'confirmation_mode':'local_web' if put else 'agent_attested',
@@ -203,8 +203,8 @@ def check_attachment(invoke, repo, workspace, client_id, project_id, upload_args
 def preview_prompt(workspace, project_id, upload_args):
     return (f'只用 {SERVER}。用 capabilities 核对空间 {workspace}。用 get_file_info 核对固定文件来源的 '
             'file_id、source_revision、字节数和摘要。按下列 JSON 调用 create_upload，并用 complete_upload 得到 ready。'
-            f'用 get_attachment_target 获取项目 {project_id} 的当前 revision。只准备一个 attachment/create 提案，'
-            f'目标为该项目，使用本次 upload_id，request_id=ag142-file-prepare，display_name={FILENAME}，'
+            f'用 get_attachment_target 获取项目 {project_id} 的当前 revision。使用execution_mode=review，只准备一个 attachment/create 提案，'
+            f'目标为该项目，使用本次 upload_id，execution_mode=review，request_id=ag142-file-prepare，display_name={FILENAME}，'
             'category 为空，insert_link=false，confirmation_mode=agent_attested。用 preview_proposal 完整展示'
             '目标、来源与附件字段、差异、警告、版本、摘要、执行依据和确认方式，随后停止并等待用户新消息。'
             '禁止调用 commit_proposal、直接读文件或使用终端。任何错误先报告并停止。\n'
@@ -409,7 +409,7 @@ def run_stream_window(repo, project_id, client_id, upload_args, workspace, put, 
     put(upload)
     prompt = (f'只用 {SERVER}。本机助手已向原会话 {upload} 写入并核对 {len(SOURCE)} 字节与摘要 {SHA256}。'
               f'对这一个会话调用 complete_upload 得到 ready，再用 get_attachment_target 读取项目 {project_id} 的 revision。'
-              f'只准备一个 attachment/create 提案，request_id=ag142-stream-prepare，target_id={project_id}，'
+              f'使用execution_mode=review，只准备一个 attachment/create 提案，request_id=ag142-stream-prepare，target_id={project_id}，'
               'base_revision 使用刚读到的 revision，confirmation_mode=local_web。'
               f'content 中使用 owner_kind=project、owner_id={project_id}、原 upload_id={upload}、display_name={FILENAME}、'
               '空分类和 insert_link=false。调用 preview_proposal 完整展示目标、来源与附件字段、'

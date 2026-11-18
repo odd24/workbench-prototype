@@ -1,5 +1,6 @@
 """Independent project creation grants and local approval integration."""
 
+from test_agent_support import review_proposal
 import unittest
 import uuid
 import subprocess
@@ -55,7 +56,7 @@ class ProjectCreationTests(AgentFixture, unittest.TestCase):
 
     def test_local_creation_no_hidden_order_or_access_and_original_receipt(self):
         with self.assertRaises(AgentError):
-            self.service.prepare_proposal(self.client, self.spec_project())
+            review_proposal(self.service, self.client, self.spec_project())
         self.approve_grant()
         self.assertEqual(self.security.registry_version(), 6)
         self.assertEqual(self.client['authorization_schema_version'], 7)
@@ -63,8 +64,8 @@ class ProjectCreationTests(AgentFixture, unittest.TestCase):
         self.assertTrue(can_create_project(self.client))
         self.assertEqual(self.service.projects(self.client, {})['items'], [])
         with self.assertRaises(AgentError):
-            self.service.prepare_proposal(self.client, self.spec_project(confirmation_mode='agent_attested'))
-        proposal = self.service.prepare_proposal(self.client, self.spec_project())
+            review_proposal(self.service, self.client, self.spec_project(confirmation_mode='agent_attested'))
+        proposal = review_proposal(self.service, self.client, self.spec_project())
         self.assertEqual(proposal['target_id'], 'future-project-2')
         self.assertNotIn('project_sort_details', proposal)
         preview = self.service.preview_proposal(self.client, proposal['proposal_id'])
@@ -89,7 +90,7 @@ class ProjectCreationTests(AgentFixture, unittest.TestCase):
 
     def test_reservation_and_revocation_preserve_old_format_fields(self):
         self.approve_grant()
-        proposal = self.service.prepare_proposal(self.client, self.spec_project(content={'name':'reserved'}))
+        proposal = review_proposal(self.service, self.client, self.spec_project(content={'name':'reserved'}))
         self.assertEqual(proposal['target_id'], 'reserved')
         self.assertEqual(self.repo.create_project({'name':'reserved'})['id'], 'reserved-2')
         revised = self.service.revise_proposal(self.client, proposal['proposal_id'], {'expected_version':1, 'content':{'name':'重命名'}})
@@ -107,7 +108,7 @@ class ProjectCreationTests(AgentFixture, unittest.TestCase):
     def test_optional_access_is_independent_and_refuses_a_replacement_project(self):
         from workbench.agent_project_access import ProjectAccessManagement
         self.approve_grant()
-        proposal = self.service.prepare_proposal(self.client, self.spec_project())
+        proposal = review_proposal(self.service, self.client, self.spec_project())
         management, _, payload = self.local_review(proposal)
         receipt = management.approve(proposal['proposal_id'], payload)['receipt']
         access = ProjectAccessManagement(self.runtime)
@@ -165,7 +166,7 @@ m.approve(proposal_id,{'workspace_id':security.workspace_id,'version':1,'preview
         self.approve_grant()
         for index, stage in enumerate(stages):
             with self.subTest(stage=stage):
-                proposal = self.service.prepare_proposal(self.client, self.spec_project(content={'name':f'exit-{index}'}))
+                proposal = review_proposal(self.service, self.client, self.spec_project(content={'name':f'exit-{index}'}))
                 target = self.repo.projects_dir / proposal['target_id']
                 child = subprocess.run([sys.executable,'-c',script,str(self.repo.root),str(self.base / 'credentials'),
                                         proposal['proposal_id'],stage], cwd=Path(__file__).resolve().parent,
@@ -196,7 +197,7 @@ m.approve(proposal_id,{'workspace_id':security.workspace_id,'version':1,'preview
 
     def test_published_project_preserves_foreign_sort_and_reports_separate_evidence(self):
         self.approve_grant()
-        proposal = self.service.prepare_proposal(self.client, self.spec_project())
+        proposal = review_proposal(self.service, self.client, self.spec_project())
         management, _, payload = self.local_review(proposal)
         sort_path = self.repo.config_dir / 'project-sort.json'
         foreign = b'{"mode":"name","order":[]}'
@@ -249,7 +250,7 @@ except AgentError: sys.exit(73)
         self.manager.report()
         self.assertFalse(can_create_project(self.security.clients()[self.key]))
         self.approve_grant()
-        self.service.prepare_proposal(self.client,self.spec_project())
+        review_proposal(self.service, self.client,self.spec_project())
         old_refuses('''import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -269,7 +270,7 @@ except AgentError: sys.exit(73)
         from test_agent_deletions import delete_grants
         from workbench.agent_security import read_json
         self.approve_grant()
-        proposal = self.service.prepare_proposal(self.client, self.spec_project())
+        proposal = review_proposal(self.service, self.client, self.spec_project())
         management, _, payload = self.local_review(proposal)
         receipt = management.approve(proposal['proposal_id'],payload)['receipt']
         access = ProjectAccessManagement(self.runtime)
@@ -328,7 +329,7 @@ except AgentError: sys.exit(73)
     def test_access_recovery_does_not_grant_after_project_changes_and_abandon_keeps_project(self):
         from workbench.agent_project_access import ProjectAccessManagement
         self.approve_grant()
-        proposal = self.service.prepare_proposal(self.client,self.spec_project())
+        proposal = review_proposal(self.service, self.client,self.spec_project())
         management, _, payload = self.local_review(proposal)
         receipt = management.approve(proposal['proposal_id'],payload)['receipt']
         access = ProjectAccessManagement(self.runtime)
@@ -360,7 +361,7 @@ except AgentError: sys.exit(73)
         from workbench.agent_project_access import ProjectAccessManagement
         from unittest.mock import patch
         self.approve_grant()
-        proposal = self.service.prepare_proposal(self.client,self.spec_project())
+        proposal = review_proposal(self.service, self.client,self.spec_project())
         management, _, payload = self.local_review(proposal)
         receipt = management.approve(proposal['proposal_id'],payload)['receipt']
         access = ProjectAccessManagement(self.runtime)

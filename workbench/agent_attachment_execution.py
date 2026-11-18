@@ -184,7 +184,7 @@ class AttachmentExecution:
                 return action()
         return guard(run) if guard else run()
 
-    def write_direct(self, client, request):
+    def write_direct(self, client, request, guard=None):
         """Keep long copy/hash outside all business and credential locks."""
         from .agent_direct_contract import direct_request_hash
         try:
@@ -195,10 +195,10 @@ class AttachmentExecution:
         except (ValueError, KeyError, TypeError):
             raise AgentError('invalid_request', '直接附件请求无效', 400) from None
         with self.uploads.session_lock(upload_id):
-            public = self.short(lambda:self.service.write_direct(client, request, _record_only=True))
+            public = self.short(lambda:self.service.write_direct(client, request, _record_only=True), guard)
             if public.get('legacy_review') or public['state'] in {'committed', 'cancelled'}:
                 return public
-            proposal = self.short(lambda:self.store.owned(client, public['proposal_id']))
+            proposal = self.short(lambda:self.store.owned(client, public['proposal_id']), guard)
             directory = self.store.operations / f"{proposal['proposal_id']}-{proposal['version']}"
             self.uploads._safe(directory)
             self.uploads._safe(directory / '.workbench-service.lock')
@@ -207,11 +207,11 @@ class AttachmentExecution:
                 try:
                     if path.exists():
                         manifest = read_json(path)
-                        self.short(lambda:validate_execution(self.store, manifest, proposal, snapshots=True))
+                        self.short(lambda:validate_execution(self.store, manifest, proposal, snapshots=True), guard)
                     else:
-                        manifest, _ = self.short(lambda:self.accept(proposal, {}))
-                    self.run(proposal, manifest)
-                    return self.short(lambda:self.store.public(self.store._load(proposal['proposal_id'], expire=False)))
+                        manifest, _ = self.short(lambda:self.accept(proposal, {}), guard)
+                    self.run(proposal, manifest, guard)
+                    return self.short(lambda:self.store.public(self.store._load(proposal['proposal_id'], expire=False)), guard)
                 except Exception:
                     self.store.blocked = path.exists()
                     raise AgentError('commit_interrupted', '附件执行尚未确认，请查询原提案，不要重新创建', 503, True,

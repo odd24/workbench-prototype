@@ -1,3 +1,4 @@
+from test_agent_support import review_proposal
 import io
 import zipfile
 import unittest
@@ -23,10 +24,10 @@ class AgentProposalTests(AgentFixture, unittest.TestCase):
             self.assertEqual(item["body"], preview["content"]["body"])
             self.assertEqual(item["revision"], receipt["revision"])
             self.assertEqual(self.commit(preview), receipt)
-            self.assertEqual(self.service.prepare_proposal(self.client, spec)["receipt"], receipt)
+            self.assertEqual(review_proposal(self.service, self.client, spec)["receipt"], receipt)
 
     def test_preview_is_required_and_missing_confirmation_never_writes(self):
-        proposal = self.service.prepare_proposal(self.client, self.spec())
+        proposal = review_proposal(self.service, self.client, self.spec())
         with self.assertRaises(AgentError):
             self.service.commit_proposal(self.client, proposal["proposal_id"], {"version": 1, "preview_digest": "invented"})
         preview = self.service.preview_proposal(self.client, proposal["proposal_id"])
@@ -87,10 +88,10 @@ class AgentProposalTests(AgentFixture, unittest.TestCase):
     def test_duplicate_prepare_and_concurrent_commit_create_exactly_one_item(self):
         spec = self.spec()
         with ThreadPoolExecutor(max_workers=5) as pool:
-            proposals = list(pool.map(lambda _: self.service.prepare_proposal(self.client, spec), range(5)))
+            proposals = list(pool.map(lambda _: review_proposal(self.service, self.client, spec), range(5)))
         self.assertEqual(len({item["proposal_id"] for item in proposals}), 1)
         with self.assertRaises(AgentError) as error:
-            self.service.prepare_proposal(self.client, {**spec, "source_note": "不同内容"})
+            review_proposal(self.service, self.client, {**spec, "source_note": "不同内容"})
         self.assertEqual(error.exception.status, 409)
         preview = self.service.preview_proposal(self.client, proposals[0]["proposal_id"])
         with ThreadPoolExecutor(max_workers=5) as pool:
@@ -119,15 +120,15 @@ class AgentProposalTests(AgentFixture, unittest.TestCase):
         for changes, expected in cases:
             spec = self.spec()
             with self.subTest(changes=list(changes)), self.assertRaises(AgentError) as error:
-                self.service.prepare_proposal(self.client, {**spec, "content": {**spec["content"], **changes}})
+                review_proposal(self.service, self.client, {**spec, "content": {**spec["content"], **changes}})
             self.assertEqual(error.exception.status, expected)
         spec = self.spec("document", content={"title": "文档", "body": "文本", "category": "新建分类"})
         with self.assertRaises(AgentError):
-            self.service.prepare_proposal(self.client, spec)
+            review_proposal(self.service, self.client, spec)
         self.assertNotIn("新建分类", self.repo.document_categories())
         denied = {**self.client, "scopes": ["read"]}
         with self.assertRaises(AgentError) as error:
-            self.service.prepare_proposal(denied, self.spec())
+            review_proposal(self.service, denied, self.spec())
         self.assertEqual(error.exception.status, 403)
 
     def test_configuration_changes_require_a_new_preview(self):
@@ -166,7 +167,7 @@ class AgentProposalTests(AgentFixture, unittest.TestCase):
         cleaned = self.store._load(preview["proposal_id"])
         self.assertNotIn("normalized_content", cleaned)
         self.assertEqual(self.commit(preview), receipt)
-        self.assertEqual(self.service.prepare_proposal(self.client, spec)["receipt"], receipt)
+        self.assertEqual(review_proposal(self.service, self.client, spec)["receipt"], receipt)
         with zipfile.ZipFile(io.BytesIO(self.repo.export_zip())) as archive:
             self.assertTrue(all(not name.startswith(".agent/") for name in archive.namelist()))
 

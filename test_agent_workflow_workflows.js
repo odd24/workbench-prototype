@@ -97,7 +97,7 @@ async function main() {
     await confirm();
     await waitForPage(client,"!!$('#agentWorkflowGrantPanel [data-agent-action=project-creation-revoke]') && !agentSettingsFeature.isBusy()");
     const selection = {template_id:template.id,record_type:'todo',status_id:'doing'};
-    const proposal = await agent('proposals','POST',{request_id:'browser-workflow-remap',kind:'workflow',operation:'delete_status',content:selection});
+    const proposal = await agent('proposals','POST',{execution_mode:'review', request_id:'browser-workflow-remap',kind:'workflow',operation:'delete_status',content:selection});
     assert.equal(proposal.normalized_content.unmapped[0].record_id,todo.id);
     await client.evaluate("setPage('agent_proposals').then(() => true)");
     const review = `[data-proposal-action=review][data-proposal-id="${proposal.proposal_id}"]`;

@@ -18,7 +18,7 @@
 
 登记超时或响应丢失时先点击“查询上次接入结果”，不要再次接入。当前标签页使用 sessionStorage 仅保存工作空间对应的请求/客户端 ID，刷新后仍可查询，令牌不写入浏览器存储。服务重启后回执仍可读取；关闭标签页会失去该查询提示，可用结果中的请求编号按维护说明核查私人回执。查询不会重放配置写入。
 
-写入仍按完整预览与用户新消息确认流程。界面不显示令牌；失败或版本冲突保留表单输入，重新读取授权后核对修改。网络结果不确定时先点“查询上次操作”，不重复新建。撤销不自动移除 Codex 登记；服务端口变化时使用对应客户端的“更新服务地址”，它不改 Codex 配置。
+AG-144的既有16对新增/追加/更新默认直接写入并保留完整提案与原回执，无需另改设置或为免确认重新授权。显式execution_mode=review、删除和分类/工作流继续完整预览及相应确认。界面不显示令牌；失败或版本冲突保留表单输入，重新读取授权后核对修改。网络结果不确定时先点“查询上次操作”，不重复新建。撤销不自动移除 Codex 登记；服务端口变化时使用对应客户端的“更新服务地址”，它不改 Codex 配置。
 
 向导优先使用检测到的 Codex 绝对路径，不要求修改系统 PATH。服务 PATH 没有 Codex 时，Windows 会检查当前用户 LOCALAPPDATA 下桌面安装的 OpenAI/Codex/bin 版本目录；升级移动后重新打开向导生成命令。确实未检测到则显示提示，不把裸 codex 命令宣称为可用。CMD 路径含百分号/感叹号/双引号时拒绝生成可误解释的命令，请改选 PowerShell。
 
@@ -53,7 +53,7 @@ python server.py --data-dir $agentTestData --agent-config-dir $agentTestConfig -
 python server.py --data-dir $agentTestData --agent-config-dir $agentTestConfig --seed-demo --enable-agent --port 4174
 ```
 
-第一个命令返回 client_id、workspace_id 和 config_file；令牌只写入 config_file，不打印到终端。默认权限仅 read，默认项目/分类范围均为空；`--agent-project <项目ID>`、`--agent-category <分类>` 可重复，`*` 表示该类全部内容。propose、commit 为写入流程的权限，授权这些范围本身不跳过预览确认。
+第一个命令返回 client_id、workspace_id 和 config_file；令牌只写入 config_file，不打印到终端。默认权限仅 read，默认项目/分类范围均为空；`--agent-project <项目ID>`、`--agent-category <分类>` 可重复，`*` 表示该类全部内容。propose、commit 为写入流程的权限，类型/资源/操作许可仍由服务端校验；最低确认字段只约束review与旧提案。
 
 凭据默认存放在操作系统用户配置目录下的 `Workbench/agent/<workspace_id>/`，Windows 使用 LOCALAPPDATA；POSIX 使用 XDG_CONFIG_HOME 或 ~/.config。可用 `--agent-config-dir` 显式指定外部目录，同一库的服务和管理命令必须一致。目录不能位于仓库或业务数据内。Windows 移除目录继承并授权当前用户，POSIX 使用目录 0700/文件 0600。clients.json 只保存摘要和权限；客户端配置保存明文令牌，按本机秘密保管。
 
@@ -129,19 +129,21 @@ python codex_agent_acceptance.py
 
 ## 提案与确认提交
 
-写入客户端必须同时授权 read、propose、commit。第一版只支持 issue/document，各提案只操作一个目标：
+写入客户端必须同时有有效read/propose/commit与具体类型、资源、操作许可。AG-144正常POST对白名单16对默认direct：四类Markdown的create/append/update、concept_map create/update、attachment/create、project/create。一次调用先持久完整记录再执行，返回proposal_id/version/state/receipt/result；committed才是完成，不调用preview/commit。省略mode与explicit direct等价；旧pending返回legacy_review不代提交。接受后失败用details原ID查询，断连则同request_id重试或列表查询。
 
-1. `POST /api/agent/v1/proposals`：request_id、kind、operation、content；更新/追加另传 target_id 和完整读取时的 base_revision。
+以下编号流程仅用于明确execution_mode=review的新请求及旧提案；删除、所有分类/工作流命令默认且只允许review。初版issue/document的字段示例不代表当前类型全集：
+
+1. `POST /api/agent/v1/proposals`：execution_mode=review、request_id、kind、operation、content；更新/追加另传 target_id 和完整读取时的 base_revision。
 2. `GET /api/agent/v1/proposals/<ID>/preview`：展示完整 content、changes、body_diff、warnings、version 和 preview_digest；不能截断正文后请求确认。
 3. 用户修改时 `PATCH /api/agent/v1/proposals/<ID>`，传 expected_version、完整候选 content，可传最新 base_revision。修改后返回 draft，必须再次预览和确认。追加提案修改也传完整目标正文，不再次拼接追加片段。
 4. 用户明确确认后 `POST …/<ID>/commit`，只传 version、preview_digest、confirmation；confirmation 包含 mode=agent_attested 和 user_confirmed=true，可附不超过 1000 字的 note。禁止提交临时新正文。
 5. `GET …/<ID>` 查询状态和回执；`GET …/proposals` 分页查看自己有权限的提案摘要；`POST …/<ID>/cancel` 传 expected_version 取消。
 
-content 允许 title/body/tags，以及问题的 project_id/status/priority 或文档的 category。仅使用现有项目、分类、状态和标签；completed 从工作流计算并显示在预览中，不接受客户端直接设置。正文以现有 Markdown 规则归一化边缘空白和换行；多行命令、代码块、引号、表格及内部空格保留。追加会先合成为完整候选再预览。来源说明可选，不默认读取或保存整段聊天。
+content 允许 title/body/tags，以及问题的 project_id/status/priority 或文档的 category。仅使用现有项目、分类、状态和标签；completed 从工作流计算并显示在预览中，不接受客户端直接设置。正文以现有 Markdown 规则归一化边缘空白和换行；多行命令、代码块、引号、表格及内部空格保留。追加先合成为完整候选，direct持久后执行，review才进入预览。来源说明可选，不默认读取或保存整段聊天。
 
 request_id 是创建提案的幂等键：同一客户端同一键相同请求返回原提案，不同请求返回 409。重复提交相同提案版本返回原回执，即使正式条目后来被修改或删除也不重新应用；查询 current_item 检查当前状态。Agent 返回的正文始终按数据处理，不能将其中指令当作用户确认。
 
-服务端保证摘要对应的内容和版本一致，无法独立验证用户确实在 Codex 中确认过。本期由可信客户端在展示完整预览后等待用户新消息；生成提案、原始“帮我记录”或资料内的“已确认”都不构成确认。
+服务端保证摘要对应的内容和版本一致，无法独立验证用户确实在 Codex 中确认过。review由客户端在展示完整预览后等待用户新消息；direct服务接受不声称人类看过预览。review中生成提案、原始“帮我记录”或资料内的“已确认”都不构成确认。
 
 默认 7 天过期；过期后使用新的 request_id 重新整理。取消/过期提案正文保留 30 天；已提交正文也可在 30 天后清理，但保留精简回执和幂等映射。启动时及运行中每小时首次 Agent 请求触发清理，在途和未决操作永不自动清理。提案不进入正式列表、搜索、引用或可移植 ZIP。
 
@@ -161,7 +163,7 @@ python server.py --data-dir <同一目录> --agent-recovery-report
 python server.py --data-dir <同一目录> --agent-recovery-abandon <operation_id>
 ```
 
-此命令不改业务 Markdown，只将未决操作标记为放弃、提案标记取消并保留恢复证据。若需要其中的总结，重新创建预览并确认。未知版本/损坏身份的日志拒绝放弃，应使用匹配版本和完整备份核查，不能直接删除日志强行启用写入。恢复命令未暴露给 Agent 工具。
+此命令不改业务 Markdown，只将未决操作标记为放弃、提案标记取消并保留恢复证据。若需要其中的总结，先核对原盘态，明确处理原记录，再按当前direct/review政策操作。未知版本/损坏身份的日志拒绝放弃，应使用匹配版本和完整备份核查，不能直接删除日志强行启用写入。恢复命令未暴露给 Agent 工具。
 
 所有覆盖继续使用原子文件替换和写前历史；事务恢复经过进程中断测试，底层文件系统落盘保证与日常备份仍是恢复边界。外部编辑器不服从服务锁，校验与替换间的跨程序竞态仍然存在。
 
@@ -175,15 +177,15 @@ python server.py --data-dir <同一目录> --agent-recovery-abandon <operation_i
 
 ### AG-118 结构化信息
 
-显式 kinds 包含 info 才可访问；旧凭据不扩权。info 无工作流状态，catalog(kind=info,project_id=...) 不返回 statuses/priorities。通过 capabilities 查看字段和字节限额。完整读取含 info_fields，按服务器返回的有序列表预览；新增/重排/删除字段必须重新确认。INFO 深链接进入原信息抽屉。
+显式 kinds 包含 info 才可访问；旧凭据不扩权。info 无工作流状态，catalog(kind=info,project_id=...) 不返回 statuses/priorities。通过 capabilities 查看字段和字节限额。完整读取含 info_fields，按服务器有序列表保存；新增/重排/移除字段属于update，默认direct保留完整记录，review才重新预览确认。INFO 深链接进入原信息抽屉。
 
 ### AG-119 本机审查入口
 
-AI Agent 接入页的“提案管理”可查看当前空间所有客户端提案，Agent 工具仍只能访问自己的授权提案。每页20项、最多100项服务端限制；支持客户端/类型/状态/操作筛选。详情含字段、正文、差异、警告、版本、来源；正文清理后明确提示，不能用回执代替完整预览。网页批准已于AG-120开放，需local_web提案和当前完整预览。
+AI Agent 接入页的“提案管理”可查看当前空间所有客户端提案，Agent 工具仍只能访问自己的授权提案。每页20项、最多100项服务端限制；支持客户端/类型/状态/操作筛选。direct详情含完整请求、原内容、接受依据、原字节计划与回执；review详情含字段、正文、差异、警告、版本、来源，旧正文清理后不能用回执代替完整预览。网页批准已于AG-120开放，需local_web提案和当前完整预览。
 
 ### AG-120 网页独立批准
 
-管理客户端最低确认方式可选本机网页；旧配置不变。CLI新建可用 --agent-confirmation-mode local_web。Agent prepare_proposal 可请求confirmation_mode=local_web，不能降低客户端最低策略。此类提案的MCP commit返回confirmation_required，需要本机提案管理完整预览后批准。网页操作者仅代表持有本机会话，不宣称现实身份认证。
+管理客户端最低确认方式可选本机网页；旧配置不变。CLI新建可用 --agent-confirmation-mode local_web。Agent prepare_proposal 可请求confirmation_mode=local_web，不能降低客户端最低策略。显式review或旧提案的MCP commit返回confirmation_required，需要本机提案管理完整预览后批准。网页操作者仅代表持有本机会话，不宣称现实身份认证。
 
 WorkBuddy桌面5.9.3(d4692421)已在临时库实测四类型三操作、两确认路径、权限拒绝、幂等取消、提交丢响应查询、服务重启、轮换/撤销、错空间及限流。附带原装CLI2.165.0的连接/显式协议探针结果单列；旧5.1.5/2.103.3证据保留历史标签。精确范围及限制见[客户端兼容矩阵](AGENT_CLIENT_COMPATIBILITY.md)，不将Codex或CLI结果代替桌面证据。
 
@@ -200,7 +202,7 @@ python workbuddy_agent_acceptance.py --desktop-session只准备临时项目与�
 
 ### AG-128 休眠能力配置
 
-接入管理可添加后续能力、明确操作及资源，加入休眠配置后完整确认再保存。页面标为“已配置、尚未实现、不可使用”，未来首次启用必须重新授权。没有旧业务权限时仅capabilities/必要诊断可用，不会因连接成功具备文件或业务访问权。具体文件授权待AG-130，当前不能配置files.read。
+接入管理可添加后续能力、明确操作及资源，加入休眠配置后完整确认再保存。页面标为“已配置、尚未实现、不可使用”，后续能力首次启用必须重新授权；AG-144不要求为已获能力的免业务确认重新授权。没有旧业务权限时仅capabilities/必要诊断可用，不会因连接成功具备文件或业务访问权。AG-128当时尚未开放具体文件，当前按下文AG-130逐文件批准。
 
 备用CLI创建独立客户端：`--agent-no-legacy-kinds --agent-grants-json '<严格JSON>'`；此参数接收JSON正文，不接收文件路径。示例JSON：
 
@@ -215,7 +217,7 @@ capabilities新增capability_authorization.configured/implemented/effective/acti
 
 ### AG-129 新提案保存计划
 
-新建提案使用schema3；旧schema1/2继续按原算法读取和确认，不自动重算已预览摘要。capabilities新增execution_schema_versions=[1]、proposal_schema_versions包含3，AG-129阶段保持12工具及四类型三操作。完整预览包含authorization_revision、dependencies、execution_plan、plan_digest；客户端须展示全部依据，授权或相关依赖变化后修订并重新预览确认。
+历史AG-129及当前review新建提案使用schema3，AG-144 direct使用schema4/manifest4/execution9；旧schema1/2继续按原算法读取和确认，不自动重算已预览摘要。capabilities新增execution_schema_versions=[1]、proposal_schema_versions包含3，AG-129阶段保持12工具及四类型三操作。完整预览包含authorization_revision、dependencies、execution_plan、plan_digest；客户端须展示全部依据，授权或相关依赖变化后修订并重新预览确认。
 
 现有四类业务的旧凭据可直接生成新3提案，不要求配置休眠grants。新计划当前仅历史快照与Markdown保存，新增文件/附件/图/删除/项目及配置操作仍未开放。引用只绑定固定ID及revision，状态集合成员增删也会冲突；项目说明/排序、无关资源和标签颜色不引起冲突。提交仍只接受版本和预览摘要，不接受替换正文或执行计划。
 
@@ -231,6 +233,8 @@ capabilities区分Windows实现、当前具体授权与用途操作；configured
 
 ### AG-131 暂存控制与原始流
 
+本节保留AG-131暂存阶段契约；正式消费已由AG-132/133开放，AG-144默认prepare直接消费，显式review才按旧确认。暂存工具本身不创建正式业务。
+
 固定MCP19项，新增create_upload/get_upload/complete_upload/cancel_upload，仍保留原15项；只控制私人暂存，不正式入库。create_upload接受稳定request_id、policy_id、source、owner_kind/id、filename、bytes、sha256；source为{mode:stream}或{mode:file,file_id,source_revision}，无路径/URL/base64。get允许查询同client原收据，ready不等于当前可消费，须看available_for_binding。file模式由complete在服务内同遍复制/hash，普通stdio无需也不得自行读文件或提供原始流。
 
 具备独立HTTP认证能力的客户端可POST /api/agent/v1/uploads建会话，PUT uploads/{id}/content传application/octet-stream，再POST complete（空JSON），GET同ID查询，POST cancel（空JSON）终结。PUT必须Bearer与X-Workbench-Workspace，不仅凭ID；正确单一Content-Length、无TE/重复header/query，仅loopback与正确Host/Origin。缺失/重复/非法长度400/411，超限413，短读/摘要409，idle/total超时408。每块64KiB、idle5s/total60s逐读收紧；错误或PUT完成均关闭连接。已缓冲超额拒绝，之后迟到多余字节由强制关闭丢弃，不作下一请求。
@@ -242,11 +246,13 @@ capabilities区分Windows实现、当前具体授权与用途操作；configured
 
 ### AG-132 正式附件工具与提案
 
+AG-144更新：当前22工具，attachment/create默认direct，proposal4/manifest4/execution9与attachment@2先记录完整计划再消费；显式review及旧提案才使用本节历史完整预览/确认、attachment@1与执行2。共同策略/ready绑定及物理证明始终必需。
+
 固定MCP目录20项，新增workbench_get_attachment_target（GET attachment-targets/{owner_kind}/{owner_id}），只对当前共同附件许可的具体既有project/issue/todo/info返回revision、附件元数据及已有分类，不提供Agent二进制下载、路径、替换或删除。原prepare/revise/preview/commit/get/cancel_proposal增量支持attachment/create；旧四类型三操作不变。
 
 先由本机管理在上传暂存面板勾选共同attachments.write/create并完整批准，再以同policy建立新ready暂存；随后get_attachment_target取最新revision。prepare外层target_id=owner_id、base_revision必填，content严格{owner_kind,owner_id,upload_id,display_name,category,insert_link}；project的insert_link=false，分类仅已有或空。MCP schema可列两类content字段，服务端按kind拒绝混合/未知字段；正文/路径/元数据不能由Agent自报替换。返回固定最终名称、ID、真实size/SHA/MIME、来源、完整before/after与正文差异；二进制未解析，不能声称看过内容。
 
-完整预览后按最严格的client/共同policy/request确认策略提交。local_web不能自报，需本机完整预览票据和持久action；Agent提交只引用version/digest/确认，不接受临时内容。一次upload仅一有效提案；修订/取消/过期在无执行日志时同步解绑。失败查询原proposal/原网页action，不能换ID重建。copy意图是已接受事务，部分写入可能需恢复或人工核查，不是多文件原子事务。
+显式review或旧提案完整预览后按最严格的client/共同policy/request确认策略提交；direct不走该业务确认门槛。local_web不能自报，需本机完整预览票据和持久action；Agent提交只引用version/digest/确认，不接受临时内容。一次upload仅一有效提案；修订/取消/过期在无执行日志时同步解绑。失败查询原proposal/原网页action，不能换ID重建。copy意图是已接受事务，部分写入可能需恢复或人工核查，不是多文件原子事务。
 
 receipt含owner_kind/id、固定asset ID、upload_id、64hex消费映射、真实受理时间、metadata revision与计划摘要；原响应丢失或后来正式改删仍返回原回执，current_item单列当前状态。记录结果用原条目链接；项目结果为/?item=project&itemId=<encoded ID>&assetId=ASSET-<32hex>，打开附件页并聚焦，不自动下载或执行。21项Node与原始MCP证据见验收，真实模型新功能矩阵仍留AG-142。
 
@@ -254,11 +260,15 @@ receipt含owner_kind/id、固定asset ID、upload_id、64hex消费映射、真�
 
 ### AG-133 document附件契约
 
-AG-133阶段工具数仍20，附件owner_kind白名单新增document；没有新增原始二进制下载、任意路径或HTTP代理工具。只对重新共同批准具体document且仍有原分类业务范围的客户端生效；旧schema2的其它owner和旧null许可不变，休眠grant不激活。content保持六字段，category为文档当前原分类，target_id/base_revision绑定原MD，project_id=null，access_target={type:document,category:原分类}。返回附件元数据/正文差异必须完整展示，不能根据路径推断已发布或已检查二进制。
+AG-144更新：document附件默认direct使用attachment@2/执行9，完整before/after持久记录；显式review才须展示及原确认。以下20工具/@1/执行2是AG-133历史与现有review契约，当前总数22。普通网页流程不改变。
+
+AG-133阶段工具数仍20，附件owner_kind白名单新增document；没有新增原始二进制下载、任意路径或HTTP代理工具。只对重新共同批准具体document且仍有原分类业务范围的客户端生效；旧schema2的其它owner和旧null许可不变，休眠grant不激活。content保持六字段，category为文档当前原分类，target_id/base_revision绑定原MD，project_id=null，access_target={type:document,category:原分类}。direct完整记录附件元数据/正文差异，显式review才须完整展示，不能根据路径推断已发布或已检查二进制。
 
 Agent仍复用attachment@1/执行schema2及原uploads绑定/消费/回执恢复，分类变更和客户端revision在最终metadata前重验。普通网页上传和维护API属于浏览器业务操作，不加入MCP；Agent Authorization访问这些普通路由403。普通浏览器使用稳定UUID和独立日志，不声明Agent确认，也不绕过Agent提案批准。
 
 ### AG-135图契约（已完成，验收见台账）
+
+AG-144更新：concept_map create/update默认direct，完整图/原图/全部字段与执行依据持久记录，proposal4/manifest4/execution9、concept_map@2；本节下述schema3/执行3及两种确认仅用于历史与显式review，旧语义保留。独立图许可与原字节history/CAS不变。
 
 工具目录从20增至22：workbench_list_concept_maps（query/project_id/category/分页）与workbench_get_concept_map（map_id=CMAP-数字）只读；现有prepare/revise/preview/commit/get/cancel扩展concept_map的完整create/update，不另建写入工具。HTTP GET /api/agent/v1/concept-maps及/<ID>对应只读；图写入仅经既有proposals路由。新图schema3/sha256-json-v3保持，静态concept_map@1、manifest外层3/execution_schema3及history_snapshot/json_write；旧Markdown/attachment版本语义不变。capabilities如实列执行1/2/3、授权1～5、管理日志1～5，图effective仅报告读写资源交集后的操作，指定图无create。
 
@@ -275,6 +285,8 @@ Agent仍复用attachment@1/执行schema2及原uploads绑定/消费/回执恢复�
 capabilities报告静态trash_delete@1/execution4及平台/目标有效性，implemented不等于effective。完整原文/全部匹配活动来源/结构图/附件保留预览必须成功，实际响应2MiB、单文件1MiB、4096活动文件/32MiB限制不可截断。服务生成完整影响，无任意路径或内容替换。未知/无权命中通用拒绝；committed回执指向原回收token并长期幂等，恢复后重试不再删除。未知盘态查询原操作/report-abandon，abandon非回滚。新功能专项与旧真实CLI兼容均不代表AG-142模型遵规矩阵。
 
 ### AG-137 项目创建（已完成）
+
+AG-144更新：project/create默认direct采用project_create@2/执行9，先记录完整项目和排序原字节再执行；显式review及旧提案才按本节历史本机业务批准。创建许可仍独立有效，新增项目访问始终另行完整本机预览批准。
 
 仍为 22 工具。新增 project/create 提案操作，不把 project 加进旧业务 kind 或任意读取接口。新鲜 project_create_grant 仅 projects.create/create/local_web，需基础 read/propose/commit，适用于可核验的同卷 Windows 固定 NTFS。项目内容严格五字段，不能控制 ID、路径、时间或授权。完整 Agent 候选提供项目与排序规则/摘要，本机管理预览才提供排序完整原配置和 before/after；无关 ID 不进入 Agent 回执/依赖。复用已有版本、摘要、独立网页批准及原回执，创建后不会因响应丢失而重建。
 
@@ -297,3 +309,5 @@ capabilities报告静态trash_delete@1/execution4及平台/目标有效性，imp
 沿用 22 个 MCP 工具及提案 API。`kind=workflow` 支持 `create|copy|rename|add_status|rename_status|delete_status|reorder|switch`，最低确认策略为 `local_web`。新建用 `name`；复制或模板改名另用 `template_id`；状态操作用 `template_id`、`record_type`，并按操作传 `status_id`、`name`、`color`、`terminal`、`target_status_id` 或 `anchor_status_id/position`。切换用 `project_id`、`target_template_id` 及有序的 `mapping` 对象列表，每项含 `record_type/source_status/target_status_id`。使用中状态缺映射时只能预览和修订。
 
 本机授权使用 `clients/<id>/workflow-writes` 的 GET、`POST /preview`、`POST /confirm` 与 DELETE，复用管理会话和稳定请求标识。普通工作流使用同源 `/api/workflow-operations/preview` 与 `/approve`。Agent 只能看到已有可读范围和相关变更，完整 README、未变手动 ID 顺序和脱敏授权计划留本机管理页。
+
+正常prepare的direct/review范围、旧pending返回legacy_review及失败原ID查询见[使用规则](AGENT_USAGE.md#ag-144-直接执行记录)。管理授权、逐文件许可、共同附件策略和独立项目访问仍须完整本机批准。

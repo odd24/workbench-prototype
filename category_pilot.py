@@ -73,7 +73,7 @@ class CategoryCase(ProposalCase):
         self.client_categories = [SOURCE] if family == DOCUMENT else []
         self.kinds = ['document'] if family == DOCUMENT else ['issue']
         self.selection = self.selection_for(family)
-        self.request = {'request_id':'ag142-exact-category-rename', 'kind':'category', 'operation':'rename',
+        self.request = {'execution_mode':'review', 'request_id':'ag142-exact-category-rename', 'kind':'category', 'operation':'rename',
                         'confirmation_mode':'local_web', 'content':self.selection, 'source_note':'仅本轮合成分类改名验收'}
         epoch = str(uuid.uuid5(uuid.NAMESPACE_URL, self.security.workspace_id))
         self.prepared = self.plan(epoch, now_iso())

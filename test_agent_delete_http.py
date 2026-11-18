@@ -30,6 +30,8 @@ class DeleteBridgeHTTPTests(unittest.TestCase):
     tool = bridge_tests.MCPBridgeTests.tool
 
     def request(self, route, method='GET', payload=None, headers=None):
+        if route == '/api/agent/v1/proposals' and method == 'POST' and isinstance(payload, dict):
+            payload = {'execution_mode':'review', **payload}
         request = Request(self.workbench.base_url + route, method=method,
                           data=json.dumps(payload).encode('utf-8') if payload is not None else None,
                           headers={'Content-Type':'application/json', **(headers or {})})

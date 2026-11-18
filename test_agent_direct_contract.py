@@ -150,7 +150,7 @@ class DirectContractTests(unittest.TestCase):
 
 class DirectLegacyFenceTests(AgentFixture, unittest.TestCase):
     def test_future_schema_stops_store_before_recovery_or_business_write(self):
-        original = self.service.prepare_proposal(self.client, self.spec())
+        original = self.service._prepare_review_proposal(self.client, self.spec())
         path = self.store.proposals / (original['proposal_id'] + '.json')
         value = json.loads(path.read_text(encoding='utf-8'))
         value.update(schema_version=5, execution_mode='direct')
@@ -163,8 +163,8 @@ class DirectLegacyFenceTests(AgentFixture, unittest.TestCase):
         self.assertEqual(evidence(), before)
         self.assertEqual(self.repo.list_records(), [])
 
-    def test_contract_import_does_not_commit_old_pending_or_change_defaults_yet(self):
-        original = self.service.prepare_proposal(self.client, self.spec())
+    def test_explicit_legacy_review_keeps_pending_unsubmitted(self):
+        original = self.service._prepare_review_proposal(self.client, self.spec())
         persisted = self.store._load(original['proposal_id'], expire=False)
         self.assertEqual(persisted['schema_version'], 3)
         self.assertEqual(persisted['state'], 'draft')

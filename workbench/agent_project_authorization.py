@@ -99,7 +99,7 @@ class ProjectCreateGrantManagement:
                 raise AgentError('forbidden', '项目创建需要完整基本权限', 403)
             preview = {**self.list(key), 'client_name':client['name'],
                        'after':grant_value(True), 'unchanged_project_ids':client['project_ids'],
-                       'disclosure':'每次只创建一个新项目，必须由本机网页独立批准。该许可不扩大既有项目访问范围；既有通配权限原本可能覆盖新项目。授权版本改变，原版本绑定的暂存/附件策略需要重新批准。'}
+                       'disclosure':'每次只创建一个新项目，默认直接执行并保留完整记录；显式review仍须本机网页独立批准。该许可不扩大既有项目访问范围；既有通配权限原本可能覆盖新项目。授权版本改变，原版本绑定的暂存/附件策略需要重新批准。'}
             token = secrets.token_hex(32)
             now = time.monotonic()
             tickets = self.runtime.preview_tickets

@@ -114,7 +114,7 @@ async function main() {
     let registry = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
     assert.equal(registry.schema_version, 5); assert.equal(registry.clients[created.client_id].authorization_schema_version, 6);
     assert.equal(registry.clients[created.client_id].delete_grants.grants.length, 2);
-    const proposal = await agent('proposals', 'POST', {request_id:'delete-info-browser', kind:'info', operation:'delete', target_id:info.id, base_revision:info.revision, source_note:'本轮合成删除预览'});
+    const proposal = await agent('proposals', 'POST', {execution_mode:'review', request_id:'delete-info-browser', kind:'info', operation:'delete', target_id:info.id, base_revision:info.revision, source_note:'本轮合成删除预览'});
     const preview = await agent(`proposals/${proposal.proposal_id}/preview`);
     assert.equal(preview.confirmation_mode, 'local_web'); assert.equal(preview.content.impacts.length, 1);
     assert.equal(preview.content.impacts[0].source.item.id, referringDocument.id);
@@ -156,7 +156,7 @@ async function main() {
     assert.deepEqual(fs.readFileSync(infoPath), infoBefore);
     const replay = await agent(`proposals/${proposal.proposal_id}/commit`, 'POST', {version:1, preview_digest:preview.preview_digest, confirmation:{mode:'agent_attested', user_confirmed:true}});
     assert.deepEqual(replay, completed.receipt); assert.equal(fs.existsSync(infoPath), true);
-    const graphProposal = await agent('proposals', 'POST', {request_id:'delete-graph-browser', kind:'concept_map', operation:'delete', target_id:targetGraph.id, base_revision:targetGraph.revision});
+    const graphProposal = await agent('proposals', 'POST', {execution_mode:'review', request_id:'delete-graph-browser', kind:'concept_map', operation:'delete', target_id:targetGraph.id, base_revision:targetGraph.revision});
     await agent(`proposals/${graphProposal.proposal_id}/preview`);
     await client.evaluate("setPage('agent_proposals').then(() => true)");
     await waitForPage(client, `!!document.querySelector('[data-proposal-id="${graphProposal.proposal_id}"]')`);
@@ -224,7 +224,7 @@ async function main() {
     await waitForPage(client, "!!document.querySelector('#agentProjectDeletionPanel [data-agent-action=project-creation-revoke]') && !agentSettingsFeature.isBusy()");
     assert.deepEqual((await agent('capabilities')).kind_operations.project, ['delete']);
     const listedProject = (await agent('projects')).items.find(item => item.id === project.id);
-    const cascade = await agent('proposals', 'POST', {request_id:'cascade-project', kind:'project', operation:'delete', target_id:project.id, base_revision:listedProject.revision});
+    const cascade = await agent('proposals', 'POST', {execution_mode:'review', request_id:'cascade-project', kind:'project', operation:'delete', target_id:project.id, base_revision:listedProject.revision});
     const retainedGraphPath = path.join(data, 'concept-maps', `${referencingGraph.id}.json`);
     const retainedGraph = fs.readFileSync(retainedGraphPath);
     await client.evaluate("setPage('agent_proposals').then(() => true)");

@@ -77,6 +77,10 @@ python performance_acceptance.py
 
 性能脚本只使用系统临时目录。默认规模与机器基线见 [大数据性能验收](docs/PERFORMANCE_ACCEPTANCE.md)。任何手工验收也应使用一次性目录，不要在真实 `workbench-data/` 上执行迁移、清理或压力测试。
 
+AG-144：已有问题/待办/信息/文档的新建、追加与更新，概念图新建/更新，附件创建和项目创建，默认一次prepare直接写入并保留完整提案、执行依据和原回执；无需业务预览或额外确认，也不要求为免确认重新授权。显式`execution_mode=review`保留原流程；删除、分类和工作流始终完整预览及批准。现有范围/操作许可和管理授权继续校验，未知结果先查原提案。提案管理可查看完整“执行记录”。[使用规则](docs/AGENT_USAGE.md#ag-144-直接执行记录)
+
+以下AG-116～143段落保留各阶段历史范围；涉及逐业务预览/确认的表述在AG-144后仅适用于旧提案和显式review，授权管理批准不变。
+
 AG-116 类型授权：管理页可显式选择 issue/document/todo/info，CLI 创建支持重复 `--agent-kind`。旧客户端及省略该字段仍仅 issue/document；AG-116 阶段仅开放 issue/document；AG-117 已开放 todo，info 已于 AG-118 开放，先查 capabilities。实施状态见 docs/AI_AGENT_PROGRESS.md。
 
 AG-117 已开放受 kinds 授权的待办查询、新建、正文追加与更新，支持工作流、截止日期和 todo 深链接；info 已于 AG-118 开放。未授权 todo 的旧客户端权限不变。

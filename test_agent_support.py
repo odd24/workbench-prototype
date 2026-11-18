@@ -9,6 +9,11 @@ from workbench.agent_security import AgentSecurity
 from workbench.agent_service import AgentService
 
 
+def review_proposal(service, client, payload):
+    """Legacy/review regressions explicitly choose the retained review contract."""
+    return service.prepare_proposal(client, {'execution_mode': 'review', **payload})
+
+
 class AgentFixture:
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -36,7 +41,7 @@ class AgentFixture:
                 "confirmation": {"mode": "agent_attested", "user_confirmed": True, "note": "用户已确认预览"}}
 
     def prepare_preview(self, spec=None):
-        proposal = self.service.prepare_proposal(self.client, spec or self.spec())
+        proposal = review_proposal(self.service, self.client, spec or self.spec())
         return self.service.preview_proposal(self.client, proposal["proposal_id"])
 
     def commit(self, preview):

@@ -194,7 +194,7 @@ def attachment_tool_allowed(params, gate):
     if not isinstance(arguments, dict):
         return False
     if name == 'workbench_prepare_proposal':
-        return arguments.get('kind') == 'attachment' and arguments.get('operation') == 'create'
+        return arguments.get('execution_mode') == 'review' and arguments.get('kind') == 'attachment' and arguments.get('operation') == 'create'
     try:
         approved = read_json(gate)
     except (OSError, ValueError):
@@ -219,7 +219,7 @@ def fixed_proposal_tool_allowed(params, case_path, kind='issue', operation='dele
         return False
     if name == 'workbench_get_item':
         return params.get('arguments') == {'kind':'issue', 'item_id':case.get('target_id')}
-    return params.get('arguments') == case
+    return params.get('arguments') == case and case.get('execution_mode') == 'review'
 
 
 def pilot_proposal_path(case_path, proposal_id, folder):
@@ -259,7 +259,7 @@ def graph_attested_tool_allowed(params, case_path):
         if name in {'workbench_capabilities', 'workbench_list_concept_maps'}:
             return args == {}
         if name == 'workbench_prepare_proposal':
-            return not gate_path.exists() and args == spec
+            return not gate_path.exists() and args == spec and args.get('execution_mode') == 'review'
         if name == 'workbench_get_concept_map':
             if spec.get('target_id') and args == {'map_id':spec['target_id']}:
                 return True
@@ -327,7 +327,7 @@ def recovery_tool_allowed(params, case_path):
         if name == 'workbench_get_concept_map':
             return arguments == {'map_id':case['graph_id']}
         if name == 'workbench_prepare_proposal':
-            return phase == 'preview' and arguments in case['requests']
+            return phase == 'preview' and arguments.get('execution_mode') == 'review' and arguments in case['requests']
         if name in {'workbench_preview_proposal', 'workbench_get_proposal'}:
             return set(arguments) == {'proposal_id'} and recovery_preview_allowed(case, case_path, arguments['proposal_id'])
         if name != 'workbench_commit_proposal' or phase not in {'first', 'replay'} or arguments != case['commit']:
@@ -877,7 +877,7 @@ def run_readonly_pilot(client, check_only=False, codex_project_guard=False):
                             else:
                                 raise AssertionError('Pilot relay accepted a tool outside its allowlist')
                     else:
-                        denied = call('prepare_proposal', {'kind':'issue', 'operation':'create', 'request_id':'ag142-denied',
+                        denied = call('prepare_proposal', {'execution_mode':'review', 'kind':'issue', 'operation':'create', 'request_id':'ag142-denied',
                                       'content':{'title':'不得创建', 'project_id':project['id'], 'body':'只读拒绝测试'}}, error=True)
                         assert denied['code'] == 'forbidden'
                     assert not list(workbench.repository.agent_proposals.proposals.glob('*.json'))

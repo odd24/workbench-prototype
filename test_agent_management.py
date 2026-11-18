@@ -1,3 +1,4 @@
+from test_agent_support import review_proposal
 import json
 import hashlib
 import subprocess
@@ -219,7 +220,7 @@ security.add_client('crash', ['read'], ['*'], [], 'http://127.0.0.1:4173', reque
         client_id = result["client_id"]
         service = self.repo.agent_service
         client = self.security.clients()[client_id]
-        proposal = service.prepare_proposal(client, {"request_id": "preview-old", "kind": "document", "operation": "create", "content": {"title": "待确认", "body": "正文", "category": "原分类"}})
+        proposal = review_proposal(service, client, {"request_id": "preview-old", "kind": "document", "operation": "create", "content": {"title": "待确认", "body": "正文", "category": "原分类"}})
         preview = service.preview_proposal(client, proposal["proposal_id"])
         self.management.mutate("edit", {"workspace_id": self.security.workspace_id, "request_id": "narrow", "expected_version": result["version"], "name": "Codex", "scopes": ["read"], "project_ids": [self.project["id"]], "categories": []}, client_id)
         with self.assertRaises(AgentError) as error:

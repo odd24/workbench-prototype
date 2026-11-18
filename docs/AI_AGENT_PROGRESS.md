@@ -58,7 +58,7 @@
 | AG-141 | 提案管理、恢复入口与诊断整体验收 | 已完成 | 2026-11-10 | 2026-11-10 | AG-132～140 |
 | AG-142 | 新能力真实 Codex、WorkBuddy 兼容验收 | 已完成 | 2026-11-10 | 2026-11-18 | AG-141；监督接受当前最低矩阵，细分范围保留，指定历史清理已闭合 |
 | AG-143 | 新能力兼容、备份、运维与最终交付 | 已完成 | 2026-11-18 | 2026-11-18 | AG-142；四阶段及最终门禁获监督接受，指定 11 处清理已闭合，保留分类不变 |
-| AG-144 | 已授权新增/追加/更新免预览执行及持久提案 | 进行中 | 2026-11-18 | — | AG-143；用户新政策，删除/分类/工作流及管理授权边界保留 |
+| AG-144 | 已授权新增/追加/更新免预览执行及持久提案 | 已完成 | 2026-11-18 | 2026-11-18 | AG-143；用户新政策，删除/分类/工作流及管理授权边界保留 |
 
 状态只使用：待开始、进行中、受阻、已完成、已取消。每项开工记录精确范围、文件、检查和风险；完成记录实际结果、兼容影响和剩余问题。代码写完但未验证仍为进行中。
 
@@ -1931,3 +1931,94 @@ AG-142 的独立检查已验证 App Server 只配置 `workbench_ag142` 时可以
 - 自动检查：`python -m unittest -q test_agent_direct_families test_agent_concept_maps test_agent_project_creation test_agent_attachments test_agent_direct_contract test_agent_direct_execution` 109项/283.178s全部通过，包含旧家族100MiB复制（实际104857600字节、Python峰值1260060字节）、新三家族主要持久阶段、三种附件owner、锁外copy断言及消费持久化。后补真实子进程在三家族发布后os._exit专项1项/3.235s通过；另已单跑三家族发布前撤权、发布后撤权补原回执和受理间隙取消/未知格式，全部通过。13个涉及Python编译、diff及文档检查通过。
 - 监督审查补强附件首次accept的同一short锁：重新preflight/guard、owned重读当前state/version/acceptance及原manifest不存在，再prepare。record到accept间取消/未知新证据不会发布；已有manifest沿原恢复处理。项目已落发布意图但目标缺失保持受阻，不重发；原目录证明后才补排序/回执。三个家族已发布后撤权仍只补原回执。
 - 决定 `AG-144-DEC-002`：新接受证据替代白名单业务预览批准，仍不替代附件共同策略/ready绑定、图具体许可或项目创建许可。项目独立访问仍需完整本机预览及批准，仅扩展可核验的原direct回执证据。初轮测试误把项目未知发布态期望为自动完成，已修正为保守拒绝并单独验证；不放宽物理恢复规则。AG-144继续进行中，下一阶段D统一切换正常入口、工具/提示、管理UI及全门禁；无真实数据/用户配置或模型turn。
+
+### AG-144 D 阶段开工（2026-11-18）
+
+- C提交 `bfc991a` 已完成全部16对内部接点。D切换正常prepare/POST默认、explicit review和旧request命中保护，保持22工具并同步MCP说明/变更注解/capabilities、设置与提案UI及缓存、接入使用/架构/维护/数据格式和本台账。原review回归明确选择review，新增正常默认接口及UI路径单独覆盖，不以测试专用生产开关隐藏行为。
+- 计划运行Python完整发现、全部Node契约/真实浏览器及新增direct主题宽度矩阵、全Python/JS语法、文档/diff和隔离真实Codex MCP（单次prepare默认写入+稳定原回执，旧review/删除/分类/工作流保留；模型turn为0）。附件POST从HTTP外层锁分离，最终短锁仍验证workspace/授权世代，不能在换库/停用后发布；无真实数据或用户配置修改。
+
+### AG-144 D完成与结项（2026-11-18）
+
+- A `c77c350`、B `3add54b`、C `bfc991a`已形成独立提交；D已完成正常prepare/POST的16对默认direct，22工具/MCP说明与变更注解、capabilities、旧pending marker、显式review、完整管理执行记录与独立项目访问、错误原ID及缓存/文档同步。AG-144标已完成，AG-142/143历史不改写。验收与SHA-256见[AG-144默认直接写入验收](AI_AGENT_ACCEPTANCE.md#ag-144-默认直接写入验收)。
+- 数据/API：新proposal4/manifest4/execution9与四家族@2只移除白名单业务确认；原范围/操作/当前授权版本继续验证。原1～3/执行1～8、最低确认字段及旧公开cap字段保留；旧pending不代提交、mode/原版本/内容不混用回执；无格式迁移或新CRUD/编辑器。删除、分类/工作流、授权管理、逐文件/共同附件/独立项目访问仍走原批准。接受后普通失败返回原ID/state，断连按同request/列表找原对象。
+- 自动门禁实际：终版完整Python580项/1289.382s（579通过、1符号链接权限跳过）；全量载入后只读cap兼容字段28项/45.367s补测通过；Node28文件最终全过，首次4文件失败及逐项复跑见验收，不隐去。156 Python/54 JS语法与index清单、规定基础命令、31份Markdown/210个相对目标或锚点及diff检查通过；211个源码指纹终检无变化。真实Codex0.167.0-alpha.3.2/MCP2025-11-25/22工具默认单call、原回执、默认delete/category/workflow review与旧路径通过；模型turn0、用户配置未改。
+- UI实际：direct完整记录不生成票据、不出现业务批准按钮；项目可独立完整预览访问范围，仍需另批。旧review完整画布/字段/正文/差异/警告与批准、两个编辑器及保存/冲突浏览器回归均通过。light/dark、desktop/narrow、长中文、完整原文、转义/focus已实际查看截图；未额外跑完整visual_baseline或performance_acceptance。APP_VERSION=2026.11.18.3，两个Agent脚本缓存20261118.1。
+- 实施过程修复：history/after相同字节的新prepared不能误判已完成；保留原授权/history步骤。接受后错误原ID补齐，管理取消复用同一检查。测试“只预览”夹具与固定试点明确review，relay拒绝缺mode旧case。Node只增加有界就绪/诊断与自有子进程退出；direct收尾先取消临时客户端表单，不放宽业务断言。Codex新增默认记录的search计数修正及默认review helper实际省略mode均实测。
+- 决定 `AG-144-DEC-003`：用户新的免业务确认政策在16对已实现范围生效，不要求重新授权已有有效许可，不将服务接受描述成人类身份/预览/批准。`AG-144-DEC-004`：本轮外部测试收尾遗留与功能完成独立：3个新TEMP残根精确名称及实际profile/合成TXT子项列于验收；清理执行前被自动审批blocked by policy拒绝，未执行/未重试/不绕过。新证据日志/截图/缓存主动保留，不入Git。此前11处用户清理闭合保持，未外推全盘无残留。
+- 当前源码已验证，交付后重启工作台服务并重启/重连MCP客户端以载入新代码与工具说明；无需额外设置或为免确认重新授权。不启动新模型turn、真实桌面客户端或未知后续工作项。最终本地提交只含本工作项源码、相关测试和文档，真实workbench-data/个人配置/日志/截图/缓存均不入Git。
+
+D实际修改文件（完成前Git差异与新增文件清单，共71项）：
+
+```text
+AGENTS.md
+README.md
+attachment_pilot.py
+category_pilot.py
+codex_agent_acceptance.py
+concept_map_pilot.py
+docs/AGENT_CLIENT_COMPATIBILITY.md
+docs/AGENT_INTEGRATION.md
+docs/AGENT_USAGE.md
+docs/AI_AGENT_ACCEPTANCE.md
+docs/AI_AGENT_DIRECT_WRITE_PLAN.md
+docs/AI_AGENT_PROGRESS.md
+docs/ARCHITECTURE.md
+docs/DATA_FORMAT.md
+docs/MAINTENANCE.md
+extension_lifecycle_acceptance.py
+index.html
+issue_delete_pilot.py
+js/features/agent-proposals.js
+js/features/agent-settings.js
+project_create_pilot.py
+project_delete_pilot.py
+recovery_pilot.py
+test_agent_api.py
+test_agent_attachment_workflows.js
+test_agent_attachments.py
+test_agent_capabilities.py
+test_agent_category_changes.py
+test_agent_category_workflows.js
+test_agent_concept_map_workflows.js
+test_agent_concept_maps.py
+test_agent_delete_http.py
+test_agent_delete_workflows.js
+test_agent_deletions.py
+test_agent_direct_contract.py
+test_agent_direct_entry.py
+test_agent_direct_execution.py
+test_agent_direct_families.py
+test_agent_direct_workflows.js
+test_agent_execution.py
+test_agent_extensions.py
+test_agent_files.py
+test_agent_management.py
+test_agent_project_creation.py
+test_agent_project_creation_workflows.js
+test_agent_project_delete.py
+test_agent_proposal_management.py
+test_agent_proposal_workflows.js
+test_agent_proposals.py
+test_agent_settings.js
+test_agent_support.py
+test_agent_web_approval.py
+test_agent_workflow_changes.py
+test_agent_workflow_workflows.js
+test_agent_workflows.js
+test_editor_workflows.js
+test_mcp_stdio.py
+test_workbuddy_acceptance.py
+workbench/agent_attachment_execution.py
+workbench/agent_concept_authorization.py
+workbench/agent_direct_execution.py
+workbench/agent_http.py
+workbench/agent_project_authorization.py
+workbench/agent_proposal_management.py
+workbench/agent_proposals.py
+workbench/agent_service.py
+workbench/agent_tools.py
+workbench/agent_upload_policy.py
+workbench/http_api.py
+workbuddy_agent_acceptance.py
+workflow_pilot.py
+```

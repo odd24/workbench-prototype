@@ -1,5 +1,6 @@
 """AG-138 scoped project cascade and fixed trash identity."""
 
+from test_agent_support import review_proposal
 import base64
 import json
 import shutil
@@ -55,9 +56,9 @@ class ProjectDeleteTests(AgentFixture, unittest.TestCase):
         record = self.repo.create_record({'type':'issue', 'project_id':self.project_id, 'title':'级联内容'})
         self.repo.add_project_asset(self.project_id, '受控附件.txt', base64.b64encode(b'payload').decode())
         with self.assertRaisesRegex(AgentError, '不可级联删除'):
-            self.service.prepare_proposal(self.client, self.spec_delete())
+            review_proposal(self.service, self.client, self.spec_delete())
         self.configure(children=True, assets=True)
-        proposal = self.service.prepare_proposal(self.client, self.spec_delete())
+        proposal = review_proposal(self.service, self.client, self.spec_delete())
         proposal_id = proposal['proposal_id']
         review = self.management.preview(proposal_id)
         preview = review['preview']
@@ -100,14 +101,14 @@ class ProjectDeleteTests(AgentFixture, unittest.TestCase):
         for children, assets in [(True, False), (False, True)]:
             self.configure(children=children, assets=assets)
             with self.assertRaises(AgentError) as caught:
-                self.service.prepare_proposal(self.client, self.spec_delete())
+                review_proposal(self.service, self.client, self.spec_delete())
             self.assertEqual(caught.exception.code, 'impact_unavailable')
         self.configure(children=True, assets=True)
         from urllib.parse import quote
         self.repo.create_document({'title':'外部附件', 'category':'允许',
                                    'body':f"[附件](/api/project-assets/{quote(self.project_id)}/{asset['id']})"})
         with self.assertRaises(AgentError) as caught:
-            self.service.prepare_proposal(self.client, self.spec_delete())
+            review_proposal(self.service, self.client, self.spec_delete())
         self.assertEqual(caught.exception.code, 'impact_unavailable')
         self.assertTrue(self.folder.is_dir())
 

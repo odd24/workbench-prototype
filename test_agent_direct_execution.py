@@ -64,7 +64,7 @@ class DirectExecutionTests(AgentFixture, unittest.TestCase):
 
     def test_idempotency_binds_content_revision_mode_and_legacy_pending(self):
         request = self.candidate()
-        legacy = self.service.prepare_proposal(self.client, request)
+        legacy = self.service._prepare_review_proposal(self.client, request)
         response = self.direct(request)
         self.assertEqual(response['proposal_id'], legacy['proposal_id'])
         self.assertTrue(response['legacy_review'])

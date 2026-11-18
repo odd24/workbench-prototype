@@ -42,7 +42,7 @@ async function main() {
     const editedRelationLabel = '关系长中文'.repeat(10) + '\n第二行 []()%# <img src=x onerror=window.__graphXss=true>';
     assert.ok(editedRelationLabel.length <= 120);
     graph.nodes[0].note = '<script>window.__graphXss = true</script>\n完整说明与换行  引号"';
-    const proposal = await agent('proposals', 'POST', {request_id:'browser-graph-proposal', kind:'concept_map', operation:'create', content:{graph}});
+    const proposal = await agent('proposals', 'POST', {execution_mode:'review', request_id:'browser-graph-proposal', kind:'concept_map', operation:'create', content:{graph}});
     const agentPreview = await agent(`proposals/${proposal.proposal_id}/preview`);
     assert.equal(agentPreview.prepared_graph.nodes[0].note, graph.nodes[0].note);
     assert.equal(fs.existsSync(path.join(data, 'concept-maps', `${proposal.target_id}.json`)), false);
@@ -172,7 +172,7 @@ async function main() {
     const large = {...graph, title:'500节点1000关系完整图'};
     large.nodes = Array.from({length:500}, (_, index) => ({...graph.nodes[0], id:`n${index}`, text:`节点${index}`, note:'', x:(index % 25) * 180, y:Math.floor(index / 25) * 100}));
     large.edges = Array.from({length:1000}, (_, index) => ({...graph.edges[0], id:`e${index}`, from:`n${index % 500}`, to:`n${(index + 1) % 500}`, label:''}));
-    const largeProposal = await agent('proposals', 'POST', {request_id:'browser-large-graph', kind:'concept_map', operation:'create', content:{graph:large}});
+    const largeProposal = await agent('proposals', 'POST', {execution_mode:'review', request_id:'browser-large-graph', kind:'concept_map', operation:'create', content:{graph:large}});
     await client.evaluate("setPage('agent_proposals').then(() => true)");
     await waitForPage(client, `!!document.querySelector('[data-proposal-id="${largeProposal.proposal_id}"]')`);
     await click(`[data-proposal-action="review"][data-proposal-id="${largeProposal.proposal_id}"]`);
@@ -195,7 +195,7 @@ async function main() {
     const updatingRead = await agent(`concept-maps/${proposal.target_id}`);
     const updateCandidate = updatingRead.editable_graph;
     updateCandidate.title = 'Agent更新当前画布的磁盘版';
-    const updating = await agent('proposals', 'POST', {request_id:'browser-graph-external-update', kind:'concept_map', operation:'update', target_id:proposal.target_id, base_revision:updatingRead.revision, content:{graph:updateCandidate}});
+    const updating = await agent('proposals', 'POST', {execution_mode:'review', request_id:'browser-graph-external-update', kind:'concept_map', operation:'update', target_id:proposal.target_id, base_revision:updatingRead.revision, content:{graph:updateCandidate}});
     const updatePreview = await management(`proposals/${updating.proposal_id}/preview`);
     const updateApproval = await management(`proposals/${updating.proposal_id}/approve`, 'POST', {workspace_id:status.workspace_id, version:1, preview_digest:updatePreview.preview.preview_digest, preview_ticket:updatePreview.preview_ticket, request_id:'browser-graph-external-approve'});
     assert.equal(updateApproval.state, 'completed');

@@ -1,5 +1,6 @@
 """AG-128 dormant authorization, durable format fences and legacy isolation."""
 
+from test_agent_support import review_proposal
 import copy
 import hashlib
 import io
@@ -63,7 +64,7 @@ class CapabilityTests(AgentFixture, unittest.TestCase):
             self.assertEqual(error.exception.code, "not_found")
         for capability in ("project", "concept_map", "attachment"):
             with self.assertRaises(AgentError):
-                self.service.prepare_proposal(client, {**self.spec(), "kind": capability})
+                review_proposal(self.service, client, {**self.spec(), "kind": capability})
         self.assertEqual(self.create("independent"), result)
         self.assertNotIn(config["token"], json.dumps(clean_client(client)))
 

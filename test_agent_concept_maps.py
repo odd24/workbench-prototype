@@ -1,5 +1,6 @@
 """AG-135 strict graph contracts; fixtures never use a real workbench directory."""
 
+from test_agent_support import review_proposal
 import copy
 import json
 import tempfile
@@ -176,7 +177,7 @@ class GraphProposalTests(AgentFixture, unittest.TestCase):
         runtime = AgentRuntime(self.repo, base=self.base / 'credentials')
         runtime.status(session=True)
         management = ProposalManagement(runtime)
-        proposal = self.service.prepare_proposal(self.client, self.graph_spec(confirmation_mode='local_web'))
+        proposal = review_proposal(self.service, self.client, self.graph_spec(confirmation_mode='local_web'))
         key = proposal['proposal_id']
         preview = management.preview(key)
         payload = {field:preview[field] for field in ('workspace_id', 'version', 'preview_digest', 'preview_ticket')}
@@ -206,7 +207,7 @@ from workbench.agent_service import AgentService
 r=Repository(Path(sys.argv[1]));s=AgentSecurity(r.root,Path(sys.argv[2]));a=AgentService(r,s)
 c=s.clients()[sys.argv[3]];spec=json.loads(Path(sys.argv[4]).read_text(encoding='utf-8'))
 a.store.checkpoint=lambda stage:os._exit(75) if stage==sys.argv[5] else None
-a.prepare_proposal(c,spec)
+a.prepare_proposal(c,{'execution_mode':'review',**spec})
 '''
         for stage in ('concept_map_id_claimed', 'concept_map_reserved'):
             fixture = AgentFixture(); fixture.setUp()
@@ -221,9 +222,9 @@ a.prepare_proposal(c,spec)
                 self.assertEqual(result.returncode, 75, result.stderr)
                 from workbench.agent_service import AgentService
                 repo = Repository(fixture.repo.root); service = AgentService(repo, fixture.security)
-                retried = service.prepare_proposal(client, spec)
+                retried = review_proposal(service, client, spec)
                 self.assertEqual(retried['target_id'], 'CMAP-0002' if stage == 'concept_map_id_claimed' else 'CMAP-0001')
-                self.assertEqual(service.prepare_proposal(client, spec)['proposal_id'], retried['proposal_id'])
+                self.assertEqual(review_proposal(service, client, spec)['proposal_id'], retried['proposal_id'])
                 self.assertEqual(len(list(service.store.proposals.glob('*.json'))), 1)
                 self.assertEqual(repo.list_concept_maps(), [])
             finally: fixture.tearDown()
@@ -255,7 +256,7 @@ a.commit_proposal(c,p['proposal_id'],{'version':p['version'],'preview_digest':p[
                             before = (fixture.repo.concept_maps_dir / f"{old['id']}.json").read_bytes()
                             spec.update(target_id=old['id'], base_revision=old['revision'])
                             value['title'] = '完整更新候选'
-                        proposal = fixture.service.prepare_proposal(client, spec)
+                        proposal = review_proposal(fixture.service, client, spec)
                         preview = fixture.service.preview_proposal(client, proposal['proposal_id'])
                         result = subprocess.run([sys.executable, '-c', script, str(fixture.repo.root), str(fixture.base / 'credentials'), client['client_id'], proposal['proposal_id'], stage],
                                                 cwd=Path(__file__).parent, capture_output=True, timeout=20)
@@ -283,10 +284,10 @@ a.commit_proposal(c,p['proposal_id'],{'version':p['version'],'preview_digest':p[
 
     def test_create_reservation_preview_commit_receipt_revision_and_reopen(self):
         spec = self.graph_spec()
-        proposal = self.service.prepare_proposal(self.client, spec)
+        proposal = review_proposal(self.service, self.client, spec)
         self.assertEqual(proposal['target_id'], 'CMAP-0001')
         self.assertEqual(self.repo.list_concept_maps(), [])
-        self.assertEqual(self.service.prepare_proposal(self.client, spec)['proposal_id'], proposal['proposal_id'])
+        self.assertEqual(review_proposal(self.service, self.client, spec)['proposal_id'], proposal['proposal_id'])
         self.assertEqual(json.loads((self.repo.config_dir / 'concept-map-ids.json').read_text(encoding='utf-8'))['high_water'], 1)
         preview = self.service.preview_proposal(self.client, proposal['proposal_id'])
         self.assertEqual(preview['prepared_graph']['nodes'], spec['content']['graph']['nodes'])
@@ -309,7 +310,7 @@ a.commit_proposal(c,p['proposal_id'],{'version':p['version'],'preview_digest':p[
         from workbench.persistence import atomic_write_json
         from datetime import datetime, timedelta, timezone
         spec = self.graph_spec()
-        proposal = self.service.prepare_proposal(self.client, spec)
+        proposal = review_proposal(self.service, self.client, spec)
         changed = copy.deepcopy(spec['content'])
         changed['graph']['title'] = '修订保留ID'
         revised = self.service.revise_proposal(self.client, proposal['proposal_id'], {'expected_version': 1, 'content': changed})
@@ -323,7 +324,7 @@ a.commit_proposal(c,p['proposal_id'],{'version':p['version'],'preview_digest':p[
         cleaned = self.store._load(proposal['proposal_id'], expire=False)
         self.assertTrue(cleaned['content_cleaned'])
         self.assertEqual(cleaned['identity'], proposal['identity'])
-        self.assertEqual(self.service.prepare_proposal(self.client, spec)['target_id'], proposal['target_id'])
+        self.assertEqual(review_proposal(self.service, self.client, spec)['target_id'], proposal['target_id'])
         self.assertEqual(self.repo.create_concept_map({'title': '普通网页不会占预留图'})['id'], 'CMAP-0002')
 
     def test_update_preserves_raw_history_and_external_change_refuses_old_candidate(self):
@@ -404,7 +405,7 @@ a.commit_proposal(c,p['proposal_id'],{'version':p['version'],'preview_digest':p[
                     GraphManagementTests.approve(self, fixture=fixture)
                     client = fixture.security.clients()[fixture.client['client_id']]
                     value = graph(); value['project_id'] = fixture.project['id']
-                    proposal = fixture.service.prepare_proposal(client, {'request_id':uuid.uuid4().hex, 'kind':'concept_map', 'operation':'create', 'content':{'graph':value}})
+                    proposal = review_proposal(fixture.service, client, {'request_id':uuid.uuid4().hex, 'kind':'concept_map', 'operation':'create', 'content':{'graph':value}})
                     preview = fixture.service.preview_proposal(client, proposal['proposal_id'])
                     def stop(current):
                         if current == stage: raise OSError('synthetic stage failure')

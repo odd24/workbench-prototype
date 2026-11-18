@@ -42,7 +42,7 @@ class ProjectCreateCase(ProposalCase):
         self.prepared = prepare_project(repo, fields)
         self.target = self.prepared.project_id
         self.path = repo.projects_dir / self.target
-        self.request = {'request_id':'ag142-exact-project-create', 'kind':'project', 'operation':'create',
+        self.request = {'execution_mode':'review', 'request_id':'ag142-exact-project-create', 'kind':'project', 'operation':'create',
                         'confirmation_mode':'local_web', 'content':fields, 'source_note':'仅本轮合成项目创建验收'}
         self.check_original()
 

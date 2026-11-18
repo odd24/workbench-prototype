@@ -67,14 +67,34 @@ class AgentService:
         from .agent_uploads import UploadStore
         self.uploads = UploadStore(repository, security)
 
-    def write_direct(self, client, request, *, _record_only=False):
-        """Internal AG-144 entry; public defaults are enabled after all families."""
+    def write_direct(self, client, request, *, _record_only=False, guard=None):
+        try:
+            return self._write_direct(client, request, _record_only=_record_only, guard=guard)
+        except Exception as failure:
+            error = failure if isinstance(failure, AgentError) else AgentError('request_interrupted', '直接写入结果尚未确认，请查询原请求记录', 503, True)
+            details = dict(error.details)
+            # This read-only error path identifies the already durable request.
+            # It never recovers, expires, or returns candidate content.
+            if isinstance(request, dict) and isinstance(request.get('request_id'), str):
+                with self.repository.write_lock:
+                    for path in self.store.proposals.glob('*.json'):
+                        try:
+                            proposal = self.store._load(path.stem, expire=False)
+                        except (AgentError, ValueError, OSError, KeyError, TypeError):
+                            continue
+                        if proposal['schema_version'] == 4 and proposal['client_id'] == client['client_id'] and proposal['request_id'] == request['request_id']:
+                            details.update(proposal_id=proposal['proposal_id'], request_id=proposal['request_id'], state=proposal['state'])
+                            break
+            raise AgentError(error.code, str(error), error.status, error.retryable, details) from None
+
+    def _write_direct(self, client, request, *, _record_only=False, guard=None):
+        """Persist acceptance before executing the selected existing operation."""
         from .agent_management import credential_lock
         from .agent_direct_contract import direct_request_hash
-        from .agent_direct_execution import create_record, existing_request, commit, MARKDOWN_KINDS
+        from .agent_direct_execution import create_record, existing_request, commit
         if isinstance(request, dict) and request.get('kind') == 'attachment' and not _record_only:
             from .agent_attachment_execution import AttachmentExecution
-            return AttachmentExecution(self).write_direct(client, request)
+            return AttachmentExecution(self).write_direct(client, request, guard)
         with self.repository.write_lock, credential_lock(self.security.config_dir):
             try:
                 direct_request_hash(request)
@@ -106,7 +126,6 @@ class AgentService:
                 extra = {}
                 if request['kind'] == 'concept_map':
                     from .agent_concept_service import GraphCandidateService, graph_target
-                    from .agent_concept_execution import identity
                     graphs = GraphCandidateService(self.repository)
                     content, base, warnings = graphs.normalize(current, request['operation'], request['content'], request.get('target_id'), request.get('base_revision'))
                     dependencies = graphs.dependencies(current, request['operation'], content, base, request.get('target_id'))
@@ -258,17 +277,25 @@ class AgentService:
         if workflow_operations:
             kind_operations['workflow'] = sorted(workflow_operations)
             kind_fields['workflow'] = {op:list(COMMANDS[op][0] + COMMANDS[op][1]) for op in workflow_operations}
-        return {"kind_operations":kind_operations,
+        from .agent_direct_contract import DIRECT_OPERATIONS, REVIEW_OPERATIONS
+        policy = {'execution_modes':['direct','review'], 'default':'by_operation',
+                  'direct_operations':[{'kind':kind, 'operation':operation} for kind, operation in sorted(DIRECT_OPERATIONS)],
+                  'review_operations':[{'kind':kind, 'operation':operation} for kind, operation in sorted(REVIEW_OPERATIONS)],
+                  'legacy_pending':'return_original_without_submission', 'fresh_confirmation_grant_required':False,
+                  'authorization':'existing_kind_resource_operation_grants_and_current_version'}
+        return {"execution_policy":policy, "kind_operations":kind_operations,
                 "kind_fields":kind_fields, "authorized_kinds": client_kinds(client),
                 "confirmation_modes": ["agent_attested", "local_web"], "default_confirmation_mode": client_confirmation_mode(client),
-                "proposal_schema_versions": [1, 2, 3], "execution_schema_versions": [1, 2, 3, 4, 5, 6, 7, 8], "api_version": "1", "workspace_id": self.security.workspace_id, "kinds": kinds + (['concept_map'] if graph_read else []),
+                "confirmation_applies_to":"review_and_legacy", "proposal_schema_versions": [1, 2, 3, 4], "execution_schema_versions": [1, 2, 3, 4, 5, 6, 7, 8, 9], "api_version": "1", "workspace_id": self.security.workspace_id, "kinds": kinds + (['concept_map'] if graph_read else []),
                 "operations": ["create", "append", "update"] + (['delete'] if delete_supported else []), "limits": LIMITS, "scopes": client["scopes"],
                 "project_ids": client["project_ids"], "categories": client["categories"], "confirmation_mode": client_confirmation_mode(client),
                 "capability_authorization": {"configured": client_capability_grants(client),
                                              "implemented": (["files.read", "uploads.stage", "attachments.write"] if SUPPORTED else []) + ['concept_maps.read', 'concept_maps.write'] + (['items.delete'] if delete_supported else []) + project_capabilities + ['categories.write','workflows.write'], "effective": (["files.read"] if file_grants else []) + (["uploads.stage"] if upload_policies else []) + (["attachments.write"] if attachment_policies else []) + (['concept_maps.read'] if graph_read else []) + (['concept_maps.write'] if graph_write else []) + (['items.delete'] if delete_kinds else []) + effective_project + (['categories.write'] if category_operations else []) + (['workflows.write'] if workflow_operations else []), "activation": "requires_reauthorization"},
                 'category_changes':{'operations':sorted(category_operations), 'confirmation_mode':'local_web', 'preview_bytes':2097152},
                 'workflow_changes':{'operations':sorted(workflow_operations), 'confirmation_mode':'local_web', 'preview_bytes':2097152},
-                'project_creation':{'grant':project_grant, 'effective':project_create, 'confirmation_mode':'local_web', 'platform':'Windows fixed NTFS only', 'fields':list(PROJECT_FIELDS), 'grants_access':False, 'preview_bytes':2097152},
+                'project_creation':{'grant':project_grant, 'effective':project_create, 'default_execution_mode':'direct',
+                                    'confirmation_mode':'local_web', 'confirmation_applies_to':'review_and_legacy',
+                                    'review_confirmation_mode':'local_web', 'platform':'Windows fixed NTFS only', 'fields':list(PROJECT_FIELDS), 'grants_access':False, 'preview_bytes':2097152},
                 'project_deletion':{'effective':project_delete, 'confirmation_mode':'local_web', 'tree_members':4096,
                                     'tree_bytes':67108864, 'preview_bytes':2097152, 'scope':'fresh exact grant; actual children, assets and all external impacts are separately checked per proposal'},
                 'deletion':{'grants':delete_grants, 'effective_kinds':delete_kinds, 'confirmation_mode':'local_web', 'platform':'Windows fixed NTFS only', 'raw_file_bytes':1048576, 'preview_bytes':2097152, 'inventory_files':4096, 'inventory_bytes':33554432, 'default_retention_days':30, 'local_early_purge':True, 'agent_restore':False, 'agent_purge':False, 'attachments':'retain', 'history':'retain', 'ordering':'preserve', 'source_note':'operation delete accepts target_id/base_revision/source_note; content/path/body forbidden; full impact or generic refusal'},
@@ -497,10 +524,28 @@ class AgentService:
             if size > LIMITS["content_bytes"]:
                 raise AgentError("content_too_large", "正文和结构字段合计过长，无法完整预览", 413)
 
-    @service_operation
     def prepare_proposal(self, client, payload):
+        from .agent_direct_contract import execution_mode
+        if not isinstance(payload, dict):
+            raise AgentError('invalid_request', '请求必须是JSON对象')
+        try:
+            mode = execution_mode(payload.get('kind'), payload.get('operation'), payload.get('execution_mode'))
+        except ValueError:
+            raise AgentError('invalid_request', '类型、操作或执行模式无效') from None
+        if mode == 'direct':
+            try:
+                return self.write_direct(client, payload)
+            except AgentError as error:
+                if '预览' in str(error) or '修订' in str(error):
+                    raise AgentError(error.code, '直接请求的目标、内容、授权或依赖无法通过当前校验；请查询原记录并读取最新状态',
+                                     error.status, error.retryable, error.details) from None
+                raise
+        return self._prepare_review_proposal(client, payload)
+
+    @service_operation
+    def _prepare_review_proposal(self, client, payload):
         require_scope(client, "propose")
-        allowed = {"request_id", "operation", "kind", "target_id", "base_revision", "content", "source_note", "confirmation_mode"}
+        allowed = {"request_id", "operation", "kind", "target_id", "base_revision", "content", "source_note", "confirmation_mode", "execution_mode"}
         if set(payload) - allowed or not isinstance(payload.get("request_id"), str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", payload["request_id"]):
             raise AgentError("invalid_request", "参数或 request_id 无效")
         if not isinstance(payload.get("source_note", ""), str) or len(payload.get("source_note", "")) > 1000:

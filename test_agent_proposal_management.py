@@ -1,4 +1,5 @@
 """Local-only proposal management boundaries and durable cancellation."""
+from test_agent_support import review_proposal
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
@@ -20,7 +21,7 @@ class ProposalManagementTests(AgentFixture, unittest.TestCase):
     def test_cross_client_summary_filters_preview_does_not_submit(self):
         first = self.prepare_preview()
         second_client = {**self.client, "client_id": "unregistered-other"}
-        second = self.service.prepare_proposal(second_client, self.spec())
+        second = review_proposal(self.service, second_client, self.spec())
         listing = self.management.list({})
         self.assertEqual(len(listing["items"]), 2)
         self.assertNotIn("normalized_content", listing["items"][0])
@@ -37,7 +38,7 @@ class ProposalManagementTests(AgentFixture, unittest.TestCase):
             with self.assertRaises(AgentError): self.management.list(params)
 
     def test_pagination_defaults_and_no_full_body_in_summaries(self):
-        for _ in range(23): self.service.prepare_proposal(self.client, self.spec())
+        for _ in range(23): review_proposal(self.service, self.client, self.spec())
         first = self.management.list({})
         self.assertEqual(len(first["items"]), 20)
         second = self.management.list({"cursor": first["next_cursor"]})
@@ -78,13 +79,13 @@ class ProposalManagementTests(AgentFixture, unittest.TestCase):
 
     def test_recovery_status_and_original_approval_after_accepting_disk(self):
         self.runtime.status(session=True)
-        proposal = self.service.prepare_proposal(self.client, {**self.spec(), 'confirmation_mode':'local_web'})
+        proposal = review_proposal(self.service, self.client, {**self.spec(), 'confirmation_mode':'local_web'})
         key = proposal['proposal_id']
         operation = f'{key}-1'
         preview = self.management.preview(key)
         payload = {field:preview[field] for field in ('workspace_id', 'version', 'preview_digest', 'preview_ticket')}
         payload['request_id'] = 'interrupted-approval'
-        expired = self.service.prepare_proposal(self.client, self.spec())
+        expired = review_proposal(self.service, self.client, self.spec())
         self.store._save({**expired, 'expires_at':'2000-01-01T00:00:00+00:00'})
 
         def fault(stage):
@@ -159,7 +160,7 @@ class ProposalManagementHTTPTests(unittest.TestCase):
         project = self.repo.create_project({"name": "项目"})
         info = service.security.add_client("temporary", ["read", "propose", "commit"], ["*"], [], self.origin)
         client = service.security.clients()[info["client_id"]]
-        proposal = service.prepare_proposal(client, {"request_id": "http", "kind": "issue", "operation": "create", "content": {"title": "private-body", "body": "Secret preview", "project_id": project["id"]}})
+        proposal = review_proposal(service, client, {"request_id": "http", "kind": "issue", "operation": "create", "content": {"title": "private-body", "body": "Secret preview", "project_id": project["id"]}})
         status = self.request("status")[1]
         headers = {"X-Workbench-Management-Token": status["management_token"], "Origin": self.origin}
         route = "proposals/" + proposal["proposal_id"]

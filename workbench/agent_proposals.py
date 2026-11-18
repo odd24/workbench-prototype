@@ -182,7 +182,7 @@ class ProposalStore:
                 if old["request_hash"] != request_hash:
                     raise AgentError("idempotency_conflict", "相同 request_id 不能用于不同内容", 409)
                 return self.public(self.owned(client, old["proposal_id"]))
-            active += old["state"] in {"draft", "previewed", "conflicted", "committing", "recovery_required"}
+            active += old["state"] in {"recorded", "draft", "previewed", "conflicted", "committing", "recovery_required"}
         if active >= 100:
             raise AgentError("proposal_limit", "活动提案数量已达到上限", 429)
         proposal = {"schema_version": 3, "digest_algorithm": "sha256-json-v3", "confirmation_mode": confirmation_mode, "approval": None, "workspace_id": self.workspace_id, "proposal_id": str(uuid.uuid4()),
@@ -385,21 +385,24 @@ class ProposalStore:
         self._save(proposal)
         return result
 
-    def cancel(self, proposal, version):
-        self.preflight()
+    def check_cancel(self, proposal, version):
         if proposal['schema_version'] == 4:
             if type(version) is not int or proposal['version'] != version:
                 raise AgentError('version_conflict', '直接记录版本不一致', 409)
             if proposal['state'] == 'cancelled':
-                return self.public(proposal)
+                return
             if proposal['state'] not in {'recorded', 'conflicted'} or any(self.operations.glob(f"{proposal['proposal_id']}-*/manifest.json")):
                 raise AgentError('invalid_state', '已受理的直接执行不能取消，请查询原结果', 409)
-            proposal.update(state='cancelled', finished_at=stamp())
-            self._save(proposal)
-            return self.public(proposal)
+            return
         if proposal["state"] == "cancelled" and proposal["version"] == version:
-            return self.public(proposal)
+            return
         self.editable(proposal, version)
+
+    def cancel(self, proposal, version):
+        self.preflight()
+        self.check_cancel(proposal, version)
+        if proposal['state'] == 'cancelled':
+            return self.public(proposal)
         proposal.update(state="cancelled", finished_at=stamp())
         self._save(proposal)
         return self.public(proposal)

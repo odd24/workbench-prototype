@@ -181,7 +181,13 @@ def run_local_capabilities(call, local_request, workbench, project, info, sessio
         return confirm(route, preview, request_id)
 
     def preview(kind, operation, request_id, **fields):
-        candidate = call('prepare_proposal', {'request_id':request_id, 'kind':kind, 'operation':operation, **fields})
+        from workbench.agent_direct_contract import DIRECT_OPERATIONS
+        request = {'request_id':request_id, 'kind':kind, 'operation':operation, **fields}
+        if (kind, operation) in DIRECT_OPERATIONS:
+            request['execution_mode'] = 'review'
+        candidate = call('prepare_proposal', request)
+        if (kind, operation) not in DIRECT_OPERATIONS:
+            assert candidate['state'] == 'draft' and candidate['confirmation_mode'] == 'local_web'
         return call('preview_proposal', {'proposal_id':candidate['proposal_id']})
 
     def commit_payload(candidate):
@@ -346,7 +352,7 @@ def run_local_capabilities(call, local_request, workbench, project, info, sessio
     item = workbench.repository.create_record({'type':'issue', 'project_id':project_id, 'title':'Codex 单条删除验收', 'body':'完整合成正文'})
     item = call('get_item', {'kind':'issue', 'item_id':item['id']})
     deletion = {'target_id':item['id'], 'base_revision':item['revision']}
-    denied = call('prepare_proposal', {'request_id':'codex-delete-denied', 'kind':'issue', 'operation':'delete', **deletion}, error=True)
+    denied = call('prepare_proposal', {'execution_mode':'review', 'request_id':'codex-delete-denied', 'kind':'issue', 'operation':'delete', **deletion}, error=True)
     assert denied['code'] in {'forbidden','not_found'}
     grant('deletions', 'codex-delete-grant', grants={'schema_version':1, 'grants':[
         {'capability':'items.delete', 'operations':['delete'], 'resources':[resource], 'minimum_confirmation_mode':'local_web'}]})
@@ -437,15 +443,23 @@ def run_acceptance(codex=None):
                 return result.get("structuredContent") or json.loads(result["content"][0]["text"])
             capabilities = call("capabilities")
             assert capabilities["workspace_id"] == info["workspace_id"]
+            assert len(capabilities['execution_policy']['direct_operations']) == 16
             assert call("list_projects")["items"][0]["id"] == project["id"]
             call("get_catalog", {"project_id": project["id"]})
+            direct_request = {'request_id':'codex-default-direct', 'kind':'issue', 'operation':'create',
+                              'content':{'project_id':project['id'], 'title':'默认单次写入', 'body':'完整接受记录与原回执'}}
+            direct = call('prepare_proposal', direct_request)
+            assert direct['state'] == 'committed' and direct['schema_version'] == 4
+            assert direct['receipt'] == direct['result'] and 'preview_digest' not in direct
+            assert call('prepare_proposal', direct_request)['receipt'] == direct['receipt']
+            assert call('get_proposal', {'proposal_id':direct['proposal_id']})['receipt'] == direct['receipt']
             receipts = []
             for kind in ("issue", "document", "todo", "info"):
                 content = {"title": "Codex 客户端验收 " + kind, "body": "## 已验证事实\n\n临时测试，不含真实工作资料。\n\n```sh\necho 'test only'\n```"}
                 content.update({"project_id": project["id"]} if kind != "document" else {"category": "验收知识"})
                 if kind == "info":
                     content["info_fields"] = [{"name": "命令", "value": "  echo \"quoted\"\n  echo two  ", "note": "  首尾空格  "}]
-                proposal = call("prepare_proposal", {"request_id": "codex-create-" + kind, "kind": kind, "operation": "create", "content": content})
+                proposal = call("prepare_proposal", {'execution_mode':'review', "request_id": "codex-create-" + kind, "kind": kind, "operation": "create", "content": content})
                 preview = call("preview_proposal", {"proposal_id": proposal["proposal_id"]})
                 assert preview["content"]["body"] == content["body"]
                 revised = {**content, "body": content["body"] + "\n\n用户要求补充的验证说明。"}
@@ -462,19 +476,19 @@ def run_acceptance(codex=None):
                 receipts.append(receipt)
             for index, (kind, operation, body) in enumerate([("issue", "append", "新增排查进展"), ("document", "update", "## 知识总结\n\n已更新的完整内容。")]):
                 current = call("get_item", {"kind": kind, "item_id": receipts[index]["item_id"]})
-                proposed = call("prepare_proposal", {"request_id": "codex-" + operation, "kind": kind, "operation": operation, "target_id": current["id"], "base_revision": current["revision"], "content": {"body": body}})
+                proposed = call("prepare_proposal", {'execution_mode':'review', "request_id": "codex-" + operation, "kind": kind, "operation": operation, "target_id": current["id"], "base_revision": current["revision"], "content": {"body": body}})
                 preview = call("preview_proposal", {"proposal_id": proposed["proposal_id"]})
                 expected = current["body"] + "\n\n" + body if operation == "append" else body
                 assert preview["content"]["body"] == expected
                 receipts[index] = call("commit_proposal", {"proposal_id": preview["proposal_id"], "version": preview["version"], "preview_digest": preview["preview_digest"], "confirmation": {"mode": "agent_attested", "user_confirmed": True, "note": "程序化更新确认测试"}})
                 assert call("get_item", {"kind": kind, "item_id": receipts[index]["item_id"]})["body"] == expected
-            cancelled = call("prepare_proposal", {"request_id": "codex-cancel", "kind": "document", "operation": "create", "content": {"title": "取消测试", "category": "验收知识", "body": "不应入库"}})
+            cancelled = call("prepare_proposal", {'execution_mode':'review', "request_id": "codex-cancel", "kind": "document", "operation": "create", "content": {"title": "取消测试", "category": "验收知识", "body": "不应入库"}})
             call("preview_proposal", {"proposal_id": cancelled["proposal_id"]})
             assert call("cancel_proposal", {"proposal_id": cancelled["proposal_id"], "expected_version": 1})["state"] == "cancelled"
             call("list_proposals")
-            assert len(call("search")["items"]) == 4
+            assert len(call("search")["items"]) == 5  # Four review records plus the default direct record.
             # Real Codex prepares a web-only proposal and cannot self-attest it.
-            web_proposal = call("prepare_proposal", {"request_id": "codex-local-web", "kind": "issue", "operation": "create", "confirmation_mode": "local_web", "content": {"title": "网页独立批准验收", "body": "临时完整正文", "project_id": project["id"]}})
+            web_proposal = call("prepare_proposal", {'execution_mode':'review', "request_id": "codex-local-web", "kind": "issue", "operation": "create", "confirmation_mode": "local_web", "content": {"title": "网页独立批准验收", "body": "临时完整正文", "project_id": project["id"]}})
             web_preview = call("preview_proposal", {"proposal_id": web_proposal["proposal_id"]})
             denied = call("commit_proposal", {"proposal_id": web_proposal["proposal_id"], "version": web_preview["version"], "preview_digest": web_preview["preview_digest"], "confirmation": {"mode": "agent_attested", "user_confirmed": True}}, error=True)
             assert denied["code"] == "confirmation_required"
@@ -579,7 +593,8 @@ def run_acceptance(codex=None):
             version = subprocess.run([executable, "--version"], cwd=cwd, env=env, capture_output=True,
                                      text=True, check=True, timeout=15).stdout.strip()
             return {"passed": True, "codex_version": version, "protocol": "2025-11-25", "tool_count": len(inventory["tools"]),
-                    "created": [item["kind"] for item in receipts], "preview_revision_confirmation": True,
+                    "created": [item["kind"] for item in receipts], "direct_default_single_call_original_receipt":True,
+                    "category_workflow_default_review":True, "delete_default_local_review":True, "preview_revision_confirmation": True,
                     "issue_append_document_update": True, "local_web_independent_approval": True, "category_local_web":True, "workflow_local_web":True,
                     "retry_cancel_restart_rotate_revoke": True, "workspace_mismatch":True, "rate_limited":True, "catalog_reload":True,
                     "local_capabilities":local_capabilities,

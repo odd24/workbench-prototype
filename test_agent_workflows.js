@@ -38,7 +38,7 @@ async function main() {
     await request('/document-categories', 'PUT', {categories:['未分类']});
     let sequence = 0;
     const saveByAgent = async (kind, operation, content, target = null) => {
-      const proposal = await request('/proposals', 'POST', {request_id:`browser-${++sequence}`, kind, operation, content,
+      const proposal = await request('/proposals', 'POST', {execution_mode:'review', request_id:`browser-${++sequence}`, kind, operation, content,
         ...(target ? {target_id:target.id, base_revision:target.revision} : {})}, true);
       const preview = await request(`/proposals/${proposal.proposal_id}/preview`, 'GET', undefined, true);
       assert.equal(preview.version, 1);

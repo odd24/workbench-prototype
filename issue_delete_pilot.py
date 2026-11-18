@@ -120,7 +120,7 @@ class DeleteCase(DeletionCase):
         self.sorting_raw = self.readme.read_bytes()
         self.revision = hashlib.sha256(self.raw).hexdigest()
         self.store = repo.agent_service.store
-        self.request = {'request_id':'ag142-exact-delete', 'kind':'issue', 'operation':'delete',
+        self.request = {'execution_mode':'review', 'request_id':'ag142-exact-delete', 'kind':'issue', 'operation':'delete',
                         'target_id':self.target, 'base_revision':self.revision, 'confirmation_mode':'local_web',
                         'source_note':'仅本轮合成 issue 删除验收'}
         self.grants = {'schema_version':1, 'grants':[

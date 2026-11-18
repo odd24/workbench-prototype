@@ -314,10 +314,14 @@ def recover(store, manifest, proposal):
             raise ValueError('直接执行原历史不一致')
     if _bytes_digest(current) == manifest['after_digest']:
         if manifest['before_digest'] is not None and not history.exists():
-            raise ValueError('直接正文已发布但缺少原历史')
-        store.repository._forget_record(target)
-        store._finish(manifest, proposal)
-        return
+            if manifest['state'] != 'prepared' or manifest['before_digest'] != manifest['after_digest']:
+                raise ValueError('直接正文已发布但缺少原历史')
+            # A freshly accepted no-op can have identical raw before/after bytes.
+            # It still needs the normal authorization check and history step.
+        else:
+            store.repository._forget_record(target)
+            store._finish(manifest, proposal)
+            return
     if _bytes_digest(current) != manifest['before_digest'] or manifest['state'] == 'applying' and current is None:
         raise ValueError('直接执行当前盘态未知，不能覆盖或重建')
     store._current_authorization(proposal)

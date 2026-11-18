@@ -268,7 +268,7 @@ class GraphGrantManagement:
                        'expected_version': client_version(client), 'grants': grants, 'resources': resources,
                        'resource_dependencies': dependencies, 'scopes': client['scopes'],
                        'minimum_confirmation_mode': client.get('minimum_confirmation_mode', 'agent_attested'),
-                       'disclosure': '替代本客户端全部现有图授权；旧休眠配置不会激活。本次变更更新客户端版本，现有上传暂存及附件共同策略需要重新批准。项目范围仅含关联项目的图，分类范围仅含独立图，并适用于以后加入该范围的图；指定图仅限已有ID，不能新建或变更归属。读写同时受基本权限及资源交集限制，写入仍须完整提案预览与最严格确认方式。分类移除或重命名先撤去原分类授权，失败不恢复或扩大到未分类。项目正文、删除、分类与项目创建不在授权内。'}
+                       'disclosure': '替代本客户端全部现有图授权；旧休眠配置不会激活。本次变更更新客户端版本，现有上传暂存及附件共同策略需要重新批准。项目范围仅含关联项目的图，分类范围仅含独立图，并适用于以后加入该范围的图；指定图仅限已有ID，不能新建或变更归属。读写同时受基本权限及资源交集限制，新建/更新默认直接执行并保留完整提案；显式review仍按最严格确认方式完整预览批准。分类移除或重命名先撤去原分类授权，失败不恢复或扩大到未分类。项目正文、删除、分类与项目创建不在授权内。'}
             for ticket_id, value in list(self.runtime.preview_tickets.items()):
                 if 'graph_grant_preview' in value and value.get('expires', 0) < time.monotonic():
                     del self.runtime.preview_tickets[ticket_id]

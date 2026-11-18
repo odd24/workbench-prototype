@@ -60,7 +60,7 @@ class WorkflowCase(ProposalCase):
         self.project_ids = [self.project]
         self.grant_selection = {'operation':OPERATION, 'template_id':TEMPLATE, 'record_type':'todo'}
         self.command = {'template_id':TEMPLATE, 'record_type':'todo', 'status_id':'doing', 'target_status_id':'done'}
-        self.request = {'request_id':'ag142-exact-workflow-status', 'kind':'workflow', 'operation':OPERATION,
+        self.request = {'execution_mode':'review', 'request_id':'ag142-exact-workflow-status', 'kind':'workflow', 'operation':OPERATION,
                         'confirmation_mode':'local_web', 'content':self.command, 'source_note':'仅本轮合成工作流验收'}
         self.original = inventory(repo.root).raw
         self.original.update({path:read_raw(repo.root, path) for path in (FENCE, LEDGER)})

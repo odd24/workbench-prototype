@@ -1,5 +1,6 @@
 """AG-136 fresh deletion authorization and, later, proposal recovery contracts."""
 
+from test_agent_support import review_proposal
 import copy
 import hashlib
 import unittest
@@ -300,7 +301,7 @@ class DeleteProposalTests(AgentFixture, unittest.TestCase):
         return item, path
 
     def deletion_preview(self, kind, item, path):
-        proposal = self.service.prepare_proposal(self.client, {'request_id':uuid.uuid4().hex, 'operation':'delete', 'kind':kind,
+        proposal = review_proposal(self.service, self.client, {'request_id':uuid.uuid4().hex, 'operation':'delete', 'kind':kind,
                                         'target_id':item['id'], 'base_revision':hashlib.sha256(path.read_bytes()).hexdigest(), 'source_note':'仅本轮临时删除验证'})
         return self.service.preview_proposal(self.client, proposal['proposal_id'])
 
@@ -343,21 +344,21 @@ class DeleteProposalTests(AgentFixture, unittest.TestCase):
         hidden = self.repo.create_document({'title':'私人标题不得泄露', 'category':'隐藏', 'body':'未引用的私人正文'})
         client = {**self.client, 'categories':['允许']}
         request = {'request_id':uuid.uuid4().hex, 'kind':'document', 'operation':'delete', 'target_id':item['id'], 'base_revision':hashlib.sha256(path.read_bytes()).hexdigest()}
-        proposal = self.service.prepare_proposal(client, request)
+        proposal = review_proposal(self.service, client, request)
         preview = self.service.preview_proposal(client, proposal['proposal_id'])
         self.assertNotIn(hidden['id'], str(preview))
         self.assertNotIn('私人标题', str(preview))
         self.assertNotIn('relative_path', str(preview))
         self.repo.update_document(hidden['id'], {'body':f"[[{item['id']}]]"})
         with self.assertRaises(AgentError) as error:
-            self.service.prepare_proposal(client, {**request, 'request_id':uuid.uuid4().hex})
+            review_proposal(self.service, client, {**request, 'request_id':uuid.uuid4().hex})
         self.assertEqual(error.exception.code, 'impact_unavailable')
         self.assertNotIn(hidden['id'], str(error.exception.payload()))
         self.assertNotIn('私人标题', str(error.exception.payload()))
         self.repo.update_document(hidden['id'], {'body':'不引用'})
         self.repo.update_project(self.project['id'], {'description':f"[[{item['id']}]]"})
         with self.assertRaises(AgentError) as error:
-            self.service.prepare_proposal(self.client, {**request, 'request_id':uuid.uuid4().hex})
+            review_proposal(self.service, self.client, {**request, 'request_id':uuid.uuid4().hex})
         self.assertEqual(error.exception.code, 'impact_unavailable')
 
     def test_source_replacement_or_set_change_invalidates_approval_and_input_cannot_supply_held_source(self):
@@ -379,7 +380,7 @@ class DeleteProposalTests(AgentFixture, unittest.TestCase):
         self.assertEqual(path.read_bytes(), raw)
         for extra in ({'content':{}}, {'held_source':{}}, {'body':'replacement'}, {'path':'elsewhere'}, {'confirmation_mode':'agent_attested'}):
             with self.assertRaises(AgentError):
-                self.service.prepare_proposal(self.client, {'request_id':uuid.uuid4().hex, 'kind':'issue', 'operation':'delete', 'target_id':item['id'], 'base_revision':hashlib.sha256(path.read_bytes()).hexdigest(), **extra})
+                review_proposal(self.service, self.client, {'request_id':uuid.uuid4().hex, 'kind':'issue', 'operation':'delete', 'target_id':item['id'], 'base_revision':hashlib.sha256(path.read_bytes()).hexdigest(), **extra})
 
     def test_unknown_index_before_preview_or_changed_index_before_move_never_deletes(self):
         item, path = self.create_target('issue')

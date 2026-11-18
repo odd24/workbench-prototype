@@ -1,4 +1,5 @@
 """Extension contracts, legacy authorization and mixed durable-format tests."""
+from test_agent_support import review_proposal
 import unittest
 from unittest.mock import patch
 
@@ -19,12 +20,12 @@ class AgentExtensionTests(AgentFixture, unittest.TestCase):
         self.assertEqual(self.service.projects(document_only, {})["items"], [])
         self.assertEqual(self.service.capabilities(document_only)["kinds"], ["document"])
         with self.assertRaises(AgentError):
-            self.service.prepare_proposal(document_only, self.spec())
+            review_proposal(self.service, document_only, self.spec())
         hidden = self.repo.create_record({"type": "todo", "project_id": self.project["id"], "title": "hidden"})
         request = self.spec()
         request["content"]["body"] = "[[" + hidden["id"] + "]]"
         with self.assertRaises(AgentError) as caught:
-            self.service.prepare_proposal(legacy, request)
+            review_proposal(self.service, legacy, request)
         self.assertEqual(caught.exception.code, "invalid_reference")
 
     def test_edit_rotate_and_category_sync_preserve_explicit_types(self):
@@ -50,7 +51,7 @@ class AgentExtensionTests(AgentFixture, unittest.TestCase):
         self.assertEqual(client_kinds(self.security.clients()[self.client["client_id"]]), ["issue", "document"])
 
     def test_legacy_preview_digest_is_preserved_in_mixed_store_and_recovery(self):
-        old = self.service.prepare_proposal(self.client, self.spec())
+        old = review_proposal(self.service, self.client, self.spec())
         proposal = self.store._load(old["proposal_id"])
         proposal["schema_version"] = 1
         for key in ("digest_algorithm", "confirmation_mode", "approval"):

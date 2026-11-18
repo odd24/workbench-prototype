@@ -3,7 +3,7 @@ const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {DevToolsClient, freePort, browserExecutable, waitForHttp, waitForPage, delay} = require('./test_editor_workflows.js');
+const {DevToolsClient, freePort, browserExecutable, waitForHttp, waitForPage, delay, stopProcess} = require('./test_editor_workflows.js');
 
 async function main() {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-settings-browser-'));
@@ -568,12 +568,13 @@ async function main() {
     if (client) console.error('Overflow:', await client.evaluate("({viewport:innerWidth, doc:document.documentElement.scrollWidth, scroll:scrollX, elements:[...document.querySelectorAll('body *')].filter(node => node.getBoundingClientRect().right > innerWidth + 1).slice(0,12).map(node => ({tag:node.tagName, cls:node.className, right:node.getBoundingClientRect().right, width:node.getBoundingClientRect().width}))})").catch(() => []));
     throw error;
   } finally {
+    if (client) await Promise.race([client.call('Browser.close').catch(() => {}), delay(1500)]);
     client?.close();
-    browser?.kill();
-    server.kill();
-    await delay(200);
+    await delay(300);
+    await stopProcess(browser); await stopProcess(server);
+    await delay(500);
     assert.ok(path.resolve(base).startsWith(path.resolve(os.tmpdir()) + path.sep));
-    fs.rmSync(base, {recursive:true, force:true, maxRetries:5, retryDelay:200});
+    fs.rmSync(base, {recursive:true, force:true, maxRetries:10, retryDelay:250});
   }
 }
 

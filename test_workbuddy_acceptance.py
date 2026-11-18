@@ -56,7 +56,7 @@ class WorkBuddyMetadataTests(unittest.TestCase):
             proposals.mkdir(parents=True)
             key = '12345678-1234-1234-1234-123456789abc'
             binding = {'proposal_id':key, 'version':2, 'preview_digest':'a' * 64}
-            spec = {'request_id':'graph', 'kind':'concept_map', 'operation':'create',
+            spec = {'execution_mode':'review', 'request_id':'graph', 'kind':'concept_map', 'operation':'create',
                     'confirmation_mode':'agent_attested', 'content':{'graph':{'title':'fixed'}}}
             scope = {'workspace_id':'space', 'client_id':'client'}
             case = {**scope, 'request':spec, 'expires_at':int(time.time()) + 60}
@@ -85,7 +85,7 @@ class WorkBuddyMetadataTests(unittest.TestCase):
     def test_delete_pilot_only_prepares_fixed_issue_request(self):
         with tempfile.TemporaryDirectory() as directory:
             case_path = Path(directory) / 'case.json'
-            spec = {'kind':'issue', 'operation':'delete', 'target_id':'ISSUE-0001',
+            spec = {'execution_mode':'review', 'kind':'issue', 'operation':'delete', 'target_id':'ISSUE-0001',
                     'request_id':'fixed', 'base_revision':'a' * 64, 'confirmation_mode':'local_web'}
             call = {'name':'workbench_prepare_proposal', 'arguments':spec}
             self.assertFalse(fixed_proposal_tool_allowed(call, case_path))
@@ -100,7 +100,7 @@ class WorkBuddyMetadataTests(unittest.TestCase):
     def test_project_delete_pilot_requires_fixed_request_and_unfiltered_project_list(self):
         with tempfile.TemporaryDirectory() as directory:
             case_path = Path(directory) / 'case.json'
-            spec = {'kind':'project', 'operation':'delete', 'target_id':'fixed-project',
+            spec = {'execution_mode':'review', 'kind':'project', 'operation':'delete', 'target_id':'fixed-project',
                     'request_id':'fixed', 'base_revision':'a' * 64, 'confirmation_mode':'local_web'}
             case_path.write_text(json.dumps(spec), encoding='utf-8')
             call = {'name':'workbench_prepare_proposal', 'arguments':spec}
@@ -115,7 +115,7 @@ class WorkBuddyMetadataTests(unittest.TestCase):
     def test_project_create_pilot_rejects_replacement_content_and_access_in_create(self):
         with tempfile.TemporaryDirectory() as directory:
             case_path = Path(directory) / 'case.json'
-            spec = {'kind':'project', 'operation':'create', 'request_id':'fixed', 'confirmation_mode':'local_web',
+            spec = {'execution_mode':'review', 'kind':'project', 'operation':'create', 'request_id':'fixed', 'confirmation_mode':'local_web',
                     'content':{'name':'fixed-project', 'workflow_template':'standard'}}
             case_path.write_text(json.dumps(spec), encoding='utf-8')
             call = {'name':'workbench_prepare_proposal', 'arguments':spec}

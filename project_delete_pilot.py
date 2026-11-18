@@ -47,7 +47,7 @@ class ProjectDeleteCase(DeletionCase):
         self.revision = hashlib.sha256(self.tree.raw_text['README.md']).hexdigest()
         self.sort_raw = project_delete_configuration(repo.root)[1]
         self.store = repo.agent_service.store
-        self.request = {'request_id':'ag142-exact-project-delete', 'kind':'project', 'operation':'delete',
+        self.request = {'execution_mode':'review', 'request_id':'ag142-exact-project-delete', 'kind':'project', 'operation':'delete',
                         'target_id':self.target, 'base_revision':self.revision, 'confirmation_mode':'local_web',
                         'source_note':'仅本轮合成项目级联删除验收'}
 

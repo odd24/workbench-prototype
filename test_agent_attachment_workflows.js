@@ -89,7 +89,7 @@ async function main() {
       const upload = await agent('uploads', 'POST', {request_id:crypto.randomUUID(), policy_id:policy.policy_id, source:{mode:'file', file_id:grant.file_id, source_revision:grant.source_revision}, owner_kind:kind, owner_id:ownerId, filename:grant.display_name, bytes:bytes.length, sha256:crypto.createHash('sha256').update(bytes).digest('hex')});
       await agent(`uploads/${upload.upload_id}/complete`, 'POST', {});
       const target = await agent(`attachment-targets/${kind}/${encodeURIComponent(ownerId)}`);
-      return agent('proposals', 'POST', {request_id:crypto.randomUUID(), kind:'attachment', operation:'create', target_id:ownerId, base_revision:target.revision, content:{owner_kind:kind, owner_id:ownerId, upload_id:upload.upload_id, display_name:displayName, category:kind === 'document' ? target.categories[0] : '', insert_link:kind !== 'project'}});
+      return agent('proposals', 'POST', {execution_mode:'review', request_id:crypto.randomUUID(), kind:'attachment', operation:'create', target_id:ownerId, base_revision:target.revision, content:{owner_kind:kind, owner_id:ownerId, upload_id:upload.upload_id, display_name:displayName, category:kind === 'document' ? target.categories[0] : '', insert_link:kind !== 'project'}});
     };
     const approveProposal = async (proposal, shots = false) => {
       await client.evaluate("setPage('agent_proposals')");

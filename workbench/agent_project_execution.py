@@ -56,7 +56,7 @@ def web_path(project_id):
 
 
 def logical_plan(proposal):
-    return {'handler':'project_create@1', 'kind':'project', 'operation':'create',
+    return {'handler':'project_create@2' if proposal['schema_version'] == 4 else 'project_create@1', 'kind':'project', 'operation':'create',
             'target':proposal['access_target'], 'steps':STEPS.copy(), 'source_bindings':[],
             'candidate_digest':fingerprint(proposal['normalized_content']) if 'normalized_content' in proposal else proposal['execution_plan']['candidate_digest'],
             'sort_plan_digest':proposal['dependencies']['sort_plan_digest']}
@@ -68,7 +68,7 @@ def _hash(value):
 
 def validate_context(proposal):
     key = proposal['target_id']
-    if proposal['operation'] != 'create' or proposal['confirmation_mode'] != 'local_web' or proposal['base_revision'] is not None or valid_new_id(key) != key.casefold():
+    if proposal['operation'] != 'create' or proposal['schema_version'] != 4 and proposal['confirmation_mode'] != 'local_web' or proposal['base_revision'] is not None or valid_new_id(key) != key.casefold():
         raise ValueError('项目创建身份或确认方式无效')
     if proposal['access_target'] != {'type':'project', 'id':key}:
         raise ValueError('项目固定目标不一致')
@@ -103,9 +103,18 @@ def sort_summary(mode):
 
 
 def concrete_plan(manifest, proposal):
-    return {'handler':'project_create@1', 'proposal_plan_digest':proposal['plan_digest'], 'steps':STEPS.copy(),
+    result = {'handler':'project_create@2' if proposal['schema_version'] == 4 else 'project_create@1', 'proposal_plan_digest':proposal['plan_digest'], 'steps':STEPS.copy(),
             **{key:manifest[key] for key in ('item_id','relative_path','readme_digest','accepted_at')},
             'sort_plan_digest':proposal['dependencies']['sort_plan_digest']}
+    if proposal['schema_version'] == 4:
+        result.update(audit_digest=proposal['acceptance']['audit_digest'], snapshots_digest=fingerprint(manifest['snapshots']))
+    return result
+
+
+def snapshot(store, manifest, name):
+    if manifest['schema_version'] == 4:
+        return manifest['snapshots'][name].encode('utf-8')
+    return read_bounded(controlled(store.repository.root, store.operations / manifest['operation_id'] / name))
 
 
 def paths(store, manifest):
@@ -116,12 +125,16 @@ def paths(store, manifest):
 
 def validate_execution(store, manifest, proposal, snapshots=False):
     validate_context(proposal)
-    if type(manifest.get('execution_schema_version')) is not int or manifest['execution_schema_version'] != 5 or manifest['kind'] != 'project' or manifest['operation'] != 'create' or manifest['client_id'] != proposal['client_id'] or manifest['item_id'] != proposal['target_id'] or manifest['relative_path'] != f"projects/{proposal['target_id']}":
+    direct = proposal['schema_version'] == 4
+    if direct:
+        from .agent_direct_execution import validate_binding
+        validate_binding(manifest, proposal)
+    if type(manifest.get('execution_schema_version')) is not int or manifest['execution_schema_version'] != (9 if direct else 5) or manifest['kind'] != 'project' or manifest['operation'] != 'create' or manifest['client_id'] != proposal['client_id'] or manifest['item_id'] != proposal['target_id'] or manifest['relative_path'] != f"projects/{proposal['target_id']}":
         raise ValueError('项目执行身份不一致')
-    for key in ('authorization_revision','dependencies','preview_digest','confirmation_mode','digest_algorithm','access_target','approval'):
+    for key in (('authorization_revision','dependencies','digest_algorithm','access_target') if direct else ('authorization_revision','dependencies','preview_digest','confirmation_mode','digest_algorithm','access_target','approval')):
         if manifest.get(key) != proposal.get(key):
             raise ValueError('项目执行依赖或批准不一致')
-    if not manifest['approval'] or manifest['confirmation'] != {'mode':'local_web'} or not _hash(manifest['readme_digest']) or manifest['accepted_at'] != manifest['approval']['approved_at']:
+    if not _hash(manifest['readme_digest']) or not direct and (not manifest['approval'] or manifest['confirmation'] != {'mode':'local_web'} or manifest['accepted_at'] != manifest['approval']['approved_at']):
         raise ValueError('项目创建必须绑定原网页批准时间')
     datetime.fromisoformat(manifest['accepted_at'])
     if manifest['execution_plan'] != concrete_plan(manifest, proposal) or manifest['execution_plan_digest'] != fingerprint(manifest['execution_plan']):
@@ -140,20 +153,27 @@ def validate_execution(store, manifest, proposal, snapshots=False):
     expected = {'proposal_id':proposal['proposal_id'], 'version':proposal['version'], 'kind':'project',
                 'item_id':proposal['target_id'], 'project_id':proposal['target_id'], 'web_path':web_path(proposal['target_id']),
                 'revision':manifest['readme_digest'], 'committed_at':manifest['accepted_at'], 'plan_digest':proposal['plan_digest'],
-                'execution_plan_digest':manifest['execution_plan_digest'], 'approval':manifest['approval']}
+                'execution_plan_digest':manifest['execution_plan_digest']}
+    expected.update({'execution_mode':'direct', 'audit_digest':proposal['acceptance']['audit_digest']} if direct else {'approval':manifest['approval']})
     if set(receipt) != set(expected) | {'title'} or any(receipt[k] != value for k,value in expected.items()) or not isinstance(receipt['title'], str):
         raise ValueError('原项目回执与操作不一致')
     if not proposal.get('content_cleaned'):
         if proposal['normalized_content']['title'] != receipt['title']:
             raise ValueError('项目标题与原回执不一致')
-        if store is not None:
+        if store is not None and not direct:
             from .agent_proposals import digest
             if digest(store.preview_payload(proposal)) != manifest['preview_digest']:
                 raise ValueError('项目原预览摘要不一致')
         _, raw = project_readme(proposal['target_id'], proposal['normalized_content']['fields'], manifest['accepted_at'])
         if content_revision(raw.encode('utf-8')) != manifest['readme_digest']:
             raise ValueError('项目 README 摘要不一致')
-        if snapshots:
+        if direct:
+            values = manifest.get('snapshots')
+            if not isinstance(values, dict) or set(values) != {'after.md', 'sort-before.json', 'sort-after.json'} or any(not isinstance(value, str) for value in values.values()):
+                raise ValueError('项目原字节快照无效')
+            if values['after.md'] != raw or any(values['sort-' + side + '.json'] != proposal['project_sort_details']['raw_' + side] for side in ('before', 'after')):
+                raise ValueError('项目原字节快照不属于原执行依据')
+        elif snapshots:
             root, directory, _, _ = paths(store, manifest)
             if read_bounded(controlled(root, directory / 'after.md')) != raw.encode('utf-8'):
                 raise ValueError('项目 README 快照与原批准不一致')
@@ -165,7 +185,7 @@ def validate_execution(store, manifest, proposal, snapshots=False):
 def apply_steps(store, manifest, proposal):
     root, directory, stage, target = paths(store, manifest)
     path = directory / 'manifest.json'
-    readme = read_bounded(controlled(root, directory / 'after.md'))
+    readme = snapshot(store, manifest, 'after.md')
     phase = PHASES.index(manifest['step_states'])
 
     def checkpoint(next_phase, label):
@@ -195,8 +215,8 @@ def apply_steps(store, manifest, proposal):
     if phase < 4:
         checkpoint(4, 'project_sort_applying')
     sort = controlled(root, root / 'config/project-sort.json')
-    before = read_bounded(controlled(root, directory / 'sort-before.json'))
-    after = read_bounded(controlled(root, directory / 'sort-after.json'))
+    before = snapshot(store, manifest, 'sort-before.json')
+    after = snapshot(store, manifest, 'sort-after.json')
     current = read_bounded(sort)
     if current not in (before, after):
         raise ValueError('项目排序出现第三方版本，保留已发布项目及排序')
@@ -211,7 +231,7 @@ def apply_steps(store, manifest, proposal):
 def recovery_evidence(store, manifest, proposal):
     validate_execution(store, manifest, proposal, snapshots=True)
     root, directory, stage, target = paths(store, manifest)
-    readme = read_bounded(controlled(root, directory / 'after.md'))
+    readme = snapshot(store, manifest, 'after.md')
     current = content_revision(read_bounded(controlled(root, root / 'config/project-sort.json')))
     deps = proposal['dependencies']
     sort_state = 'unchanged' if deps['sort_before_digest'] == deps['sort_after_digest'] == current else (

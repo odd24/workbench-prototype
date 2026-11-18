@@ -22,7 +22,7 @@ def logical_plan(proposal):
     from .agent_execution import fingerprint
     content = proposal.get('normalized_content')
     candidate = fingerprint(content) if content is not None else proposal['execution_plan']['candidate_digest']
-    return {'handler': 'concept_map@1', 'kind': 'concept_map', 'operation': proposal['operation'],
+    return {'handler': 'concept_map@2' if proposal['schema_version'] == 4 else 'concept_map@1', 'kind': 'concept_map', 'operation': proposal['operation'],
             'target': proposal['access_target'], 'source_target': proposal['source_target'],
             'identity': proposal['identity'], 'candidate_digest': candidate, 'steps': STEPS.copy(), 'source_bindings': []}
 

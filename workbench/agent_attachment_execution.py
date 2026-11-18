@@ -26,10 +26,21 @@ def digest(value):
 
 
 def concrete_plan(manifest, proposal):
-    return {'handler':'attachment@1', 'proposal_plan_digest':proposal['plan_digest'], 'steps':STEPS.copy(),
+    result = {'handler':'attachment@2' if proposal['schema_version'] == 4 else 'attachment@1', 'proposal_plan_digest':proposal['plan_digest'], 'steps':STEPS.copy(),
             **{key:manifest[key] for key in ('kind', 'operation', 'item_id', 'relative_path', 'binary_relative',
                                             'before_digest', 'after_digest', 'history_version', 'metadata_time', 'upload_id', 'consumption_id')},
             'source_bindings':proposal['execution_plan']['source_bindings']}
+    if proposal['schema_version'] == 4:
+        result.update(audit_digest=proposal['acceptance']['audit_digest'], snapshots_digest=fingerprint(manifest['snapshots']), accepted_at=manifest['accepted_at'])
+    return result
+
+
+def snapshot(store, manifest, name):
+    if manifest['schema_version'] == 4:
+        value = manifest['snapshots'][name]
+        return value.encode('utf-8') if value is not None else None
+    path = store.operations / manifest['operation_id'] / name
+    return path.read_bytes() if name != 'before.md' or manifest['before_digest'] is not None else None
 
 
 def targets(repository, proposal):
@@ -43,32 +54,42 @@ def targets(repository, proposal):
 
 
 def validate_manifest(manifest, proposal):
-    validate_context(proposal)
+    direct = proposal['schema_version'] == 4
+    if direct:
+        from .agent_direct_execution import validate_record, validate_binding
+        validate_record(proposal)
+        validate_binding(manifest, proposal)
+    else:
+        validate_context(proposal)
     required = {'schema_version', 'execution_schema_version', 'workspace_id', 'operation_id', 'proposal_id', 'version',
                 'kind', 'operation', 'client_id', 'access_target', 'item_id', 'relative_path', 'binary_relative',
                 'before_digest', 'after_digest', 'history_version', 'metadata_time', 'upload_id', 'consumption_id', 'state', 'receipt',
                 'confirmation', 'digest_algorithm', 'preview_digest', 'confirmation_mode', 'approval',
                 'authorization_revision', 'dependencies', 'step_states', 'execution_plan', 'execution_plan_digest', 'copy_evidence'}
-    if set(manifest) - {'abandoned_at'} != required or manifest['schema_version'] != 3 or manifest['execution_schema_version'] != 2 or manifest['kind'] != 'attachment' or manifest['operation'] != 'create':
+    if direct:
+        required = (required - {'confirmation', 'preview_digest', 'confirmation_mode', 'approval'}) | {'execution_mode', 'acceptance', 'snapshots', 'accepted_at'}
+    if set(manifest) - {'abandoned_at'} != required or manifest['schema_version'] != (4 if direct else 3) or manifest['execution_schema_version'] != (9 if direct else 2) or manifest['kind'] != 'attachment' or manifest['operation'] != 'create':
         raise ValueError('附件执行格式不受支持')
     operation_id = proposal['proposal_id'] + '-' + str(proposal['version'])
     if manifest['operation_id'] != operation_id or manifest['consumption_id'] != consumption_id(operation_id) or manifest['version'] != proposal['version'] or manifest['proposal_id'] != proposal['proposal_id']:
         raise ValueError('附件执行身份无效')
-    for key in ('workspace_id', 'client_id', 'access_target', 'authorization_revision', 'dependencies', 'preview_digest', 'confirmation_mode', 'digest_algorithm', 'approval'):
+    for key in (('workspace_id', 'client_id', 'access_target', 'authorization_revision', 'dependencies', 'digest_algorithm') if direct else ('workspace_id', 'client_id', 'access_target', 'authorization_revision', 'dependencies', 'preview_digest', 'confirmation_mode', 'digest_algorithm', 'approval')):
         if manifest[key] != proposal[key]:
             raise ValueError('附件执行与提案不一致')
     if manifest['execution_plan'] != concrete_plan(manifest, proposal) or manifest['execution_plan_digest'] != fingerprint(manifest['execution_plan']):
         raise ValueError('附件具体计划摘要无效')
     if set(manifest['step_states']) != set(STEPS) or any(value not in {'pending', 'completed'} for value in manifest['step_states'].values()):
         raise ValueError('附件执行阶段无效')
-    confirmation = manifest['confirmation']
-    if proposal['confirmation_mode'] == 'local_web':
+    confirmation = manifest.get('confirmation')
+    if direct:
+        pass
+    elif proposal['confirmation_mode'] == 'local_web':
         if confirmation != {'mode':'local_web'} or proposal['approval'] is None:
             raise ValueError('附件缺少网页确认')
     elif not isinstance(confirmation, dict) or set(confirmation) - {'mode', 'user_confirmed', 'note'} or confirmation.get('mode') != 'agent_attested' or confirmation.get('user_confirmed') is not True or not isinstance(confirmation.get('note', ''), str) or len(confirmation.get('note', '')) > 1000:
         raise ValueError('附件缺少对话确认')
     receipt = manifest['receipt']
-    receipt_fields = {'proposal_id', 'version', 'kind', 'item_id', 'revision', 'upload_id', 'consumption_id', 'committed_at', 'title', 'project_id', 'owner_kind', 'owner_id', 'attachment', 'web_path', 'plan_digest', 'execution_plan_digest'} | ({'approval'} if manifest['approval'] is not None else set())
+    receipt_fields = {'proposal_id', 'version', 'kind', 'item_id', 'revision', 'upload_id', 'consumption_id', 'committed_at', 'title', 'project_id', 'owner_kind', 'owner_id', 'attachment', 'web_path', 'plan_digest', 'execution_plan_digest'} | ({'execution_mode', 'audit_digest'} if direct else {'approval'} if manifest['approval'] is not None else set())
     if not isinstance(receipt, dict) or set(receipt) != receipt_fields or receipt['owner_id'] != proposal['target_id'] or receipt['owner_kind'] != proposal['access_target'].get('type', 'project') or receipt['project_id'] != proposal['access_target'].get('project_id'):
         raise ValueError('附件回执字段或归属无效')
     for key, expected in {'proposal_id':proposal['proposal_id'], 'version':proposal['version'], 'kind':'attachment',
@@ -79,7 +100,7 @@ def validate_manifest(manifest, proposal):
     source = proposal['execution_plan']['source_bindings'][0]
     if receipt.get('attachment', {}).get('size') != source['bytes'] or receipt.get('attachment', {}).get('sha256') != source['sha256']:
         raise ValueError('附件回执与来源证据不一致')
-    if receipt.get('approval') != manifest['approval']:
+    if receipt.get('approval') != manifest.get('approval') or direct and receipt['committed_at'] != manifest['accepted_at']:
         raise ValueError('附件回执确认不一致')
     accepted = datetime.fromisoformat(receipt['committed_at'])
     metadata_time = datetime.fromisoformat(manifest['metadata_time'])
@@ -117,15 +138,21 @@ def validate_execution(store, manifest, proposal, snapshots=False):
         raise ValueError('附件缺失索引的基础版本无效')
     if manifest['history_version'] is not None:
         history_path(store.repository.history_dir, proposal['target_id'], manifest['history_version'])
-    if manifest['preview_digest'] != fingerprint(store.preview_payload(proposal)):
+    if proposal['schema_version'] != 4 and manifest['preview_digest'] != fingerprint(store.preview_payload(proposal)):
         raise ValueError('附件执行预览不一致')
     if snapshots:
         directory = store.operations / manifest['operation_id']
+        if proposal['schema_version'] == 4:
+            values = manifest.get('snapshots')
+            if (not isinstance(values, dict) or set(values) != {'before.md', 'after.md'}
+                    or not isinstance(values['after.md'], str)
+                    or values['before.md'] is not None and not isinstance(values['before.md'], str)):
+                raise ValueError('直接附件快照字段无效')
         for name, expected in (('before.md', manifest['before_digest']), ('after.md', manifest['after_digest'])):
             path = directory / name
-            if path.resolve() != path.absolute() or digest(path.read_bytes() if expected is not None else None) != expected:
+            if path.resolve() != path.absolute() or digest(snapshot(store, manifest, name)) != expected:
                 raise ValueError('附件元数据快照不匹配')
-        before = (directory / 'before.md').read_bytes() if manifest['before_digest'] is not None else None
+        before = snapshot(store, manifest, 'before.md')
         view = proposal['normalized_content']
         if view['owner_kind'] != 'project':
             from .markdown_io import load_markdown_text
@@ -157,8 +184,54 @@ class AttachmentExecution:
                 return action()
         return guard(run) if guard else run()
 
+    def write_direct(self, client, request):
+        """Keep long copy/hash outside all business and credential locks."""
+        from .agent_direct_contract import direct_request_hash
+        try:
+            direct_request_hash(request)
+            upload_id = request['content']['upload_id']
+            if not isinstance(upload_id, str):
+                raise ValueError()
+        except (ValueError, KeyError, TypeError):
+            raise AgentError('invalid_request', '直接附件请求无效', 400) from None
+        with self.uploads.session_lock(upload_id):
+            public = self.short(lambda:self.service.write_direct(client, request, _record_only=True))
+            if public.get('legacy_review') or public['state'] in {'committed', 'cancelled'}:
+                return public
+            proposal = self.short(lambda:self.store.owned(client, public['proposal_id']))
+            directory = self.store.operations / f"{proposal['proposal_id']}-{proposal['version']}"
+            self.uploads._safe(directory)
+            self.uploads._safe(directory / '.workbench-service.lock')
+            with DataDirectoryLock(directory):
+                path = directory / 'manifest.json'
+                try:
+                    if path.exists():
+                        manifest = read_json(path)
+                        self.short(lambda:validate_execution(self.store, manifest, proposal, snapshots=True))
+                    else:
+                        manifest, _ = self.short(lambda:self.accept(proposal, {}))
+                    self.run(proposal, manifest)
+                    return self.short(lambda:self.store.public(self.store._load(proposal['proposal_id'], expire=False)))
+                except Exception:
+                    self.store.blocked = path.exists()
+                    raise AgentError('commit_interrupted', '附件执行尚未确认，请查询原提案，不要重新创建', 503, True,
+                                     {'proposal_id':proposal['proposal_id']}) from None
+
     def accept(self, proposal, payload, local_approval=None):
-        previous = self.store.check_commit(proposal, payload.get('version'), payload.get('preview_digest'), payload.get('confirmation'), local_approval=local_approval)
+        direct = proposal['schema_version'] == 4
+        if direct:
+            # Record creation and this short acceptance are separated by unlocked
+            # coordination. Re-read state and ALL formats under the final locks.
+            self.store.preflight()
+            self.store.guard_writes()
+            current = self.store.owned(self.client(proposal), proposal['proposal_id'])
+            if current['version'] != proposal['version'] or current['acceptance'] != proposal['acceptance'] or current['state'] not in {'recorded', 'conflicted'}:
+                raise AgentError('invalid_state', '原直接附件记录已变化，停止受理', 409)
+            directory = self.store.operations / f"{current['proposal_id']}-{current['version']}"
+            if (directory / 'manifest.json').exists():
+                raise AgentError('recovery_required', '原附件执行已受理，请查询原结果', 503)
+            proposal = current
+        previous = None if direct else self.store.check_commit(proposal, payload.get('version'), payload.get('preview_digest'), payload.get('confirmation'), local_approval=local_approval)
         if previous is not None:
             return None, previous
         draft = self.attachments.prepare_submission(self.client(proposal), proposal)
@@ -187,18 +260,24 @@ class AttachmentExecution:
                     'item_id':receipt['item_id'], 'relative_path':draft.view['metadata_relative'], 'binary_relative':draft.view['binary_relative'],
                     'before_digest':digest(draft.before), 'after_digest':digest(draft.after), 'history_version':history_version, 'metadata_time':metadata_time,
                     'upload_id':draft.view['upload_id'], 'consumption_id':receipt['consumption_id'], 'state':'prepared', 'receipt':receipt,
-                    'confirmation':payload.get('confirmation'), 'digest_algorithm':proposal['digest_algorithm'], 'preview_digest':proposal['preview_digest'],
-                    'confirmation_mode':proposal['confirmation_mode'], 'approval':proposal['approval'],
+                    'digest_algorithm':proposal['digest_algorithm'],
                     'authorization_revision':proposal['authorization_revision'], 'dependencies':proposal['dependencies'],
                     'step_states':dict.fromkeys(STEPS, 'pending'), 'copy_evidence':None}
+        if direct:
+            manifest.update(schema_version=4, execution_schema_version=9, execution_mode='direct', acceptance=proposal['acceptance'],
+                accepted_at=accepted.isoformat(), snapshots={'before.md':draft.before.decode('utf-8') if draft.before is not None else None, 'after.md':draft.after.decode('utf-8')})
+            receipt.update(execution_mode='direct', audit_digest=proposal['acceptance']['audit_digest'])
+        else:
+            manifest.update(confirmation=payload.get('confirmation'), **{key:proposal[key] for key in ('preview_digest', 'confirmation_mode', 'approval')})
         manifest['execution_plan'] = concrete_plan(manifest, proposal)
         manifest['execution_plan_digest'] = fingerprint(manifest['execution_plan'])
         receipt.update(plan_digest=proposal['plan_digest'], execution_plan_digest=manifest['execution_plan_digest'])
         if local_approval:
             receipt['approval'] = local_approval
-        atomic_write_bytes(directory / 'after.md', draft.after)
-        if draft.before is not None:
-            atomic_write_bytes(directory / 'before.md', draft.before)
+        if not direct:
+            atomic_write_bytes(directory / 'after.md', draft.after)
+            if draft.before is not None:
+                atomic_write_bytes(directory / 'before.md', draft.before)
         self.store.checkpoint('attachment_snapshots')
         validate_execution(self.store, manifest, proposal, snapshots=True)
         atomic_write_json(directory / 'manifest.json', manifest)
@@ -257,6 +336,8 @@ class AttachmentExecution:
                 raise AgentError('attachment_name_conflict', '最终名称由外部对象占用，不能收编', 409)
             source_path = binary
         else:
+            if proposal['schema_version'] == 4 and manifest['step_states']['binary_publish'] == 'completed':
+                raise AgentError('attachment_evidence_changed', '已发布附件字节缺失，保留现场并停止重建', 503)
             self.copy(proposal, manifest, part)
             source_path = part
         # Keep this exact verified handle open across the short publication.
@@ -283,7 +364,7 @@ class AttachmentExecution:
                 if digest(current) != manifest['before_digest']:
                     raise AgentError('revision_conflict', '目标已发生第三方修改，保留现场', 409)
                 self.attachments.prepare_submission(self.client(proposal), proposal, allow_published=source_path == binary)
-                if proposal['confirmation_mode'] == 'local_web':
+                if proposal['schema_version'] != 4 and proposal['confirmation_mode'] == 'local_web':
                     self.store._verify_approval(manifest, proposal, check_authorization=True)
                 if source_path == part:
                     if binary.exists():
@@ -297,14 +378,16 @@ class AttachmentExecution:
                     self.store.checkpoint('attachment_binary')
                 manifest['step_states']['binary_publish'] = 'completed'
                 self.save(manifest, 'binary')
-                after = (directory / 'after.md').read_bytes()
-                before = (directory / 'before.md').read_bytes() if manifest['before_digest'] is not None else None
+                after = snapshot(self.store, manifest, 'after.md')
+                before = snapshot(self.store, manifest, 'before.md')
                 record_write = None if proposal['normalized_content']['owner_kind'] == 'project' else PreparedMarkdownWrite(metadata, proposal['target_id'], after.decode('utf-8'), before, manifest['history_version'])
                 draft = PreparedAttachment(binary, metadata, before, after, proposal['normalized_content'], record_write)
                 def progress(stage):
                     self.store.checkpoint('attachment_' + stage)
                     manifest['step_states']['history_snapshot' if stage == 'history' else 'metadata_write'] = 'completed'
                     self.save(manifest)
+                    if proposal['schema_version'] == 4 and stage == 'history':
+                        self.attachments.prepare_submission(self.client(proposal), proposal, allow_published=True)
                 self.store.executing = True
                 try:
                     self.repository.apply_attachment_metadata(draft, progress)

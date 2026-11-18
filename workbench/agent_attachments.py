@@ -51,7 +51,7 @@ def logical_plan(proposal):
     view = proposal.get('normalized_content')
     if view is None:
         return proposal['execution_plan']
-    return {'handler':'attachment@1', 'kind':'attachment', 'operation':'create',
+    return {'handler':'attachment@2' if proposal['schema_version'] == 4 else 'attachment@1', 'kind':'attachment', 'operation':'create',
             'target':{'id':proposal['target_id'], **proposal['access_target']},
             'candidate_digest':fingerprint(view), 'steps':STEPS.copy(),
             'source_bindings':[{'upload_id':view['upload_id'], 'owner_revision':proposal['base_revision'],
@@ -71,7 +71,7 @@ def validate_dependencies(proposal):
     if deps['owner_revision'] != proposal['base_revision'] or proposal['operation'] != 'create' or proposal['execution_plan'] != logical_plan(proposal) or proposal['plan_digest'] != fingerprint(proposal['execution_plan']):
         raise ValueError('附件计划绑定无效')
     plan = proposal['execution_plan']
-    if set(plan) != {'handler', 'kind', 'operation', 'target', 'candidate_digest', 'steps', 'source_bindings'} or plan['handler'] != 'attachment@1' or plan['kind'] != 'attachment' or plan['operation'] != 'create' or plan['steps'] != STEPS or plan['target'] != {'id':proposal['target_id'], **proposal['access_target']} or not isinstance(plan['candidate_digest'], str) or not re.fullmatch('[a-f0-9]{64}', plan['candidate_digest']) or not isinstance(plan['source_bindings'], list) or len(plan['source_bindings']) != 1:
+    if set(plan) != {'handler', 'kind', 'operation', 'target', 'candidate_digest', 'steps', 'source_bindings'} or plan['handler'] != ('attachment@2' if proposal['schema_version'] == 4 else 'attachment@1') or plan['kind'] != 'attachment' or plan['operation'] != 'create' or plan['steps'] != STEPS or plan['target'] != {'id':proposal['target_id'], **proposal['access_target']} or not isinstance(plan['candidate_digest'], str) or not re.fullmatch('[a-f0-9]{64}', plan['candidate_digest']) or not isinstance(plan['source_bindings'], list) or len(plan['source_bindings']) != 1:
         raise ValueError('附件静态处理器或来源计划无效')
     source = plan['source_bindings'][0]
     if set(source) != {'upload_id', 'owner_revision', 'bytes', 'sha256'} or source['upload_id'] != deps['upload_id'] or source['owner_revision'] != deps['owner_revision'] or source['sha256'] != deps['source_sha256'] or type(source['bytes']) is not int or not 0 <= source['bytes'] <= 104857600:
@@ -232,7 +232,7 @@ class AttachmentService:
     def prepare_submission(self, client, proposal, allow_published=False):
         view = proposal['normalized_content']
         policy = self.policy(client, view['owner_kind'], view['owner_id'], view['policy_id'])
-        if policy['attachment_write']['minimum_confirmation_mode'] == 'local_web' and proposal['confirmation_mode'] != 'local_web':
+        if proposal['schema_version'] != 4 and policy['attachment_write']['minimum_confirmation_mode'] == 'local_web' and proposal['confirmation_mode'] != 'local_web':
             raise AgentError('confirmation_required', '此目标要求本机网页独立批准', 409)
         if authorization_revision(client) != proposal['authorization_revision']:
             raise AgentError('authorization_changed', '授权已变化，请重新整理及完整预览', 409)

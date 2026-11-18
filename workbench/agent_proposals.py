@@ -442,7 +442,7 @@ class ProposalStore:
         if manifest["schema_version"] == 3:
             manifest["step_states"] = ['completed'] * 4 if proposal['operation'] == 'delete' or proposal['kind'] in {'project', 'category','workflow'} else dict.fromkeys(manifest["step_states"], "completed") if proposal["kind"] == "attachment" else ["completed", "completed"]
         elif manifest['schema_version'] == 4:
-            manifest['step_states'] = ['completed'] * len(manifest['step_states'])
+            manifest['step_states'] = dict.fromkeys(manifest['step_states'], 'completed') if proposal['kind'] == 'attachment' else ['completed'] * len(manifest['step_states'])
         atomic_write_json(self.operations / manifest["operation_id"] / "manifest.json", manifest)
         if proposal['kind'] == 'category':
             from .agent_category_execution import discard_committed_private_plan
@@ -568,7 +568,8 @@ class ProposalStore:
         path = directory / 'manifest.json'
         if path.exists():
             raise AgentError('recovery_required', '原项目操作已受理，必须查询原结果', 503)
-        accepted = approval['approved_at']
+        direct = proposal['schema_version'] == 4
+        accepted = stamp() if direct else approval['approved_at']
         _, raw = prepared.readme(accepted)
         readme = raw.encode('utf-8')
         manifest = {'schema_version':3, 'execution_schema_version':5, 'workspace_id':self.workspace_id,
@@ -576,20 +577,27 @@ class ProposalStore:
                     'client_id':proposal['client_id'], 'kind':'project', 'operation':'create',
                     'item_id':prepared.project_id, 'relative_path':prepared.relative_path,
                     'accepted_at':accepted, 'readme_digest':byte_digest(readme),
-                    'state':'prepared', 'step_states':PHASES[0].copy(), 'confirmation':{'mode':'local_web'},
-                    **{key:proposal[key] for key in ('approval','authorization_revision','dependencies','preview_digest','confirmation_mode','digest_algorithm','access_target')}}
+                    'state':'prepared', 'step_states':PHASES[0].copy(),
+                    **{key:proposal[key] for key in ('authorization_revision','dependencies','digest_algorithm','access_target')}}
+        if direct:
+            manifest.update(schema_version=4, execution_schema_version=9, execution_mode='direct', acceptance=proposal['acceptance'],
+                            snapshots={'after.md':raw, 'sort-before.json':prepared.sort_before.decode('utf-8'), 'sort-after.json':prepared.sort_after.decode('utf-8')})
+        else:
+            manifest.update(confirmation={'mode':'local_web'}, **{key:proposal[key] for key in ('approval','preview_digest','confirmation_mode')})
         manifest['execution_plan'] = project_plan(manifest, proposal)
         manifest['execution_plan_digest'] = fingerprint(manifest['execution_plan'])
         receipt = {'proposal_id':proposal['proposal_id'], 'version':proposal['version'], 'kind':'project',
                    'item_id':prepared.project_id, 'project_id':prepared.project_id, 'title':prepared.fields['name'],
                    'web_path':web_path(prepared.project_id), 'revision':manifest['readme_digest'], 'committed_at':accepted,
-                   'plan_digest':proposal['plan_digest'], 'execution_plan_digest':manifest['execution_plan_digest'], 'approval':approval}
+                   'plan_digest':proposal['plan_digest'], 'execution_plan_digest':manifest['execution_plan_digest']}
+        receipt.update({'execution_mode':'direct', 'audit_digest':proposal['acceptance']['audit_digest']} if direct else {'approval':approval})
         manifest['receipt'] = receipt
         self._validate_execution(manifest, proposal)
         probe_publication(self.repository.root, directory / 'project-stage', self.repository.root / prepared.relative_path)
         try:
-            for name, value in (('after.md', readme), ('sort-before.json', prepared.sort_before), ('sort-after.json', prepared.sort_after)):
-                atomic_write_bytes(controlled(self.repository.root, directory / name), value)
+            if not direct:
+                for name, value in (('after.md', readme), ('sort-before.json', prepared.sort_before), ('sort-after.json', prepared.sort_after)):
+                    atomic_write_bytes(controlled(self.repository.root, directory / name), value)
             self.checkpoint('snapshots')
             self._validate_execution(manifest, proposal, snapshots=True)
             atomic_write_json(path, manifest)

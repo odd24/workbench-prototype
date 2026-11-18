@@ -33,20 +33,25 @@ def project_access_evidence(security, proposal_id, client_id):
         proposal = _read(root, f'.agent/proposals/{proposal_id}.json')
         if proposal['proposal_id'] != proposal_id or proposal['state'] != 'committed' or proposal['kind'] != 'project' or proposal['client_id'] != client_id or proposal['workspace_id'] != security.workspace_id:
             raise ValueError()
-        validate_context(proposal)
+        if proposal['schema_version'] == 4:
+            from .agent_direct_execution import validate_record
+            validate_record(proposal)
+        else:
+            validate_context(proposal)
         operation_id = f"{proposal_id}-{proposal['version']}"
         manifest = _read(root, f'.agent/operations/{operation_id}/manifest.json')
         validate_execution(None, manifest, proposal)
         receipt = _read(root, f'.agent/receipts/{proposal_id}.json')
-        if manifest['schema_version'] != 3 or manifest['state'] != 'committed' or manifest['workspace_id'] != security.workspace_id or manifest['operation_id'] != operation_id or manifest['proposal_id'] != proposal_id or manifest['version'] != proposal['version'] or manifest['receipt'] != receipt or proposal['receipt'] != receipt:
+        if manifest['schema_version'] not in (3, 4) or manifest['schema_version'] != proposal['schema_version'] or manifest['state'] != 'committed' or manifest['workspace_id'] != security.workspace_id or manifest['operation_id'] != operation_id or manifest['proposal_id'] != proposal_id or manifest['version'] != proposal['version'] or manifest['receipt'] != receipt or proposal['receipt'] != receipt:
             raise ValueError()
-        approval = manifest['approval']['operation_id']
-        if not re.fullmatch(r'[a-f0-9]{64}', approval):
-            raise ValueError()
-        action = _read(root, f'.agent/proposal-actions/{approval}.json')
-        validate_action(action, approval)
-        if action['schema_version'] != 3 or action['workspace_id'] != security.workspace_id or action['approval'] != manifest['approval'] or action['state'] not in {'approved','completed'} or action['business_operation_id'] != operation_id or action['state'] == 'completed' and action['result'] != receipt:
-            raise ValueError()
+        if proposal['schema_version'] != 4:
+            approval = manifest['approval']['operation_id']
+            if not re.fullmatch(r'[a-f0-9]{64}', approval):
+                raise ValueError()
+            action = _read(root, f'.agent/proposal-actions/{approval}.json')
+            validate_action(action, approval)
+            if action['schema_version'] != 3 or action['workspace_id'] != security.workspace_id or action['approval'] != manifest['approval'] or action['state'] not in {'approved','completed'} or action['business_operation_id'] != operation_id or action['state'] == 'completed' and action['result'] != receipt:
+                raise ValueError()
         project_id = manifest['item_id']
         folder = controlled(root, root / 'projects' / project_id)
         readme_path = controlled(root, folder / 'README.md')

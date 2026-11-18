@@ -6,6 +6,7 @@ plan is accepted atomically in manifest4 before any history/target write.
 from __future__ import annotations
 
 import re
+import json
 import uuid
 from datetime import datetime
 from urllib.parse import urlencode
@@ -38,11 +39,23 @@ def _bytes_digest(raw):
 def validate_record(proposal):
     audit_snapshot(proposal)
     validate_acceptance(proposal, proposal.get('acceptance'))
-    if proposal['kind'] not in MARKDOWN_KINDS or proposal.get('state') not in STATES or proposal.get('content_cleaned'):
+    if proposal.get('state') not in STATES or proposal.get('content_cleaned'):
         raise ValueError('直接处理器或记录状态不受支持')
-    validate_markdown_dependencies(proposal)
-    if proposal['execution_plan'] != markdown_plan(proposal, 'markdown@2'):
-        raise ValueError('直接 Markdown 逻辑计划不一致')
+    if proposal['kind'] in MARKDOWN_KINDS:
+        validate_markdown_dependencies(proposal)
+        if proposal['execution_plan'] != markdown_plan(proposal, 'markdown@2'):
+            raise ValueError('直接 Markdown 逻辑计划不一致')
+    elif proposal['kind'] == 'concept_map':
+        from .agent_concept_execution import validate_context
+        validate_context(proposal)
+    elif proposal['kind'] == 'project':
+        from .agent_project_execution import validate_context
+        validate_context(proposal)
+    elif proposal['kind'] == 'attachment':
+        from .agent_attachments import validate_dependencies
+        validate_dependencies(proposal)
+    else:
+        raise ValueError('直接处理器不受支持')
     if proposal.get('expires_at') is not None or proposal.get('created_at') != proposal['acceptance']['accepted_at']:
         raise ValueError('直接记录时间或过期策略不一致')
     if proposal['state'] == 'committed':
@@ -69,7 +82,19 @@ def existing_request(store, client, request):
     return None
 
 
-def create_record(store, client, request, content, base, dependencies):
+def logical_plan(proposal):
+    if proposal['kind'] == 'concept_map':
+        from .agent_concept_execution import logical_plan as plan
+    elif proposal['kind'] == 'project':
+        from .agent_project_execution import logical_plan as plan
+    elif proposal['kind'] == 'attachment':
+        from .agent_attachments import logical_plan as plan
+    else:
+        return markdown_plan(proposal, 'markdown@2')
+    return plan(proposal)
+
+
+def create_record(store, client, request, content, base, dependencies, **extra):
     store.preflight()
     store.guard_writes()
     active = sum(p['state'] in {'recorded', 'draft', 'previewed', 'conflicted', 'committing', 'recovery_required'}
@@ -87,7 +112,11 @@ def create_record(store, client, request, content, base, dependencies):
         'access_target': {'type': request['kind'], 'project_id': content.get('project_id'), 'category': content.get('category')},
         'authorization_revision': authorization_revision(client), 'dependencies': dependencies,
         'state': 'recorded', 'receipt': None, 'created_at': accepted_at, 'expires_at': None}
-    proposal['execution_plan'] = markdown_plan(proposal, 'markdown@2')
+    proposal.update(extra)
+    if proposal['kind'] == 'concept_map':
+        from .agent_concept_execution import identity
+        proposal['identity'] = identity(proposal)
+    proposal['execution_plan'] = logical_plan(proposal)
     proposal['plan_digest'] = fingerprint(proposal['execution_plan'])
     proposal['acceptance'] = bind_acceptance(proposal, client, accepted_at)
     validate_record(proposal)
@@ -101,16 +130,25 @@ def create_record(store, client, request, content, base, dependencies):
 
 
 def concrete_plan(manifest, proposal):
-    return {'handler': 'markdown@2', 'proposal_plan_digest': proposal['plan_digest'],
+    result = {'handler': 'concept_map@2' if proposal['kind'] == 'concept_map' else 'markdown@2', 'proposal_plan_digest': proposal['plan_digest'],
             'audit_digest': proposal['acceptance']['audit_digest'],
-            'steps': ['history_snapshot', 'markdown_write'],
+            'steps': ['history_snapshot', 'json_write' if proposal['kind'] == 'concept_map' else 'markdown_write'],
             **{key: manifest[key] for key in ('kind', 'operation', 'item_id', 'relative_path',
                                                'before_digest', 'after_digest', 'history_version', 'accepted_at')},
             'snapshots_digest': fingerprint(manifest['snapshots'])}
+    if proposal['kind'] == 'concept_map':
+        result.update(managed_time=manifest['managed_time'], identity=proposal['identity'])
+    return result
 
 
 def validate_manifest(store, manifest, proposal):
     validate_record(proposal)
+    if proposal['kind'] in {'project', 'attachment'}:
+        if proposal['kind'] == 'project':
+            from .agent_project_execution import validate_execution
+        else:
+            from .agent_attachment_execution import validate_execution
+        return validate_execution(store, manifest, proposal, snapshots=True)
     if type(manifest.get('version')) is not int:
         raise ValueError('直接执行版本无效')
     if type(manifest.get('schema_version')) is not int or manifest['schema_version'] != 4 or type(manifest.get('execution_schema_version')) is not int or manifest['execution_schema_version'] != EXECUTION_SCHEMA:
@@ -141,11 +179,16 @@ def validate_manifest(store, manifest, proposal):
         raise ValueError('直接执行目标不一致')
     target = store._target(manifest)
     store._history_path(manifest)
-    if proposal['kind'] != 'document' and target.relative_to(store.repository.root).parts[1] != proposal['access_target']['project_id']:
+    if proposal['kind'] in {'issue', 'todo', 'info'} and target.relative_to(store.repository.root).parts[1] != proposal['access_target']['project_id']:
         raise ValueError('直接执行项目归属不一致')
-    meta, body = load_markdown_text(snapshots['after'])
-    if meta.get('id') != manifest['item_id'] or meta.get('type') != proposal['kind'] or any(({**meta, 'body': body}).get(key) != value for key, value in proposal['normalized_content'].items()):
-        raise ValueError('直接执行快照不属于原规范内容')
+    if proposal['kind'] == 'concept_map':
+        from .agent_concept_execution import candidate_graph
+        if (json.loads(snapshots['before']) if before is not None else {}) != proposal['base_content'] or json.loads(snapshots['after']) != candidate_graph(proposal, manifest['managed_time']):
+            raise ValueError('直接图快照不属于原图与完整候选')
+    else:
+        meta, body = load_markdown_text(snapshots['after'])
+        if meta.get('id') != manifest['item_id'] or meta.get('type') != proposal['kind'] or any(({**meta, 'body': body}).get(key) != value for key, value in proposal['normalized_content'].items()):
+            raise ValueError('直接执行快照不属于原规范内容')
     if manifest['execution_plan'] != concrete_plan(manifest, proposal) or manifest['execution_plan_digest'] != fingerprint(manifest['execution_plan']):
         raise ValueError('直接执行具体计划不一致')
     receipt = manifest['receipt']
@@ -153,16 +196,38 @@ def validate_manifest(store, manifest, proposal):
                 'item_id': manifest['item_id'], 'revision': manifest['after_digest'], 'execution_mode': 'direct',
                 'audit_digest': proposal['acceptance']['audit_digest'], 'plan_digest': proposal['plan_digest'],
                 'execution_plan_digest': manifest['execution_plan_digest'], 'committed_at': manifest['accepted_at'],
-                'title': proposal['normalized_content']['title'],
-                'project_id': proposal['normalized_content'].get('project_id'),
-                'category': proposal['normalized_content'].get('category'),
+                'title': content_fields(proposal)['title'],
+                'project_id': content_fields(proposal).get('project_id'),
+                'category': content_fields(proposal).get('category'),
                 'web_path': '/?' + urlencode({'item': proposal['kind'], 'itemId': manifest['item_id']})}
     datetime.fromisoformat(manifest['accepted_at'])
     if not isinstance(receipt, dict) or set(receipt) != set(expected) or any(receipt.get(key) != value for key, value in expected.items()):
         raise ValueError('直接执行回执与计划不一致')
 
 
+def content_fields(proposal):
+    return proposal['normalized_content']['graph'] if proposal['kind'] == 'concept_map' else proposal['normalized_content']
+
+
+def validate_binding(manifest, proposal):
+    """Family validators also check their own complete domain plans and phases."""
+    from .agent_direct_contract import FORBIDDEN_FACTS
+    if type(manifest.get('schema_version')) is not int or manifest['schema_version'] != 4 or type(manifest.get('execution_schema_version')) is not int or manifest['execution_schema_version'] != EXECUTION_SCHEMA or FORBIDDEN_FACTS & manifest.keys():
+        raise ValueError('直接执行格式或证据无效')
+    if type(manifest.get('version')) is not int or manifest.get('operation_id') != f"{proposal['proposal_id']}-{proposal['version']}":
+        raise ValueError('直接执行身份无效')
+    for key in ('workspace_id', 'client_id', 'proposal_id', 'version', 'kind', 'operation', 'execution_mode',
+                'digest_algorithm', 'authorization_revision', 'dependencies', 'access_target', 'acceptance'):
+        if manifest.get(key) != proposal.get(key):
+            raise ValueError('直接执行与原接受证据不一致')
+    receipt = manifest.get('receipt')
+    if not isinstance(receipt, dict) or FORBIDDEN_FACTS & receipt.keys() or receipt.get('execution_mode') != 'direct' or receipt.get('audit_digest') != proposal['acceptance']['audit_digest']:
+        raise ValueError('直接执行回执缺少原接受依据')
+
+
 def commit(store, proposal, prepared):
+    if proposal['kind'] == 'project':
+        return store._commit_project(proposal, prepared, None)
     if proposal['state'] not in {'recorded', 'conflicted'}:
         raise AgentError('invalid_state', '当前直接请求不能重新执行，请查询原结果', 409)
     store.preflight()
@@ -181,14 +246,16 @@ def commit(store, proposal, prepared):
         'history_version': prepared.history_version, 'state': 'prepared', 'step_states': ['pending', 'pending'],
         'snapshots': {'before': prepared.before.decode('utf-8') if prepared.before is not None else None,
                       'after': prepared.after.decode('utf-8')}}
+    if proposal['kind'] == 'concept_map':
+        manifest['managed_time'] = json.loads(prepared.after.decode('utf-8'))['updated']
     manifest['execution_plan'] = concrete_plan(manifest, proposal)
     manifest['execution_plan_digest'] = fingerprint(manifest['execution_plan'])
     manifest['receipt'] = {'proposal_id': proposal['proposal_id'], 'version': proposal['version'],
         'kind': proposal['kind'], 'item_id': prepared.item_id, 'revision': manifest['after_digest'],
         'execution_mode': 'direct', 'audit_digest': proposal['acceptance']['audit_digest'],
         'plan_digest': proposal['plan_digest'], 'execution_plan_digest': manifest['execution_plan_digest'],
-        'committed_at': manifest['accepted_at'], 'title': proposal['normalized_content']['title'],
-        'project_id': proposal['normalized_content'].get('project_id'), 'category': proposal['normalized_content'].get('category'),
+        'committed_at': manifest['accepted_at'], 'title': content_fields(proposal)['title'],
+        'project_id': content_fields(proposal).get('project_id'), 'category': content_fields(proposal).get('category'),
         'web_path': '/?' + urlencode({'item': proposal['kind'], 'itemId': prepared.item_id})}
     validate_manifest(store, manifest, proposal)
     try:
@@ -227,6 +294,16 @@ def recover(store, manifest, proposal):
         if not receipt.exists() or manifest['state'] != 'committed' or proposal['state'] != 'committed':
             store._finish(manifest, proposal)
         return
+    if proposal['kind'] == 'attachment':
+        store.blocked = True
+        store.recovery_errors.append(manifest['operation_id'])
+        return  # Hash/copy remain outside the caller's business/credential locks.
+    if proposal['kind'] == 'project':
+        from .agent_project_execution import apply_steps
+        store.executing = True
+        apply_steps(store, manifest, proposal)
+        store._finish(manifest, proposal)
+        return
     target = store._target(manifest)
     current = target.read_bytes() if target.exists() else None
     history = store._history_path(manifest)
@@ -250,7 +327,13 @@ def recover(store, manifest, proposal):
     store.checkpoint('direct_applying')
     store.executing = True
     before = manifest['snapshots']['before']
-    prepared = PreparedMarkdownWrite(target, manifest['item_id'], manifest['snapshots']['after'],
-                                      before.encode('utf-8') if before is not None else None, manifest['history_version'])
-    store.repository.apply_markdown_write(proposal['kind'], prepared, store._progress(manifest, path))
+    if proposal['kind'] == 'concept_map':
+        from .concept_maps import PreparedConceptMapWrite
+        prepared = PreparedConceptMapWrite(target, manifest['item_id'], before.encode('utf-8') if before is not None else None,
+                                           manifest['snapshots']['after'].encode('utf-8'), manifest['history_version'])
+        store.repository.apply_concept_map_write(prepared, store._progress(manifest, path))
+    else:
+        prepared = PreparedMarkdownWrite(target, manifest['item_id'], manifest['snapshots']['after'],
+                                          before.encode('utf-8') if before is not None else None, manifest['history_version'])
+        store.repository.apply_markdown_write(proposal['kind'], prepared, store._progress(manifest, path))
     store._finish(manifest, proposal)

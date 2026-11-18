@@ -67,18 +67,19 @@ class AgentService:
         from .agent_uploads import UploadStore
         self.uploads = UploadStore(repository, security)
 
-    def write_direct(self, client, request):
+    def write_direct(self, client, request, *, _record_only=False):
         """Internal AG-144 entry; public defaults are enabled after all families."""
         from .agent_management import credential_lock
         from .agent_direct_contract import direct_request_hash
         from .agent_direct_execution import create_record, existing_request, commit, MARKDOWN_KINDS
+        if isinstance(request, dict) and request.get('kind') == 'attachment' and not _record_only:
+            from .agent_attachment_execution import AttachmentExecution
+            return AttachmentExecution(self).write_direct(client, request)
         with self.repository.write_lock, credential_lock(self.security.config_dir):
             try:
                 direct_request_hash(request)
             except (ValueError, TypeError):
                 raise AgentError('invalid_request', '直接请求的范围、模式或字段无效', 400) from None
-            if request['kind'] not in MARKDOWN_KINDS:
-                raise AgentError('unsupported_handler', '该直接处理器尚未开放', 503)
             current = self.security.clients().get(client['client_id'])
             if not current or not current.get('enabled') or current['client_id'] in self.security.manager().blocked_clients():
                 raise AgentError('authorization_revoked', '当前客户端授权不可用', 409)
@@ -92,6 +93,8 @@ class AgentService:
             if proposal and proposal['state'] in {'committed', 'cancelled'}:
                 return self.store.public(proposal)
             if proposal and (self.store.operations / f"{proposal['proposal_id']}-{proposal['version']}" / 'manifest.json').exists():
+                if _record_only:
+                    return self.store.public(proposal)
                 self.store.recover()
                 proposal = self.store._load(proposal['proposal_id'], expire=False)
                 if proposal['state'] in {'committed', 'cancelled'}:
@@ -100,10 +103,39 @@ class AgentService:
                                  details={'proposal_id': proposal['proposal_id']})
             self.store.guard_writes()
             if proposal is None:
-                content, base = self.normalize_content(current, request['kind'], request['operation'], request['content'],
-                                                       request.get('target_id'), request.get('base_revision'))
-                proposal = create_record(self.store, current, request, content, base,
-                                         self.execution_dependencies(current, request['kind'], content))
+                extra = {}
+                if request['kind'] == 'concept_map':
+                    from .agent_concept_service import GraphCandidateService, graph_target
+                    from .agent_concept_execution import identity
+                    graphs = GraphCandidateService(self.repository)
+                    content, base, warnings = graphs.normalize(current, request['operation'], request['content'], request.get('target_id'), request.get('base_revision'))
+                    dependencies = graphs.dependencies(current, request['operation'], content, base, request.get('target_id'))
+                    key = self.repository._concept_map_repository.next_id() if request['operation'] == 'create' else request['target_id']
+                    extra.update(target_id=key, graph_warnings=warnings, access_target=graph_target(content['graph'], key),
+                                 source_target=graph_target(base, key) if base else None)
+                    # Identity includes the proposal UUID, and is filled by create_record.
+                elif request['kind'] == 'project':
+                    from .agent_project_service import ProjectCandidateService
+                    if {'target_id', 'base_revision'} & request.keys():
+                        raise AgentError('invalid_request', '项目创建身份由服务端固定')
+                    content, dependencies, details, _ = ProjectCandidateService(self.repository, self.security).normalize(current, request['content'], direct=True)
+                    base = {}
+                    extra.update(target_id=content['project_id'], access_target={'type':'project', 'id':content['project_id']}, project_sort_details=details)
+                elif request['kind'] == 'attachment':
+                    from .agent_attachments import AttachmentService
+                    attachments = AttachmentService(self)
+                    content, base = attachments.normalize(current, request['content'], request.get('target_id'), request.get('base_revision'))
+                    dependencies = attachments.dependencies(current, content, request.get('base_revision'))
+                    extra['access_target'] = {'project_id':content['project_id']} if content['owner_kind'] == 'project' else {'type':'document', 'category':content['metadata_before'].get('category', '未分类')} if content['owner_kind'] == 'document' else {'type':content['owner_kind'], 'project_id':content['project_id']}
+                else:
+                    content, base = self.normalize_content(current, request['kind'], request['operation'], request['content'],
+                                                           request.get('target_id'), request.get('base_revision'))
+                    dependencies = self.execution_dependencies(current, request['kind'], content)
+                proposal = create_record(self.store, current, request, content, base, dependencies, **extra)
+            if _record_only:
+                from .agent_attachments import AttachmentService
+                AttachmentService(self).synchronize_binding(proposal['normalized_content']['upload_id'])
+                return self.store.public(proposal)
             self.store._current_authorization(proposal)
             prepared = self.prepare_submission(current, proposal)
             commit(self.store, proposal, prepared)

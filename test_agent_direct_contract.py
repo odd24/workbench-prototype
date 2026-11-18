@@ -136,6 +136,10 @@ class DirectContractTests(unittest.TestCase):
         for kind, handler in HANDLERS.items():
             value = copy.deepcopy(self.proposal)
             value['kind'] = kind
+            if kind == 'concept_map':
+                value.update(identity={}, source_target=None, graph_warnings=[])
+            if kind == 'project':
+                value['project_sort_details'] = {}
             value['execution_plan']['handler'] = handler
             value['plan_digest'] = fingerprint(value['execution_plan'])
             audit_snapshot(value)

@@ -128,6 +128,12 @@ def audit_snapshot(proposal):
     if option not in (None, 'agent_attested', 'local_web'):
         raise ValueError('旧请求选项无效')
     value['requested_confirmation_mode'] = option
+    extra = {'concept_map': ('identity', 'source_target', 'graph_warnings'),
+             'project': ('project_sort_details',)}.get(value['kind'], ())
+    try:
+        value.update(_json_copy({key: proposal[key] for key in extra}))
+    except KeyError:
+        raise ValueError('直接记录缺少家族执行依据') from None
     return value
 
 

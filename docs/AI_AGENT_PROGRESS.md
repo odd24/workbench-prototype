@@ -1918,3 +1918,16 @@ AG-142 的独立检查已验证 App Server 只配置 `workbench_ag142` 时可以
 - 自动检查：`python -m unittest -q test_agent_direct_execution test_agent_direct_contract test_agent_execution test_agent_proposals test_agent_proposal_management test_agent_recovery` 62项/146.032s全部通过；终版direct专项13项/59.115s通过，所有9个本阶段Python文件编译通过，diff检查通过。覆盖12对操作重载、幂等/并发/CAS、权限撤销、管理记录只读和未初始化HTTP零初始化；真实os._exit覆盖11个持久阶段，普通异常覆盖恢复中proposal已完成及manifest最终写失败。
 - 监督只读审查指出并已修复：管理摘要字段误插未初始化报告分支、recover收尾异常把已带原回执的committed降为recovery_required。前者被既有HTTP测试捕获；后者新增真实异常回归，保留已证明完成状态并补原manifest，不删除回执。另修正新局部导入遮蔽旧validate_manifest，旧review专项通过。初轮失败属于实现过程，以上为修复后实际结果。
 - 决定 `AG-144-DEC-001`：B只发布内部Markdown接点，接受证据不代表人类预览/批准；管理查看返回完整execution_record，不造票据。B可独立验证回滚，AG-144仍进行中；C继续图、附件、项目的新版本处理器，附件长copy/hash保持锁外和短锁重验，独立项目访问批准不变。未操作真实数据/私人配置，未启动模型turn。
+
+### AG-144 C 阶段开工（2026-11-18）
+
+- B提交 `3add54b` 已形成独立可验证边界。C接入 concept_map@2、attachment@2、project_create@2 的proposal4/manifest4/execution9，复用原Prepared、固定ID、history、物理身份、短锁/锁外I/O、排序与暂存消费；不建立平行CRUD。旧@1及执行1～8仍按原契约；公开prepare/工具默认切换留D。
+- 预计修改新direct模块、三个既有家族的版本分支与service/store分派、接受证据家族附加字段绑定、独立项目访问证据兼容、专项测试和计划/格式/台账。验证成功/重载/重复/CAS/权限与依赖变化、物理发布及每步中断、未知格式零写、锁外附件hash/copy与消费证明、旧review不回归；只用临时数据，不改变授权管理批准。
+
+### AG-144 C 阶段通过（2026-11-18）
+
+- 四家族内部direct已齐备。图@2复用同域JSON Prepared、原字节history及固定ID；附件@2复用原copy/hash/同句柄发布/metadata/消费与回执，长I/O不持业务或凭据锁；项目@2复用同目录stage/publish/sort、完整树与物理身份。新manifest原子包含各自完整UTF-8前后原字节，旧@1及execution1～8语义保留。
+- 实际修改 direct合同/执行、AgentService/ProposalStore、图逻辑计划、附件领域计划与执行、项目领域计划/服务及独立访问证据，新增 `test_agent_direct_families.py`，调整纯合同测试的家族证据；同步方案、格式和本台账，APP_VERSION为2026.11.18.2。JS/CSS无变动、公开prepare默认和22工具尚未切换；没有新CRUD、编辑器或授权家族。
+- 自动检查：`python -m unittest -q test_agent_direct_families test_agent_concept_maps test_agent_project_creation test_agent_attachments test_agent_direct_contract test_agent_direct_execution` 109项/283.178s全部通过，包含旧家族100MiB复制（实际104857600字节、Python峰值1260060字节）、新三家族主要持久阶段、三种附件owner、锁外copy断言及消费持久化。后补真实子进程在三家族发布后os._exit专项1项/3.235s通过；另已单跑三家族发布前撤权、发布后撤权补原回执和受理间隙取消/未知格式，全部通过。13个涉及Python编译、diff及文档检查通过。
+- 监督审查补强附件首次accept的同一short锁：重新preflight/guard、owned重读当前state/version/acceptance及原manifest不存在，再prepare。record到accept间取消/未知新证据不会发布；已有manifest沿原恢复处理。项目已落发布意图但目标缺失保持受阻，不重发；原目录证明后才补排序/回执。三个家族已发布后撤权仍只补原回执。
+- 决定 `AG-144-DEC-002`：新接受证据替代白名单业务预览批准，仍不替代附件共同策略/ready绑定、图具体许可或项目创建许可。项目独立访问仍需完整本机预览及批准，仅扩展可核验的原direct回执证据。初轮测试误把项目未知发布态期望为自动完成，已修正为保守拒绝并单独验证；不放宽物理恢复规则。AG-144继续进行中，下一阶段D统一切换正常入口、工具/提示、管理UI及全门禁；无真实数据/用户配置或模型turn。

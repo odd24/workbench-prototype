@@ -22,7 +22,7 @@ class ProjectCandidateService:
         self.repository = repository
         self.security = security
 
-    def normalize(self, client, content, *, proposal=None):
+    def normalize(self, client, content, *, proposal=None, direct=False):
         from .project_directory import workspace_supported
         if not can_create_project(client):
             raise AgentError('forbidden', '需要独立项目创建授权及基本权限；只支持Windows固定NTFS', 403)
@@ -45,6 +45,10 @@ class ProjectCandidateService:
                               'Agent 预览仅含排序规则与新项目位置；本机批准会显示完整排序前后依据。',
                               '创建不授予新项目访问权限。既有通配本身可能覆盖新项目；追加精确范围须另行在本机批准。',
                               '项目目录、排序和回执分阶段保存；中断先查询原操作，不能用新请求重建。']}
+        if direct or proposal and proposal['schema_version'] == 4:
+            public['warnings'] = ['请求先持久记录和完整排序依据，再按原计划创建；时间由服务端受理执行时固定。',
+                                  '创建不授予新项目访问权限；追加精确范围须另行在本机批准。',
+                                  '项目目录、排序和回执分阶段保存；中断先查询原操作，不能用新请求重建。']
         dependencies = {'schema_version':1, 'workflow_digest':prepared.workflow_digest,
                         'collection_digest':fingerprint(sorted(prepared.projects, key=lambda item:item['id'])),
                         'sort_plan_digest':fingerprint(details), 'sort_before_digest':content_revision(prepared.sort_before),

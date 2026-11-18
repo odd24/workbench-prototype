@@ -188,6 +188,19 @@ class DirectExecutionTests(AgentFixture, unittest.TestCase):
         self.assertTrue(self.store.recover()['blocked'])
         self.assertEqual({p: p.read_bytes() for p in self.repo.root.rglob('*') if p.is_file()}, before)
 
+    def test_new_markdown_write_uses_one_preflight_and_rechecks_disk_next_request(self):
+        original = self.direct(self.candidate())
+        with patch.object(self.store, '_preflight', wraps=self.store._preflight) as preflight:
+            self.assertEqual(self.direct(self.candidate())['state'], 'committed')
+            self.assertEqual(preflight.call_count, 1)
+        path, manifest = self.manifest(original)
+        manifest['execution_schema_version'] = 999
+        atomic_write_json(path, manifest)
+        before = {p: p.read_bytes() for p in self.repo.root.rglob('*') if p.is_file()}
+        with self.assertRaises(AgentError):
+            self.direct(self.candidate())
+        self.assertEqual({p: p.read_bytes() for p in self.repo.root.rglob('*') if p.is_file()}, before)
+
     def test_published_without_history_or_third_party_content_stays_untouched(self):
         for case in ('history_missing', 'third_party'):
             with self.subTest(case=case):

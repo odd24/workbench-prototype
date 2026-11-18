@@ -69,16 +69,18 @@ def validate_record(proposal):
         raise ValueError('未完成的直接记录不能带回执')
 
 
-def existing_request(store, client, request):
+def existing_request(store, client, request, client_requests):
     hashed = direct_request_hash(request)
-    for path in store.proposals.glob('*.json'):
-        proposal = store._load(path.stem, expire=False)
-        if proposal['client_id'] != client['client_id'] or proposal['request_id'] != request['request_id']:
+    for request_id, proposal_id, schema, request_hash, _ in client_requests:
+        if request_id != request['request_id']:
             continue
-        expected = hashed if proposal['schema_version'] == 4 else fingerprint(request)
-        if proposal['request_hash'] != expected or proposal['schema_version'] != 4 and 'execution_mode' in request:
+        expected = hashed if schema == 4 else fingerprint(request)
+        if request_hash != expected or schema != 4 and 'execution_mode' in request:
             raise AgentError('idempotency_conflict', '原请求的模式、版本或内容不同，请先查询原提案', 409)
-        return store.owned(client, proposal['proposal_id'])
+        original = store.owned(client, proposal_id)
+        if (original['request_id'], original['schema_version'], original['request_hash']) != (request_id, schema, request_hash):
+            raise AgentError('idempotency_conflict', '原请求已变化，请先查询原提案', 409)
+        return original
     return None
 
 
@@ -94,12 +96,11 @@ def logical_plan(proposal):
     return plan(proposal)
 
 
-def create_record(store, client, request, content, base, dependencies, **extra):
-    store.preflight()
+def create_record(store, client, request, content, base, dependencies, client_requests, **extra):
+    # The caller holds the same write locks from preflight through execution.
     store.guard_writes()
-    active = sum(p['state'] in {'recorded', 'draft', 'previewed', 'conflicted', 'committing', 'recovery_required'}
-                 for path in store.proposals.glob('*.json')
-                 if (p := store._load(path.stem, expire=False))['client_id'] == client['client_id'])
+    active = sum(state in {'recorded', 'draft', 'previewed', 'conflicted', 'committing', 'recovery_required'}
+                 for _, _, _, _, state in client_requests)
     if active >= 100:
         raise AgentError('proposal_limit', '活动提案数量已达到上限', 429)
     accepted_at = _stamp()
@@ -230,7 +231,6 @@ def commit(store, proposal, prepared):
         return store._commit_project(proposal, prepared, None)
     if proposal['state'] not in {'recorded', 'conflicted'}:
         raise AgentError('invalid_state', '当前直接请求不能重新执行，请查询原结果', 409)
-    store.preflight()
     store.guard_writes()
     directory = store.operations / f"{proposal['proposal_id']}-{proposal['version']}"
     if directory.exists() and any(directory.iterdir()):

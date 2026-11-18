@@ -753,18 +753,24 @@ class ProposalStore:
             if meta.get("id") != manifest["item_id"] or meta.get("type") != proposal["kind"] or any(({**meta, "body": body}).get(key) != value for key, value in proposal["normalized_content"].items()):
                 raise ValueError("执行快照不属于当前已预览候选")
 
-    def preflight(self):
+    def preflight(self, *, client_id=None):
         try:
-            self._preflight()
+            return self._preflight(client_id=client_id)
         except AgentError:
             raise
         except (ValueError, KeyError, TypeError, OSError):
             raise AgentError("recovery_required", "执行证据损坏或不受支持，停止写入并保留现场", 503) from None
 
-    def _preflight(self):
+    def _preflight(self, *, client_id=None):
         """Read/validate EVERY format before expiry, recovery, cleanup or acceptance writes."""
+        client_requests = []
         for path in self.proposals.glob("*.json"):
             proposal = self._load(path.stem, expire=False)
+            if client_id is not None and proposal['client_id'] == client_id:
+                client_requests.append((
+                    proposal['request_id'], proposal['proposal_id'], proposal['schema_version'],
+                    proposal['request_hash'], proposal['state'],
+                ))
             if proposal['schema_version'] == 4 and proposal['state'] in {'committing', 'committed', 'recovery_required'}:
                 manifest = self.operations / f"{proposal['proposal_id']}-{proposal['version']}" / 'manifest.json'
                 if not manifest.exists():
@@ -808,6 +814,7 @@ class ProposalStore:
                 raise AgentError("unsupported_schema", "批准或取消日志格式不受支持", 503)
             if action["schema_version"] == 3:
                 validate_action(action, path.stem)
+        return client_requests
 
     def _current_authorization(self, proposal, *, held_source=None):
         runtime = getattr(self.repository, "agent_runtime", None)

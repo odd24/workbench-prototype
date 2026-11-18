@@ -105,8 +105,8 @@ class AgentService:
                 raise AgentError('authorization_revoked', '当前客户端授权不可用', 409)
             for scope in ('read', 'propose', 'commit'):
                 require_scope(current, scope)
-            self.store.preflight()
-            proposal = existing_request(self.store, current, request)
+            client_requests = self.store.preflight(client_id=current['client_id'])
+            proposal = existing_request(self.store, current, request, client_requests)
             if proposal and proposal['schema_version'] != 4:
                 return {**self.store.public(proposal), 'execution_mode': 'review', 'legacy_review': True,
                         'result': proposal.get('receipt')}
@@ -150,7 +150,7 @@ class AgentService:
                     content, base = self.normalize_content(current, request['kind'], request['operation'], request['content'],
                                                            request.get('target_id'), request.get('base_revision'))
                     dependencies = self.execution_dependencies(current, request['kind'], content)
-                proposal = create_record(self.store, current, request, content, base, dependencies, **extra)
+                proposal = create_record(self.store, current, request, content, base, dependencies, client_requests, **extra)
             if _record_only:
                 from .agent_attachments import AttachmentService
                 AttachmentService(self).synchronize_binding(proposal['normalized_content']['upload_id'])

@@ -58,6 +58,7 @@
 | AG-141 | 提案管理、恢复入口与诊断整体验收 | 已完成 | 2026-11-10 | 2026-11-10 | AG-132～140 |
 | AG-142 | 新能力真实 Codex、WorkBuddy 兼容验收 | 已完成 | 2026-11-10 | 2026-11-18 | AG-141；监督接受当前最低矩阵，细分范围保留，指定历史清理已闭合 |
 | AG-143 | 新能力兼容、备份、运维与最终交付 | 已完成 | 2026-11-18 | 2026-11-18 | AG-142；四阶段及最终门禁获监督接受，指定 11 处清理已闭合，保留分类不变 |
+| AG-144 | 已授权新增/追加/更新免预览执行及持久提案 | 进行中 | 2026-11-18 | — | AG-143；用户新政策，删除/分类/工作流及管理授权边界保留 |
 
 状态只使用：待开始、进行中、受阻、已完成、已取消。每项开工记录精确范围、文件、检查和风险；完成记录实际结果、兼容影响和剩余问题。代码写完但未验证仍为进行中。
 
@@ -1888,3 +1889,18 @@ AG-142 的独立检查已验证 App Server 只配置 `workbench_ag142` 时可以
 - 原 `WinError 32/5`、`blocked by policy`、命令未执行和未重试均保留为历史事实。证据目录中的原日志、缓存及浏览器输出已随用户删除，Git 中只保留此前记录的门禁结果及删除前计算的 SHA-256，不称原日志仍在，不重建或重跑通过的验收。
 - 保留复用空闲项目（`category-eeep8iyd`）、anchor、六个源码 worktree 和额外来源未核实旧测试根的原分类，不将本次复核外推为全盘无残留。AG-142/143 已完成状态和日期不变，未修改生产代码或真实用户配置。
 - 本次仅同步 README、本台账及本机验收分册的当前清理说明，30 份 Markdown 编码/围栏及 199 个相对目标/锚点检查通过，目标 diff 和 `git diff --check` 通过；不重跑已通过的自动或浏览器测试。绝对机器路径及文件正文不入 Git。
+
+### AG-144 开工与 A 阶段范围（2026-11-18）
+
+- 用户新需求为“写入无须预览，但要有提案记录”，随后明确只对新增、追加和更新直接执行。默认范围限既有 16 对操作：issue/todo/info/document 各 create/append/update，concept_map create/update，attachment/create，project/create。删除、所有分类/工作流命令仍预览及对应本机批准；授权管理、具体文件许可和独立项目访问授予不改变。不新增附件 update 或项目 update。
+- 已检查当前 22 工具、AgentService 的候选/提交/确认策略、唯一 ProposalStore 的 request/预览/批准/manifest/恢复、四个拟改执行家族及保留删除/分类/工作流边界。现有 proposal3/manifest3 将 preview_digest/confirmation/approval 绑定至执行；不能靠内部调用 preview 或假 user_confirmed 实现新政策。普通功能契约变更，登记 AG-144，不改 RF 或已完成 AG-143 历史。
+- 方案见 `docs/AI_AGENT_DIRECT_WRITE_PLAN.md`。拟沿既有 prepare_proposal 增加 direct/review 选择，白名单新请求默认 direct；旧 request_id 命中旧提案只返回旧对象不代提交。旧凭据最低确认字段保留用于旧/显式 review，新 direct 的政策不需一次性配置或重新授权，已有类型/资源/逐文件/附件和项目许可仍须实际校验。新 proposal4/manifest4 及 direct 执行契约9拟独立版本化，旧1～3/execution1～8语义冻结。
+- A 阶段仅实现严格操作白名单和服务接受证据契约及保护测试；预计修改 `workbench/agent_direct_contract.py`、`test_agent_direct_contract.py`、AGENTS、独立计划、本台账及数据格式说明。实际 HTTP/工具默认值、store v4 载入与执行尚未启用，不能提前向客户端声称已可免预览写入。随后依次接同 store 的 Markdown、图/附件/项目，再统一开放默认入口和管理 UI。
+- 计划运行 direct 契约与旧执行/提案专项、所有新增 Python 语法、旧记录/未知格式零写保护和文档/diff 检查。风险是旧确认字段被误当新权限、旧待批准自动提交、v4 未决被旧处理器解释、丢回执重建及各家族批准时间耦合。仅隔离数据，不碰真实库和用户配置；每阶段独立提交，AG-144 保持进行中。
+
+### AG-144 A 阶段契约基础通过（2026-11-18）
+
+- 实现纯 `agent_direct_contract`：16 对既有操作白名单和明确 review 边界；请求先补有效默认 mode 再算哈希，省略/显式 direct 等价，review 及正文、版本、来源或旧确认选项不能冒认原 direct 请求。kind/operation/requested 先校验 JSON 标量类型，dict/list/bool/数值不会因集合查找 TypeError 变成 HTTP500。
+- 服务接受证据绑定当前 client_id/client_version、完整规范内容/原内容/原依赖/计划、来源说明、兼容选项及 UTC 接受时间，不含伪预览/确认/批准。新增规范内容、来源、依赖、计划、时间和身份篡改回归，拒绝未来版本/政策、非有限 JSON 及不支持的新操作；真实文件往返证明字段换行保留。它只是记录契约，不能替代领域授权和磁盘发布证明。
+- `python -m unittest -v test_agent_direct_contract` 7 项通过；`python -m unittest -q test_agent_execution test_agent_proposals` 27 项通过；两个新增 Python 编译及差异检查通过。实际旧 store 对未来 v4 零写受阻，旧 draft 保持原格式、未预览、未发布。A 阶段未接管 HTTP、22 工具或公开 capabilities，未改凭据配置/旧确认字段或生产保存链路。
+- 实际文件为新契约模块及测试、独立计划、AGENTS、本台账、数据格式及旧本机方案的政策交接说明。监督接受保持 22 工具/prepare 正常入口、白名单默认 direct、其余 review 和旧最小确认分支；不需一次性配置或重新授权。A 阶段可独立回滚，AG-144 继续进行中，后续直接推进 B 的唯一 store/Markdown 与恢复，不等阶段性再次确认。

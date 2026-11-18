@@ -301,3 +301,11 @@ proposal3 与 manifest3 的执行分支为 `project_trash@1`、execution6。`bef
 `config/workflow-templates.json` 与 `config/status-templates.json` 仍沿用原配置。模板和状态使用原稳定 ID，记录的 `status` 仍为名称。系统 `standard` 的现有显示名及 ID 保留。项目 README 继续持久化模板绑定、分类型与 mixed 的状态排序及手动记录 ID 顺序。迁移快照保存记录原字节至原历史路径，README 原字节存 `history/workflow-projects/<project-id>/<version>.md`。
 
 `config/workflow-identities.json` 和 `config/workflow-identities-fence.json` 配对记录 schema1 身份、显示名代次与退役 ID。只读不初始化。新鲜 `workflow_write_grants` schema1 使用 registry9、授权10、管理日志10、transport2。工作流使用 proposal3/manifest3、`workflow_mutation@1`/execution8。操作目录保存原文件/候选字节及集合摘要，私人目录保存凭据收窄计划。单文件 1 MiB，活动集合 4096 文件/32 MiB，完整预览 2 MiB。
+
+## 直接写入接受证据（AG-144，分阶段实施）
+
+2026-11-18 用户将既有新增、追加和更新列为免业务预览范围，删除/分类/工作流和管理授权保留原合同。完整方案及范围见 [AG-144 计划](AI_AGENT_DIRECT_WRITE_PLAN.md)。A 阶段仅提供 `agent_direct_contract` 的纯契约校验，未改 ProposalStore 的 1～3 载入范围、HTTP 默认值、22 工具声明、凭据配置或真实数据。proposal4/manifest4/direct execution9 尚待执行器接入，不是当前可写格式；当前运行器遇该未来版本仍零写受阻。
+
+拟采用 proposal4 / `sha256-json-v4`、`execution_mode=direct`，不含 previewed_version/preview_digest/approval/confirmation/user_confirmed/preview_ticket，即使这些伪事实为空也拒绝。规范候选、原内容/版本、原依赖、授权版本、访问目标、请求及提案身份、来源说明、计划/摘要及旧请求兼容选项由 audit_snapshot 绑定。请求哈希先补有效默认 mode：省略 mode 与显式 direct 等价，内容/base_revision/source_note/兼容确认选项改变产生不同哈希；显式 review 不得冒认 direct 原回执。旧请求哈希不据此重算。
+
+接受证据 schema1、`evidence_kind=service_acceptance`、政策 `direct-create-append-update@1`，actor 绑定服务端 client_id 与 client_version，accepted_at 必须 UTC。audit_digest 使用原规范 JSON 指纹算法，对完整绑定快照及接受证据（不含摘要自身）共同计算，来源说明、兼容选项、接受时间、身份、依赖或计划变化都必须使原证据校验失败。该证据不是权限授予、预览或人类批准，也不证明文件已发布；领域校验、当前权限/CAS 和磁盘执行证明仍由后续同一 ProposalStore/Prepared 接点负责。

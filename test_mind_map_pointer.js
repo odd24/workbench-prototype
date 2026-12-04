@@ -95,9 +95,11 @@ async function main() {
     async function selectText() {
       await keyPress('a', 'KeyA', 65, 2);
     }
-    async function drag(fromId, toId) {
+    async function drag(fromId, toId, portion = .5) {
       const from = await center(node(fromId));
       const to = await center(node(toId));
+      const bounds = await client.evaluate(`${find(node(toId))}.getBoundingClientRect().toJSON()`);
+      to.y = bounds.top + bounds.height * portion;
       await client.evaluate(`(() => {
         window.mouseTrace = [];
         const trace = new AbortController();
@@ -114,13 +116,20 @@ async function main() {
       }
       const observed = await client.evaluate(`(() => ({
         cue:document.querySelector('#mindMapOverlay .drop-child')?.dataset.node,
+        before:document.querySelector('#mindMapOverlay .drop-before')?.dataset.node,
+        parent:document.querySelector('#mindMapOverlay .drop-parent')?.dataset.node,
         hover:document.elementsFromPoint(${to.x},${to.y}).slice(0,4).map(item => item.className),
         marker:Boolean(document.querySelector('#mindMapOverlay .mind-map-drag-preview')),
+        status:document.querySelector('#mindMapOverlay .mind-map-drag-preview')?.textContent,
+        ghost:document.querySelector('#mindMapOverlay .mind-map-drag-preview')?.getBoundingClientRect().toJSON(),
+        line:document.querySelector('#mindMapOverlay .mind-map-drop-line path')?.getAttribute('d'),
+        origin:document.querySelector('#mindMapOverlay .mind-map-canvas').getBoundingClientRect().toJSON(),
         trace:window.mouseTrace,
       }))()`);
       await mouse('mouseReleased', to, 0);
       await client.evaluate('window.stopMouseTrace()');
       assert.equal(await client.evaluate("Boolean(document.querySelector('#mindMapOverlay .drop-child'))"), false);
+      assert.equal(await client.evaluate("Boolean(document.querySelector('#mindMapOverlay .mind-map-drop-line'))"), false);
       return {...observed, to};
     }
     const ready = () => waitForPage(client, "!document.querySelector('#mindMapOverlay').hidden && document.querySelectorAll('#mindMapOverlay .mind-map-node').length >= 4");
@@ -161,6 +170,13 @@ async function main() {
       const observed = await drag('leaf', 'left');
       assert.equal(observed.cue, 'left', 'drop destination cue on target ' + JSON.stringify(observed));
       if (!baseline) {
+        assert.ok(observed.line, 'drop destination shows a live connection');
+        assert.equal(observed.status, '移入：左侧主题');
+        const [endX, endY] = observed.line.split(' ').slice(-2).map(Number);
+        assert.ok(Math.abs(endX + observed.origin.left - observed.ghost.right) <= 2,
+          'leftward connection ends at the ghost edge');
+        assert.ok(Math.abs(endY + observed.origin.top - observed.to.y) <= 2,
+          'live connection follows the pointer along the target');
         const after = await center(node('left'));
         assert.ok(Math.hypot(after.x - observed.to.x, after.y - observed.to.y) <= 1, 'receiving parent stays at the drop point');
       }
@@ -188,8 +204,25 @@ async function main() {
     });
     if (!baseline) {
       await check('root and self-descendant drags never propose a drop', async () => {
-        assert.equal((await drag('root', 'left')).cue, undefined);
-        assert.equal((await drag('left', 'leaf')).cue, undefined);
+        for (const observed of [await drag('root', 'left'), await drag('left', 'leaf')]) {
+          assert.equal(observed.cue, undefined);
+          assert.ok(!observed.line);
+        }
+      });
+      await check('sibling drop indicates insertion and receiving parent', async () => {
+        const graph = await read();
+        const sibling = graph.nodes.find(item => item.text === '从工具栏添加').id;
+        const observed = await drag(sibling, 'leaf', .18);
+        assert.equal(observed.before, 'leaf');
+        assert.equal(observed.parent, 'left');
+        assert.match(observed.status, /排在「原有叶节点」之前 · 父主题：左侧主题/);
+        assert.ok(observed.line);
+        await persisted(map => {
+          const children = map.nodes.find(item => item.id === 'left').children;
+          return children.indexOf(sibling) >= 0 && children.indexOf(sibling) + 1 === children.indexOf('leaf');
+        });
+        await click(button('undo'));
+        await persisted(map => map.nodes.find(item => item.id === 'right').children.includes(sibling));
       });
       await check('click an existing topic to discard a blank temporary child', async () => {
         await click(node('right'));

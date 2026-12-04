@@ -76,7 +76,57 @@ async function main() {
       ['发布准备', 2, 'right'], ['推广沟通', 2, 'left'], ['上线验证', 2, 'right'],
     ]);
     await click('[data-tree] [data-action=open]');
-    await waitForPage(client, "document.querySelectorAll('#mindMapOverlay [data-node]').length === 10");
+    await waitForPage(client, "!document.querySelector('#mindMapOverlay').hidden && document.querySelectorAll('#mindMapOverlay [data-node]').length === 10");
+    await client.call('Emulation.setDeviceMetricsOverride', {width:1440,height:900,deviceScaleFactor:1,mobile:false});
+    async function draftPlacement() {
+      return client.evaluate(`(() => {
+        const input = document.activeElement;
+        if (!input.matches('.mind-map-input')) throw new Error('New topic lost editing focus');
+        const rect = input.getBoundingClientRect();
+        const labels = [...document.querySelectorAll('#mindMapOverlay .mind-map-label')];
+        const overlaps = labels.filter(label => {
+          const other = label.getBoundingClientRect();
+          return Math.min(rect.right,other.right) > Math.max(rect.left,other.left) + 1 &&
+            Math.min(rect.bottom,other.bottom) > Math.max(rect.top,other.top) + 1;
+        }).map(label => label.textContent);
+        const connected = [...document.querySelectorAll('.mind-map-world svg path')].some(line => {
+          const end = line.getPointAtLength(line.getTotalLength()).matrixTransform(line.getScreenCTM());
+          return end.x >= rect.left - 3 && end.x <= rect.right + 3 && end.y >= rect.top - 3 && end.y <= rect.bottom + 3;
+        });
+        return {overlaps,connected};
+      })()`);
+    }
+    for (const layout of ['balanced','right','left','down']) {
+      await pointerClick(button('format'));
+      await client.evaluate(`(() => {
+        const control = document.querySelector('[data-format="layout"]');
+        control.value = ${JSON.stringify(layout)};
+        control.dispatchEvent(new Event('change',{bubbles:true}));
+      })()`);
+      await pointerClick(button('format-close'));
+      await click(button('fit'));
+      await pointerClick('.mind-map-node-root .mind-map-label');
+      const edgeCount = () => client.evaluate("document.querySelectorAll('.mind-map-world svg > path').length");
+      const priorEdges = await edgeCount();
+      await key('Tab', 9);
+      assert.deepEqual(await draftPlacement(), {overlaps:[],connected:true}, layout + ' empty child');
+      assert.equal(await edgeCount(), priorEdges + 1, layout + ' previews an additional tree edge');
+      await text('待确认的子主题'.repeat(12));
+      assert.deepEqual(await draftPlacement(), {overlaps:[],connected:true}, layout + ' wrapped child');
+      if (layout === 'down') {
+        const at = await client.evaluate("document.activeElement.closest('[data-node]').getBoundingClientRect().toJSON()");
+        await enter();
+        const after = await client.evaluate("document.querySelector('.mind-map-node.selected').getBoundingClientRect().toJSON()");
+        assert.ok(Math.max(Math.abs(at.x-after.x), Math.abs(at.y-after.y), Math.abs(at.width-after.width), Math.abs(at.height-after.height)) <= 1,
+          'committed topic keeps the location and size of its draft');
+        await click(button('undo'));
+      } else await key('Escape', 27);
+      assert.equal(await edgeCount(), priorEdges);
+      assert.equal(await client.evaluate("document.querySelectorAll('.mind-map-node').length"), 10);
+    }
+    await pointerClick(button('format'));
+    await client.evaluate("(() => {const s = document.querySelector('[data-format=layout]'); s.value='balanced'; s.dispatchEvent(new Event('change',{bubbles:true}));})()");
+    await pointerClick(button('format-close'));
     for (const width of [1440, 390]) {
       await client.call('Emulation.setDeviceMetricsOverride', {width, height:900, deviceScaleFactor:1, mobile:width < 500});
       await waitForPage(client, `innerWidth === ${width} && innerHeight === 900`);

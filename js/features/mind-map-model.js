@@ -51,7 +51,7 @@
   }
 
   function sideFor(nodes, root, exclude) {
-    const sides = root.children.filter(id => id !== exclude).map(id => nodes.get(id).side);
+    const sides = root.children.filter(id => id !== exclude && !nodes.get(id).floating).map(id => nodes.get(id).side);
     return sides.filter(side => side === 'right').length > sides.filter(side => side === 'left').length ? 'left' : 'right';
   }
 
@@ -131,7 +131,7 @@
     const center = size(root, 'right', -1, 'root');
     center.x = -center.width / 2;
     center.y = -center.height / 2;
-    const branches = [];
+    const branches = [], floatingBoxes = [];
     root.children.forEach((id, index) => {
       const node = nodes.get(id);
       if (root.collapsed && !node.floating) return;
@@ -140,12 +140,43 @@
       if (node.floating) {
         Object.assign(box, node.floating);
         place(box, box.children, vertical ? box.x + box.width / 2 : box.y + box.height / 2);
+        floatingBoxes.push(box, ...branch(nodes, id).slice(1).map(child => boxes.get(child)).filter(Boolean));
       } else branches.push(box);
     });
-    if (vertical) place(center, branches, 0);
+    function placeRootBranches(group) {
+      const linkStart = links.length;
+      place(center, group, 0);
+      if (!floatingBoxes.length) return;
+      const axis = vertical ? 'x' : 'y', extent = vertical ? 'width' : 'height';
+      const cross = vertical ? 'y' : 'x', depth = vertical ? 'height' : 'width';
+      const blocked = [];
+      const pending = [...group];
+      while (pending.length) {
+        const box = pending.pop();
+        pending.push(...box.children);
+        for (const fixed of floatingBoxes) {
+          if (box[cross] >= fixed[cross] + fixed[depth] || fixed[cross] >= box[cross] + box[depth]) continue;
+          blocked.push([fixed[axis] - box[axis] - box[extent] - gap, fixed[axis] + fixed[extent] - box[axis] + gap]);
+        }
+      }
+      if (!blocked.some(([start, end]) => start < 0 && end > 0)) return;
+      // Find the nearest offset outside the overlapping intervals around zero.
+      blocked.sort((a, b) => a[0] - b[0]);
+      let start = blocked[0][0], end = blocked[0][1];
+      for (const [nextStart, nextEnd] of blocked.slice(1)) {
+        if (nextStart >= end) {
+          if (end > 0) break;
+          start = nextStart;
+          end = nextEnd;
+        } else end = Math.max(end, nextEnd);
+      }
+      links.length = linkStart;
+      place(center, group, Math.abs(start) < end ? start : end);
+    }
+    if (vertical) placeRootBranches(branches);
     else {
-      place(center, branches.filter(box => box.side === 'left'), 0);
-      place(center, branches.filter(box => box.side === 'right'), 0);
+      placeRootBranches(branches.filter(box => box.side === 'left'));
+      placeRootBranches(branches.filter(box => box.side === 'right'));
     }
     const visible = [...boxes.values()];
     return {boxes, links, minX:Math.min(...visible.map(b => b.x)), minY:Math.min(...visible.map(b => b.y)), maxX:Math.max(...visible.map(b => b.x + b.width)), maxY:Math.max(...visible.map(b => b.y + b.height))};

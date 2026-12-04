@@ -212,15 +212,14 @@ body:has(.mind-map-overlay:not([hidden])) { overflow: hidden; scrollbar-gutter: 
 .mind-map-node-root > .mind-map-label:enabled { cursor: pointer; }
 .mind-map-canvas.is-dragging,
 .mind-map-canvas.is-dragging * { cursor: grabbing; }
+.mind-map-canvas.is-dragging .mind-map-node-tools { visibility: hidden; }
 .mind-map-drag-preview {
   position: fixed;
   z-index: 6;
   pointer-events: none;
-  max-width: min(260px, 60vw);
+  max-width: min(320px, 60vw);
   padding: 6px 12px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
   border: 1px solid var(--mind-selection);
   border-radius: 8px;
   background: var(--surface);
@@ -228,14 +227,30 @@ body:has(.mind-map-overlay:not([hidden])) { overflow: hidden; scrollbar-gutter: 
   box-shadow: 0 4px 14px #182e5b24;
   font-size: 14px;
 }
-.mind-map-node.drop-child { outline: 4px dashed var(--branch); outline-offset: 4px; }
+.mind-map-drop-line {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: none;
+  fill: none;
+  stroke: var(--mind-selection);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 7 4;
+}
+.mind-map-node.drop-child, .mind-map-node.drop-parent {
+  outline: 3px dashed var(--mind-selection);
+  outline-offset: 4px;
+}
 .mind-map-node.drop-before::before, .mind-map-node.drop-after::after {
   position: absolute;
   right: 0;
   left: 0;
   height: 4px;
   border-radius: 4px;
-  background: var(--branch);
+  background: var(--mind-selection);
   content: '';
   pointer-events: none;
 }
@@ -325,7 +340,21 @@ body:has(.mind-map-overlay:not([hidden])) { overflow: hidden; scrollbar-gutter: 
   border-color: var(--mind-selection);
 }
 .mind-map-node-root > .mind-map-input::placeholder { color: #e1e7fa; }
-.mind-map-input.mind-map-addition { position: absolute; width: 155px; }
+.mind-map-input.mind-map-addition {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  padding: calc(var(--node-pad-y) - 2px) calc(var(--node-pad-x) - 3px);
+  border-radius: var(--node-radius, 8px);
+  text-align: var(--node-align, left);
+  overflow-wrap: anywhere;
+}
+.mind-map-input.mind-map-addition:focus {
+  border-color: var(--mind-selection);
+  outline: none;
+  box-shadow: none;
+}
 
 .mind-map-format {
   position: absolute;

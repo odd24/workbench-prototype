@@ -206,8 +206,8 @@
       if (state.graph.title) changed();
     }
 
-    function reveal() {
-      const box = geometry.boxes.get(selected);
+    function reveal(id = selected) {
+      const box = geometry.boxes.get(id);
       if (!box) return;
       const view = state.graph.viewport;
       const x = view.x + (box.x + box.width / 2) * view.zoom, y = view.y + (box.y + box.height / 2) * view.zoom;
@@ -241,6 +241,7 @@
         '--node-pad-x':`${style.padX}px`,
         '--node-pad-y':`${style.padY}px`,
         '--node-radius':`${style.radius}px`,
+        '--node-align':style.align,
       };
       for (const [name, value] of Object.entries(variables)) element.style.setProperty(name, value);
     }
@@ -326,7 +327,7 @@
         fold.setAttribute('aria-expanded', String(!box.node.collapsed));
         element.append(fold);
       }
-      if (box.node.id === selected) addTools(box, element, graph);
+      if (box.node.id === selected && !editor?.add) addTools(box, element, graph);
     }
 
     function addTools(box, element, graph) {
@@ -353,7 +354,12 @@
     }
 
     function render({anchor, focus = false} = {}) {
-      const graph = preview || state.graph;
+      const graph = editor?.add && !preview ? model.copy(state.graph) : preview || state.graph;
+      if (editor?.add && !preview) {
+        const label = [...editor.input.value.trim()].slice(0, 500).join('');
+        insertTopic(graph, editor.id, editor.add, label || editor.input.placeholder);
+      }
+      const activeId = editor?.id ?? selected;
       canvas.dataset.layout = graph.layout;
       const preset = model.themes.find(theme => theme.id === graph.theme)?.colors || [];
       const palette = graph.palette?.colors || preset.slice(1);
@@ -419,14 +425,14 @@
         return measure.measureText(value).width;
       });
       connections.append(...geometry.relations.map(curve => relations.element(curve, !preview)), ...groups.summaries);
-      action('relation').disabled = Boolean(preview || graph.nodes.length < 2);
+      action('relation').disabled = Boolean(preview || state.graph.nodes.length < 2);
       const existing = new Map([...nodesHost.children].map(node => [node.dataset.node, node]));
       const elements = [];
       for (const box of geometry.boxes.values()) {
         const node = existing.get(box.node.id) || document.createElement('div');
         node.className = 'mind-map-node';
         node.dataset.node = box.node.id;
-        node.classList.toggle('selected', !preview && box.node.id === selected);
+        node.classList.toggle('selected', !preview && box.node.id === activeId);
         node.style.cssText = `left:${box.x}px;top:${box.y}px;width:${box.width}px;height:${box.height}px`;
         styleNode(node, box.level, box.color, box.style);
         if (editor?.id === box.node.id && !preview) {
@@ -440,7 +446,7 @@
           if (decoration) label.setAttribute('aria-description', decoration);
           else label.removeAttribute('aria-description');
           label.className = 'mind-map-label';
-          label.tabIndex = !preview && box.node.id === selected ? 0 : -1;
+          label.tabIndex = !preview && box.node.id === activeId ? 0 : -1;
           label.disabled = Boolean(preview);
           for (const child of [...node.children]) {
             if (child !== label) child.remove();
@@ -450,7 +456,6 @@
         }
         elements.push(node);
       }
-      if (editor?.add) elements.push(editor.input);
       const current = new Set(elements);
       for (const node of [...nodesHost.children]) {
         if (!current.has(node)) node.remove();
@@ -467,9 +472,9 @@
       action('undo').disabled = !state.undo.length || Boolean(preview);
       action('redo').disabled = !state.redo.length || Boolean(preview);
       action('history').disabled = !graph.id || Boolean(preview);
-      updateInsertTools(graph);
+      updateInsertTools(preview || state.graph);
       updateFormat(graph);
-      outline?.update(graph, selected);
+      outline?.update(preview || state.graph, selected);
       if (focus) focusSelected();
     }
 
@@ -521,7 +526,7 @@
     function startEdit(id, add = null, value) {
       const input = document.createElement('textarea');
       input.rows = 1;
-      input.className = 'mind-map-input';
+      input.className = add ? 'mind-map-input mind-map-addition' : 'mind-map-input';
       input.setAttribute('aria-label', id === state.graph.root_id ? '中心主题' : '主题文字');
       input.placeholder = id === state.graph.root_id ? '输入中心主题' : '输入主题';
       input.value = value ?? model.byId(state.graph).get(id)?.text ?? '';
@@ -542,20 +547,25 @@
         editor.composing = false;
         editor.confirmAfterSpace = editor.spaceCandidate;
         if (!editor.observedCandidate && !editor.confirmAfterSpace) editor.unknownCandidateUntil = performance.now() + 40;
+        if (add) render();
         persistDraft();
       });
       input.addEventListener('input', event => {
-        if (editor?.input === input && !editor.composing && !event.isComposing &&
+        if (editor?.input !== input) return;
+        if (!editor.composing && !event.isComposing &&
             !['insertCompositionText', 'insertFromComposition'].includes(event.inputType)) {
           editor.confirmAfterSpace = false;
         }
-        resizeInput(input);
+        if (add) {
+          if (!editor.composing && !event.isComposing) render();
+        } else resizeInput(input);
         persistDraft();
       });
-      render({focus:true});
-      if (add) positionAddition(input, add);
-      resizeInput(input);
+      render({anchor:add ? selected : null, focus:true});
+      if (add) reveal(id);
+      else resizeInput(input);
       input.select();
+      persistDraft();
     }
 
     function resizeInput(input) {
@@ -566,39 +576,27 @@
       input.style.height = `${Math.max(30, line, input.scrollHeight + border)}px`;
     }
 
-    function positionAddition(input, {parentId, after, before, wrap, floating}) {
-      const relative = before || wrap;
-      const target = geometry.boxes.get(relative || after || parentId);
-      if (!target) return;
-      const graph = state.graph, nodes = model.byId(graph);
-      const level = parentId === graph.root_id ? 'branch' : 'topic';
-      const side = level === 'branch' && !relative && graph.layout === 'balanced'
-        ? model.sideFor(nodes, nodes.get(graph.root_id)) : graph.layout === 'left' ? 'left' : target.side;
-      const left = side === 'left';
-      const width = level === 'branch' ? 184 : 158;
-      const siblings = nodes.get(parentId).children;
-      const color = level === 'branch' && !relative ? (after ? siblings.indexOf(after) + 1 : siblings.length) % colors.length : target.color;
-      const onSameSide = relative || after && side === target.side;
-      const anchor = onSameSide ? target : geometry.boxes.get(parentId);
-      input.classList.add('mind-map-addition');
-      styleNode(input, level, color, model.nodeAppearance(graph, level));
-      const view = state.graph.viewport;
-      const down = graph.layout === 'down';
-      let x = onSameSide ? target.x : left ? anchor.x - width - 48 : anchor.x + anchor.width + 48;
-      let y = anchor.y + (relative ? -42 : onSameSide ? anchor.height + 12 : 0);
-      if (down) {
-        x = before ? target.x - width - 12 : after ? target.x + target.width + 12 : target.x + (target.width - width) / 2;
-        y = wrap ? target.y - 42 : before || after ? target.y : target.y + target.height + 30;
+    function insertTopic(graph, id, add, text) {
+      const nodes = model.byId(graph), parent = nodes.get(add.parentId);
+      const node = {id, text, children:[], collapsed:false};
+      const relative = add.before || add.wrap;
+      if (parent.id === graph.root_id) {
+        node.side = relative ? nodes.get(relative).side : model.sideFor(nodes, parent);
+        const floating = add.floating || (add.wrap && nodes.get(add.wrap).floating);
+        if (floating) {
+          node.floating = floating;
+          graph.version = 2;
+        }
       }
-      if (floating) ({x, y} = floating);
-      input.style.left = x + 'px';
-      input.style.top = y + 'px';
-      input.style.width = width + 'px';
-      if (view.x + x * view.zoom < 0 || view.x + (x + width) * view.zoom > canvas.clientWidth || view.y + y * view.zoom < 0 || view.y + (y + 40) * view.zoom > canvas.clientHeight) {
-        view.x = canvas.clientWidth / 2 - (x + width / 2) * view.zoom;
-        view.y = canvas.clientHeight / 2 - (y + 20) * view.zoom;
-        viewport();
+      const index = relative ? parent.children.indexOf(relative) : add.after ? parent.children.indexOf(add.after) + 1 : parent.children.length;
+      if (add.wrap) {
+        node.children.push(add.wrap);
+        delete nodes.get(add.wrap).side;
+        delete nodes.get(add.wrap).floating;
       }
+      parent.children.splice(index, add.wrap ? 1 : 0, id);
+      parent.collapsed = false;
+      graph.nodes.push(node);
     }
 
     function commitEdit() {
@@ -620,39 +618,22 @@
         return true;
       }
       mutation(() => {
-        if (add) {
-          const parent = nodes.get(add.parentId);
-          const node = {id, text, children:[], collapsed:false};
-          const relative = add.before || add.wrap;
-          if (parent.id === graph.root_id) node.side = relative ? nodes.get(relative).side : model.sideFor(nodes, parent);
-          const floating = add.floating || (add.wrap && nodes.get(add.wrap).floating);
-          if (floating && parent.id === graph.root_id) {
-            node.floating = floating;
-            graph.version = 2;
-          }
-          const index = relative ? parent.children.indexOf(relative) : add.after ? parent.children.indexOf(add.after) + 1 : parent.children.length;
-          if (add.wrap) {
-            node.children.push(add.wrap);
-            delete nodes.get(add.wrap).side;
-            delete nodes.get(add.wrap).floating;
-          }
-          parent.children.splice(index, add.wrap ? 1 : 0, id);
-          parent.collapsed = false;
-          graph.nodes.push(node);
-        } else {
+        if (add) insertTopic(graph, id, add, text);
+        else {
           nodes.get(id).text = text;
           if (id === graph.root_id) graph.title = text;
         }
-      }, id);
+      }, id, add ? id : null);
       return true;
     }
 
     function cancelEdit() {
-      const blankRoot = !state.graph.title;
+      const blankRoot = !state.graph.title, addition = editor?.add;
       editor = null;
       if (state.seq === state.saved) clearDraft(state); else persistDraft();
       if (blankRoot) return back();
       render({focus:true});
+      if (addition) reveal();
     }
 
     function discardEmptyAddition() {
@@ -1589,10 +1570,75 @@
 
     function endDrag() {
       if (!drag) return;
-      drag.element?.classList.remove('drop-child', 'drop-before', 'drop-after');
+      clearDrop();
       drag.marker?.remove();
+      drag.line?.parentNode.remove();
       canvas.classList.remove('is-dragging');
       drag = null;
+    }
+
+    function clearDrop() {
+      drag.element?.classList.remove('drop-child', 'drop-before', 'drop-after');
+      drag.parentElement?.classList.remove('drop-parent');
+      drag.line?.removeAttribute('d');
+      drag.element = null;
+      drag.parentElement = null;
+      drag.target = null;
+      drag.floating = null;
+    }
+
+    function placeDragMarker(left, top, area) {
+      const width = drag.marker.offsetWidth;
+      const height = drag.marker.offsetHeight;
+      const x = Math.max(area.left + 6, Math.min(left, area.right - width - 6));
+      const y = Math.max(area.top + 6, Math.min(top, area.bottom - height - 6));
+      drag.marker.style.left = `${x}px`;
+      drag.marker.style.top = `${y}px`;
+      return {x, y};
+    }
+
+    function drawDropLine(event, cue) {
+      const {parentId, side} = drag.target;
+      const parent = geometry.boxes.get(parentId);
+      const {x, y, zoom} = state.graph.viewport;
+      const origin = canvas.getBoundingClientRect();
+      const vertical = state.graph.layout === 'down';
+      const left = (side || parent.side) === 'left';
+      const startX = x + (parent.x + parent.width * (vertical ? .5 : left ? 0 : 1)) * zoom;
+      const offsetY = vertical ? parent.height : parent.style.underline ? parent.height - 1 : parent.height / 2;
+      const startY = y + (parent.y + offsetY) * zoom;
+      const bounds = drag.element.getBoundingClientRect();
+      const before = cue === 'drop-before';
+      const after = cue === 'drop-after';
+      const slotX = before ? event.clientX - 12 : after ? event.clientX + 12 : event.clientX;
+      const slotY = before ? event.clientY - 12 : after ? event.clientY + 12 : event.clientY;
+      const outwardX = left
+        ? bounds.left - 28 - (bounds.right - event.clientX) / 4
+        : bounds.right + 28 + (event.clientX - bounds.left) / 4;
+      let endX = vertical ? slotX - origin.left : left
+        ? Math.min(startX - 40, outwardX - origin.left)
+        : Math.max(startX + 40, outwardX - origin.left);
+      let endY = vertical
+        ? Math.max(startY + 40, bounds.bottom - origin.top + 28 + (event.clientY - bounds.top) / 4)
+        : slotY - origin.top;
+      const width = drag.marker.offsetWidth;
+      const height = drag.marker.offsetHeight;
+      const markerLeft = origin.left + endX - (vertical ? width / 2 : left ? width : 0);
+      let markerTop = origin.top + endY - (vertical ? 0 : height / 2);
+      const sideClipped = markerLeft < origin.left + 6 || markerLeft + width > origin.right - 6;
+      const bottomClipped = markerTop + height > origin.bottom - 6;
+      if ((!vertical && sideClipped) || (vertical && bottomClipped)) {
+        markerTop = bounds.top - height - 16;
+        if (!vertical && markerTop < origin.top + 6) markerTop = bounds.bottom + 16;
+      }
+      const marker = placeDragMarker(markerLeft, markerTop, origin);
+      endX = marker.x - origin.left + (vertical ? width / 2 : left ? width : 0);
+      endY = marker.y - origin.top + (vertical ? bottomClipped ? height : 0 : height / 2);
+      const bendX = (startX + endX) / 2;
+      const bendY = (startY + endY) / 2;
+      drag.line.setAttribute('d', vertical
+        ? `M ${startX} ${startY} C ${startX} ${bendY} ${endX} ${bendY} ${endX} ${endY}`
+        : `M ${startX} ${startY} C ${bendX} ${startY} ${bendX} ${endY} ${endX} ${endY}`);
     }
 
     canvas.addEventListener('pointerdown', event => {
@@ -1632,30 +1678,41 @@
         drag.excluded = new Set(model.branch(drag.nodes, drag.id));
         drag.marker = document.createElement('div');
         drag.marker.className = 'mind-map-drag-preview';
-        drag.marker.textContent = drag.nodes.get(drag.id).text;
         drag.marker.setAttribute('aria-hidden', 'true');
         root.append(drag.marker);
+        const layer = svg('svg');
+        layer.classList.add('mind-map-drop-line');
+        layer.setAttribute('aria-hidden', 'true');
+        drag.line = svg('path');
+        layer.append(drag.line);
+        canvas.append(layer);
         canvas.classList.add('is-dragging');
       }
-      drag.marker.style.left = `${event.clientX + 12}px`;
-      drag.marker.style.top = `${event.clientY + 12}px`;
-      drag.element?.classList.remove('drop-child', 'drop-before', 'drop-after');
-      drag.element = null;
-      drag.target = null;
-      drag.floating = null;
-      if (document.elementFromPoint(event.clientX, event.clientY) === canvas &&
+      updateDrop(event);
+    });
+
+    function updateDrop(event) {
+      clearDrop();
+      drag.marker.textContent = '无法放置';
+      const hit = document.elementFromPoint(event.clientX, event.clientY);
+      if (hit === canvas &&
           (drag.nodes.get(drag.id).floating || event.altKey)) {
         const box = geometry.boxes.get(drag.id), zoom = state.graph.viewport.zoom;
         const x = box.x + (event.clientX - drag.initialX) / zoom;
         const y = box.y + (event.clientY - drag.initialY) / zoom;
-        if (Math.max(Math.abs(x), Math.abs(y)) <= 1000000) drag.floating = {x, y};
+        if (Math.max(Math.abs(x), Math.abs(y)) <= 1000000) {
+          drag.floating = {x, y};
+          drag.marker.textContent = '自由移动';
+        }
+        placeDragMarker(event.clientX + 12, event.clientY + 12, canvas.getBoundingClientRect());
         return;
       }
-      const element = document.elementsFromPoint(event.clientX, event.clientY)
-        .find(candidate => candidate.matches('.mind-map-label'))?.closest('.mind-map-node');
-      if (!element || !nodesHost.contains(element)) return;
+      const element = hit?.closest('.mind-map-label')?.closest('.mind-map-node');
+      if (!element || !nodesHost.contains(element) || drag.excluded.has(element.dataset.node)) {
+        placeDragMarker(event.clientX + 12, event.clientY + 12, canvas.getBoundingClientRect());
+        return;
+      }
       const target = element.dataset.node, graph = state.graph, nodes = drag.nodes;
-      if (drag.excluded.has(target)) return;
       const bounds = element.getBoundingClientRect();
       const vertical = graph.layout === 'down';
       const portion = vertical ? (event.clientX - bounds.left) / bounds.width : (event.clientY - bounds.top) / bounds.height;
@@ -1673,10 +1730,20 @@
       }
       drag.element = element;
       element.classList.add(cue);
-    });
+      if (cue !== 'drop-child') {
+        drag.parentElement = [...nodesHost.children].find(node => node.dataset.node === drag.target.parentId);
+        drag.parentElement?.classList.add('drop-parent');
+        const position = cue === 'drop-before' ? '之前' : '之后';
+        drag.marker.textContent = `排在「${nodes.get(target).text}」${position} · 父主题：${nodes.get(parentId).text}`;
+      } else {
+        drag.marker.textContent = `移入：${nodes.get(target).text}`;
+      }
+      drawDropLine(event, cue);
+    }
 
     global.addEventListener('pointerup', event => {
       if (drag?.pointer === event.pointerId) {
+        if (drag.marker) updateDrop(event);
         const {id, target, floating} = drag;
         endDrag();
         if (floating) {
@@ -1710,8 +1777,11 @@
       if (drag?.pointer === event.pointerId) endDrag();
     });
     canvas.addEventListener('pointerleave', event => {
-      if (drag?.pointer === event.pointerId && !drag.marker) endDrag();
+      if (drag?.pointer !== event.pointerId) return;
+      if (drag.marker) clearDrop();
+      else endDrag();
     });
+    global.addEventListener('blur', endDrag);
     canvas.addEventListener('lostpointercapture', event => {
       if (event.target === canvas) cancelPan(event);
     });

@@ -15,6 +15,23 @@ assert.equal(initial.boxes.size, 10);
 assert.equal(initial.links.length, 9);
 assert.ok(initial.boxes.get('left').x < initial.boxes.get('root').x);
 assert.equal(model.sideFor(model.byId(tree), tree.nodes[0]), 'left');
+const withFloating = structuredClone(tree);
+withFloating.nodes[0].children.push('floating');
+withFloating.nodes.push({...node('floating', [], 'left'), floating:{x:-320,y:-165}});
+assert.equal(model.sideFor(model.byId(withFloating), withFloating.nodes[0]), 'left', 'floating topics do not occupy a main branch slot');
+for (const direction of ['balanced', 'down']) {
+  const fixed = withFloating.nodes.at(-1);
+  withFloating.layout = direction;
+  const occupied = geometry({...tree,layout:direction}).boxes.get('one');
+  fixed.floating = {x:occupied.x, y:occupied.y};
+  const result = geometry(withFloating), obstacle = result.boxes.get('floating');
+  assert.deepEqual({x:obstacle.x,y:obstacle.y}, fixed.floating);
+  for (const box of result.boxes.values()) {
+    if (box === obstacle) continue;
+    assert.ok(box.x + box.width <= obstacle.x || box.x >= obstacle.x + obstacle.width ||
+      box.y + box.height <= obstacle.y || box.y >= obstacle.y + obstacle.height, direction + ' overlaps free topic ' + box.node.id);
+  }
+}
 
 tree.layout = 'right';
 assert.ok(geometry(tree).boxes.get('left').x > initial.boxes.get('root').x);

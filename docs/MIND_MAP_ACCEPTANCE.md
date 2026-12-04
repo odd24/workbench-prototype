@@ -162,3 +162,10 @@ node test_mind_map_library_workflows.js
 - 编辑器在 1440 像素与 390 像素宽度和浅深色模式下检查。恢复草稿、双窗版本冲突、历史恢复、完整 ZIP、回收再恢复和图库中的旧图继续验证。旧图不会批量升级。
 
 浏览器入口为 `node test_mind_map_commands.js`、`node test_mind_map_canvas_objects.js`、`node test_mind_map_presentation.js`、`node test_mind_map_pointer.js`、`node test_mind_map_editing.js`、`node test_mind_map_workflows.js`、`node test_mind_map_save_workflows.js` 和 `node test_mind_map_library_workflows.js`。演示库另建 11 个主题的「产品发布 · 网页导图示例」。以上使用自动化键鼠与渲染验收，本轮尚无用户对新版操作手感的反馈。
+
+### 2026-12-04 · 中心主题 Tab 与拖动落点
+
+旧版在含三个一级分支的样图上复现：Tab 后的输入框与「推广沟通」标签相交。新增回归读取真实 Edge 中的标签和编辑框边界以及 SVG 连线端点，在左右、向右、向左、向下四种布局核验空输入及多行中文。取消后核对主题和边数恢复；向下布局确认后核对输入框与正式节点的位置和尺寸。
+
+拖动专项在按住鼠标时检查接收方、高亮、连线与放置提示，并读取松手后的树核对实际父节点和同级顺序。另在 11 节点「产品发布 · 网页导图示例」的隔离副本执行中心主题 Tab、取消、将「完成上线检查」拖入「对外沟通」并重读保存结果。
+复验通过：14 项真实指针用例、四种布局的新增位置检查、豆包按键回放、保存冲突与草稿、整枝剪贴、自由主题、500 节点深树与宽树，以及 54 个包含测试的 Python 模块。

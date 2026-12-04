@@ -203,10 +203,50 @@ async function main() {
       assert.ok(map.nodes.find(item => item.id === 'left').children.includes(map.nodes.find(item => item.text === '从节点旁添加').id));
     });
     if (!baseline) {
+      await check('blank canvas pans across the toolbar and saves on release', async () => {
+        const canvasSelector = '#mindMapOverlay .mind-map-canvas';
+        const worldSelector = '#mindMapOverlay .mind-map-world';
+        const start = await client.evaluate(`(() => {
+          const canvas = ${find(canvasSelector)};
+          const box = canvas.getBoundingClientRect();
+          const x = box.left + box.width * .6, y = box.top + 38;
+          if (document.elementFromPoint(x, y) !== canvas) throw new Error('Expected a blank canvas hit');
+          return {x,y};
+        })()`);
+        const finish = {x:start.x + 74, y:start.y - 64};
+        const position = () => client.evaluate(`(() => {
+          const {m41, m42} = new DOMMatrix(getComputedStyle(${find(worldSelector)}).transform);
+          return {x:m41,y:m42};
+        })()`);
+        const before = await position();
+        await mouse('mouseMoved', start, 0);
+        await mouse('mousePressed', start, 1);
+        await mouse('mouseMoved', finish, 1);
+        assert.ok(await client.evaluate(`${find(canvasSelector)}.classList.contains('is-panning')`));
+        const after = await position();
+        assert.ok(Math.abs(after.x - before.x - 74) < 1 && Math.abs(after.y - before.y + 64) < 1);
+        assert.equal(await client.evaluate('window.getSelection().toString()'), '');
+        await mouse('mouseReleased', finish, 0);
+        assert.equal(await client.evaluate(`${find(canvasSelector)}.classList.contains('is-panning')`), false);
+        await persisted(map => Math.abs(map.viewport.x - after.x) < 1 && Math.abs(map.viewport.y - after.y) < 1);
+        await mouse('mouseMoved', start, 0);
+        await mouse('mousePressed', start, 1);
+        await mouse('mouseMoved', finish, 1);
+        await client.evaluate("window.dispatchEvent(new Event('blur'))");
+        assert.deepEqual(await position(), after);
+        assert.equal(await client.evaluate(`${find(canvasSelector)}.classList.contains('is-panning')`), false);
+        await mouse('mouseReleased', finish, 0);
+        await click(start, 2);
+        await waitForPage(client, inputFocused, 1500);
+        await keyPress('Escape', 'Escape', 27);
+        await click('#mindMapOverlay [data-action="fit"]');
+      });
       await check('root and self-descendant drags never propose a drop', async () => {
         for (const observed of [await drag('root', 'left'), await drag('left', 'leaf')]) {
           assert.equal(observed.cue, undefined);
           assert.ok(!observed.line);
+          assert.ok(!observed.trace.some(([event]) => event === 'dragstart'));
+          assert.equal(await client.evaluate('window.getSelection().toString()'), '');
         }
       });
       await check('sibling drop indicates insertion and receiving parent', async () => {

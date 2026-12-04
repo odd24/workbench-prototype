@@ -15,6 +15,27 @@ assert.equal(initial.boxes.size, 10);
 assert.equal(initial.links.length, 9);
 assert.ok(initial.boxes.get('left').x < initial.boxes.get('root').x);
 assert.equal(model.sideFor(model.byId(tree), tree.nodes[0]), 'left');
+const linedTree = structuredClone(tree);
+for (const id of ['right', 'left']) model.byId(linedTree).get(id).style = {shape:'underline'};
+const layoutWithWideStrokes = layout => model.layout({...linedTree, layout}, text => text.length * 15, 3);
+const lined = layoutWithWideStrokes('balanced');
+for (const [id, side] of [['left', -1], ['right', 1]]) {
+  const box = lined.boxes.get(id);
+  const baseline = box.y + box.height - 1.5;
+  const outer = side < 0 ? box.x : box.x + box.width;
+  const inner = side < 0 ? box.x + box.width : box.x;
+  assert.deepEqual(lined.underlines.find(line => line.color === box.color && line.x1 === box.x && line.y === baseline),
+    {x1:box.x, x2:box.x + box.width, y:baseline, color:box.color});
+  assert.equal(lined.links.filter(link => link.x1 === outer && link.y1 === baseline).length, 2);
+  assert.equal(lined.links.filter(link => link.x2 === inner && link.y2 === baseline).length, 1);
+}
+const downLined = layoutWithWideStrokes('down');
+const downParent = downLined.boxes.get('right');
+const downBaseline = downParent.y + downParent.height - 1.5;
+assert.equal(downLined.links.filter(link => link.x1 === downParent.x + downParent.width / 2 && link.y1 === downBaseline).length, 2);
+model.byId(linedTree).get('right').collapsed = true;
+const collapsedLined = layoutWithWideStrokes('right');
+assert.equal(collapsedLined.underlines.length, lined.underlines.length - 2);
 const withFloating = structuredClone(tree);
 withFloating.nodes[0].children.push('floating');
 withFloating.nodes.push({...node('floating', [], 'left'), floating:{x:-320,y:-165}});

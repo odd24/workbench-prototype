@@ -393,13 +393,14 @@
         canvas.style.setProperty(`--mind-branch-fill-${index}`, '#' + fill);
       }
       const before = anchor && geometry?.boxes.get(anchor);
+      const strokeWidth = Number(getComputedStyle(canvas).getPropertyValue('--mind-link-width')) || 2;
       geometry = model.layout(graph, (text, font) => {
         if (measuredFont !== font) {
           measure.font = font;
           measuredFont = font;
         }
         return measure.measureText(text).width;
-      });
+      }, strokeWidth);
       const groupModule = global.Workbench.mindMapGroup;
       geometry.groups = groupModule.layout(graph, geometry, (value, font) => {
         measuredFont = measure.font = font;
@@ -425,6 +426,21 @@
         return measure.measureText(value).width;
       });
       connections.append(...geometry.relations.map(curve => relations.element(curve, !preview)), ...groups.summaries);
+      for (const box of geometry.boxes.values()) {
+        if (!box.style.underline || !box.style.fill) continue;
+        const rect = svg('rect');
+        for (const key of ['x', 'y', 'width', 'height']) rect.setAttribute(key, box[key]);
+        rect.setAttribute('fill', box.style.fill);
+        connections.append(rect);
+      }
+      for (const underline of geometry.underlines) {
+        const {x1, x2, y, color} = underline;
+        const line = svg('path');
+        line.setAttribute('class', 'mind-map-underline');
+        line.setAttribute('d', `M${x1} ${y} H${x2}`);
+        line.style.stroke = color === -1 ? 'var(--mind-root-fill)' : `var(--mind-branch-${color}, ${colors[color]})`;
+        connections.append(line);
+      }
       action('relation').disabled = Boolean(preview || state.graph.nodes.length < 2);
       const existing = new Map([...nodesHost.children].map(node => [node.dataset.node, node]));
       const elements = [];
@@ -870,6 +886,7 @@
 
     async function close() {
       discardEmptyAddition();
+      endPan();
       if (!await flush()) return false;
       openGeneration += 1;
       endDrag();
@@ -878,7 +895,6 @@
       state = null;
       editor = null;
       geometry = null;
-      pan = null;
       root.hidden = true;
       return true;
     }
@@ -993,7 +1009,7 @@
       const title = state.graph.title;
       if (!png) return download(new Blob([JSON.stringify(portability(state.graph), null, 2)], {type:'application/json'}), '.json', title);
       const bitmap = document.createElement('canvas'), padding = 32;
-      const {minX, minY, maxX, maxY, links, boxes} = geometry;
+      const {minX, minY, maxX, maxY, links, boxes, underlines, strokeWidth} = geometry;
       const width = maxX - minX + padding * 2, height = maxY - minY + padding * 2;
       const scale = small ? Math.min(.5, 8192 / width, 8192 / height, Math.sqrt(16000000 / (width * height))) : 1;
       if (width * scale > 8192 || height * scale > 8192 || width * height * scale * scale > 16000000) return status('导图超出 PNG 位图能力，请缩小导出或折叠后重试');
@@ -1010,7 +1026,7 @@
       const groupModule = global.Workbench.mindMapGroup;
       groupModule.paint(ctx, geometry.groups, theme.color, theme.backgroundColor, 'boundaries');
       ctx.lineCap = 'round';
-      ctx.lineWidth = Number(token('--mind-link-width', 2));
+      ctx.lineWidth = strokeWidth;
       for (const link of links) {
         ctx.strokeStyle = token(`--mind-branch-${link.color}`, colors[link.color]);
         ctx.beginPath();
@@ -1028,15 +1044,20 @@
           ctx.roundRect(x, y, nodeWidth, nodeHeight, style.radius);
           ctx.fill();
         }
-        if (style.underline) {
-          ctx.fillStyle = token(`--mind-branch-${color}`, token('--mind-root-fill', '#273b68'));
-          ctx.fillRect(x, y + nodeHeight - ctx.lineWidth, nodeWidth, ctx.lineWidth);
-        }
         ctx.font = style.font;
         ctx.textAlign = style.align;
         ctx.fillStyle = style.ink || (level === 'root' && !style.underline ? token('--mind-root-ink', '#fff') : theme.color);
         const textX = x + (style.align === 'center' ? nodeWidth / 2 : style.padX);
         box.lines.forEach((line, index) => ctx.fillText(line, textX, y + style.padY + (index + .5) * style.lineHeight));
+      }
+      ctx.lineCap = 'butt';
+      ctx.lineWidth = strokeWidth;
+      for (const {x1, x2, y, color} of underlines) {
+        ctx.strokeStyle = color === -1 ? token('--mind-root-fill', '#273b68') : token(`--mind-branch-${color}`, colors[color]);
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.stroke();
       }
       groupModule.paint(ctx, geometry.groups, theme.color, theme.backgroundColor, 'summaries');
       const s = state;
@@ -1560,6 +1581,7 @@
       editor?.composingKeys.clear();
       if (editor) editor.unknownCandidateUntil = 0;
       endDrag();
+      endPan(false);
     });
     canvas.addEventListener('wheel', event => {
       if (!state || event.target === editor?.input || event.target.closest('.mind-map-format, .mind-map-node-tools details[open]')) return;
@@ -1605,7 +1627,9 @@
       const vertical = state.graph.layout === 'down';
       const left = (side || parent.side) === 'left';
       const startX = x + (parent.x + parent.width * (vertical ? .5 : left ? 0 : 1)) * zoom;
-      const offsetY = vertical ? parent.height : parent.style.underline ? parent.height - 1 : parent.height / 2;
+      const offsetY = parent.style.underline
+        ? parent.height - geometry.strokeWidth / 2
+        : vertical ? parent.height : parent.height / 2;
       const startY = y + (parent.y + offsetY) * zoom;
       const bounds = drag.element.getBoundingClientRect();
       const before = cue === 'drop-before';
@@ -1641,15 +1665,21 @@
         : `M ${startX} ${startY} C ${bendX} ${startY} ${bendX} ${endY} ${endX} ${endY}`);
     }
 
+    canvas.addEventListener('dragstart', event => {
+      if (event.target.closest('.mind-map-label, [data-action="drag"]')) event.preventDefault();
+    });
+
     canvas.addEventListener('pointerdown', event => {
       if (!state || event.button !== 0 || drag || pan || event.target.closest('.mind-map-zoom, .mind-map-format, [data-relation]')) return;
       const grip = event.target.closest('.mind-map-label, [data-action="drag"]');
       const id = grip?.closest('[data-node]')?.dataset.node;
       if (id && !preview && id !== state.graph.root_id) {
+        event.preventDefault();
         drag = {id, pointer:event.pointerId, initialX:event.clientX, initialY:event.clientY};
         return;
       }
-      if (event.target.closest('[data-node],button,textarea,details') || !finishPointerEdit()) return;
+      if (event.target.closest('[data-node],button,textarea,details') || !finishPointerEdit() || !state) return;
+      event.preventDefault();
       commandFocus = false;
       canvas.focus({preventScroll:true});
       const {x, y} = state.graph.viewport;
@@ -1657,12 +1687,14 @@
       canvas.setPointerCapture(event.pointerId);
     });
 
-    canvas.addEventListener('pointermove', event => {
+    global.addEventListener('pointermove', event => {
       if (pan?.pointer === event.pointerId) {
+        if (!(event.buttons & 1)) return endPan();
         const view = state.graph.viewport;
         view.x = pan.x + event.clientX - pan.initialX;
         view.y = pan.y + event.clientY - pan.initialY;
         viewport();
+        canvas.classList.add('is-panning');
       }
     });
 
@@ -1757,22 +1789,28 @@
       }
     });
 
-    canvas.addEventListener('pointerup', event => {
-      if (pan?.pointer === event.pointerId) {
-        const {x, y} = state.graph.viewport;
-        const moved = x !== pan.x || y !== pan.y;
-        pan = null;
-        if (moved && state.graph.title && !preview) changed();
-      }
+    global.addEventListener('pointerup', event => {
+      if (pan?.pointer === event.pointerId) endPan();
     });
-    function cancelPan(event) {
-      if (pan?.pointer === event.pointerId) {
-        Object.assign(state.graph.viewport, {x:pan.x, y:pan.y});
-        pan = null;
+
+    function endPan(save = true) {
+      if (!pan) return;
+      const {pointer, x, y} = pan;
+      pan = null;
+      canvas.classList.remove('is-panning');
+      if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
+      const view = state.graph.viewport;
+      if (view.x === x && view.y === y) return;
+      if (!save) {
+        Object.assign(view, {x, y});
         viewport();
-      }
+      } else if (state.graph.title && !preview) changed();
     }
-    canvas.addEventListener('pointercancel', cancelPan);
+
+    function cancelPan(event) {
+      if (pan?.pointer === event.pointerId) endPan(false);
+    }
+    global.addEventListener('pointercancel', cancelPan);
     global.addEventListener('pointercancel', event => {
       if (drag?.pointer === event.pointerId) endDrag();
     });
@@ -1781,7 +1819,6 @@
       if (drag.marker) clearDrop();
       else endDrag();
     });
-    global.addEventListener('blur', endDrag);
     canvas.addEventListener('lostpointercapture', event => {
       if (event.target === canvas) cancelPan(event);
     });

@@ -89,7 +89,7 @@ async function main() {
           return Math.min(rect.right,other.right) > Math.max(rect.left,other.left) + 1 &&
             Math.min(rect.bottom,other.bottom) > Math.max(rect.top,other.top) + 1;
         }).map(label => label.textContent);
-        const connected = [...document.querySelectorAll('.mind-map-world svg path')].some(line => {
+        const connected = [...document.querySelectorAll('.mind-map-world svg > path:not(.mind-map-underline)')].some(line => {
           const end = line.getPointAtLength(line.getTotalLength()).matrixTransform(line.getScreenCTM());
           return end.x >= rect.left - 3 && end.x <= rect.right + 3 && end.y >= rect.top - 3 && end.y <= rect.bottom + 3;
         });
@@ -106,7 +106,7 @@ async function main() {
       await pointerClick(button('format-close'));
       await click(button('fit'));
       await pointerClick('.mind-map-node-root .mind-map-label');
-      const edgeCount = () => client.evaluate("document.querySelectorAll('.mind-map-world svg > path').length");
+      const edgeCount = () => client.evaluate("document.querySelectorAll('.mind-map-world svg > path:not(.mind-map-underline)').length");
       const priorEdges = await edgeCount();
       await key('Tab', 9);
       assert.deepEqual(await draftPlacement(), {overlaps:[],connected:true}, layout + ' empty child');

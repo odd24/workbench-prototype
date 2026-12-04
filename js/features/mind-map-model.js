@@ -70,7 +70,7 @@
     return true;
   }
 
-  function layout(graph, measure) {
+  function layout(graph, measure, strokeWidth = 2) {
     const nodes = byId(graph), root = nodes.get(graph.root_id), boxes = new Map(), links = [];
     const gap = 22, step = 64;
     function size(node, side, color, level) {
@@ -105,7 +105,7 @@
       return box;
     }
     function connectionY(box) {
-      return box.y + (box.style.underline ? box.height - 1 : box.height / 2);
+      return box.y + (box.style.underline ? box.height - strokeWidth / 2 : box.height / 2);
     }
     function place(parent, group, center) {
       let start = center - span(group) / 2;
@@ -114,7 +114,7 @@
         if (vertical) {
           box.x = middle - box.width / 2;
           box.y = parent.y + parent.height + step;
-          links.push({x1:parent.x + parent.width / 2, y1:parent.y + parent.height,
+          links.push({x1:parent.x + parent.width / 2, y1:parent.style.underline ? connectionY(parent) : parent.y + parent.height,
             x2:middle, y2:box.y, vertical:true, color:box.color});
         } else {
           const right = box.side === 'right';
@@ -179,7 +179,10 @@
       placeRootBranches(branches.filter(box => box.side === 'right'));
     }
     const visible = [...boxes.values()];
-    return {boxes, links, minX:Math.min(...visible.map(b => b.x)), minY:Math.min(...visible.map(b => b.y)), maxX:Math.max(...visible.map(b => b.x + b.width)), maxY:Math.max(...visible.map(b => b.y + b.height))};
+    const underlines = visible.filter(box => box.style.underline).map(box => ({
+      x1:box.x, x2:box.x + box.width, y:connectionY(box), color:box.color,
+    }));
+    return {boxes, links, underlines, strokeWidth, minX:Math.min(...visible.map(b => b.x)), minY:Math.min(...visible.map(b => b.y)), maxX:Math.max(...visible.map(b => b.x + b.width)), maxY:Math.max(...visible.map(b => b.y + b.height))};
   }
 
   const model = {copy, byId, parents, branch, sideFor, move, layout, appearance, nodeAppearance, themes, fonts};

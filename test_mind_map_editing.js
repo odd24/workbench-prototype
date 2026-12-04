@@ -1,0 +1,234 @@
+const assert = require('node:assert/strict');
+const childProcess = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {DevToolsClient, freePort, browserExecutable, waitForHttp, waitForPage, stopProcess} = require('./test_editor_workflows');
+
+async function completedDownload(file, complete) {
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    try {
+      const data = fs.readFileSync(file);
+      if (complete(data)) return data;
+    } catch (error) {
+      if (!['ENOENT', 'EBUSY', 'EPERM'].includes(error.code) && !(error instanceof SyntaxError)) throw error;
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error('等待完整下载超时 ' + path.basename(file));
+}
+
+const completePng = bytes => bytes.length >= 12 && bytes.subarray(-8, -4).toString() === 'IEND';
+
+async function main() {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-mind-map-editing-'));
+  const appPort = await freePort(), debugPort = await freePort();
+  const origin = 'http://127.0.0.1:' + appPort;
+  const server = childProcess.spawn(process.env.PYTHON || 'python',
+    ['server.py', '--data-dir', path.join(temporary, 'data'), '--port', String(appPort), '--disable-agent'],
+    {windowsHide:true, stdio:'ignore'});
+  let browser, client;
+  try {
+    await waitForHttp(origin + '/api/health');
+    browser = childProcess.spawn(browserExecutable(), ['--headless', '--disable-gpu', '--no-first-run', '--disable-background-networking',
+      '--remote-debugging-port=' + debugPort, '--user-data-dir=' + path.join(temporary, 'profile'), origin], {windowsHide:true, stdio:'ignore'});
+    const debug = 'http://127.0.0.1:' + debugPort;
+    await waitForHttp(debug + '/json/version');
+    const pages = await fetch(debug + '/json/list').then(response => response.json());
+    client = new DevToolsClient(pages.find(page => page.url.startsWith(origin)).webSocketDebuggerUrl);
+    await client.connect();
+    await client.call('Runtime.enable');
+    await client.call('Emulation.setDeviceMetricsOverride', {width:1440, height:900, deviceScaleFactor:1, mobile:false});
+    await waitForPage(client, 'apiAvailable');
+    const execute = expression => client.evaluate(expression);
+    const click = selector => execute(`document.querySelector(${JSON.stringify(selector)}).click()`);
+    const toolbar = action => click(`#mindMapOverlay [data-action="${action}"]`);
+    const count = () => execute("document.querySelectorAll('#mindMapOverlay [data-node]').length");
+    const node = (id, action = 'select') => `#mindMapOverlay [data-node="${id}"] [data-action="${action}"]`;
+    const key = async (name, code, modifiers = 0) => {
+      for (const type of ['keyDown','keyUp']) await client.call('Input.dispatchKeyEvent', {type, key:name, code:name, windowsVirtualKeyCode:code, modifiers});
+    };
+    const fixtureNode = (id, text, children, side) => ({id, text, children, collapsed:false, side});
+    const fixture = {
+      creation_key:'80808080808080808080808080808080', version:1, kind:'mind_map', title:'思维导图编辑验收',
+      project_id:null, category:'未分类', root_id:'11111111-2222-4333-8444-555555555555', layout:'balanced',
+      viewport:{x:0, y:0, zoom:1},
+      nodes:[
+        fixtureNode('11111111-2222-4333-8444-555555555555', '思维导图编辑验收', ['right','left','last']),
+        fixtureNode('right', '复现条件', ['one','two'], 'right'),
+        fixtureNode('left', '日志证据', ['three','four'], 'left'),
+        fixtureNode('last', '验证结果', ['five','six'], 'right'),
+        fixtureNode('one', '环境信息'.repeat(60) + '尾字核验', []), fixtureNode('two', '连接频段', []),
+        fixtureNode('three', '内核日志', []), fixtureNode('four', '系统日志', []),
+        fixtureNode('five', '原版本', []), fixtureNode('six', '修复版本', []),
+      ],
+    };
+    const created = await fetch(origin + '/api/mind-maps', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(fixture)});
+    assert.equal(created.status, 201, await created.clone().text());
+    const {id} = await created.json();
+    const read = () => fetch(origin + '/api/mind-maps/' + id).then(response => response.json());
+    const persisted = async () => {
+      assert.equal(await execute('mindMapFeature.flush()'), true);
+      return read();
+    };
+    await execute(`(async () => { await applicationFeature.start(); await setPage('concept_maps'); await mindMapFeature.open(${JSON.stringify(id)}); })()`);
+    assert.equal(await count(), 10);
+
+    await click(node('right'));
+    await key('F2', 113);
+    const composing = await execute(`(() => {
+      const input = document.activeElement;
+      input.value = '中文候选';
+      input.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true}));
+      const candidate = new KeyboardEvent('keydown', {key:'Enter', isComposing:true,bubbles:true,cancelable:true});
+      input.dispatchEvent(candidate);
+      const unchanged = document.activeElement === input && !candidate.defaultPrevented;
+      input.dispatchEvent(new CompositionEvent('compositionend', {bubbles:true,data:input.value}));
+      const duplicate = new KeyboardEvent('keydown', {key:'Enter', bubbles:true,cancelable:true});
+      input.dispatchEvent(duplicate);
+      return [unchanged, duplicate.defaultPrevented, document.activeElement === input];
+    })()`);
+    assert.deepEqual(composing, [true,true,true]);
+    await key('Escape', 27);
+    assert.equal(await count(), 10);
+
+    const drag = async (source, target, cue) => {
+      await click(node(source));
+      const center = selector => execute(`(() => {const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:rect.left+rect.width/2,y:rect.top+rect.height/2};})()`);
+      const start = await center(node(source, 'drag'));
+      const end = await center(node(target));
+      const mouse = (type, point, buttons) => client.call('Input.dispatchMouseEvent', {type, ...point, button:buttons || type === 'mouseReleased' ? 'left' : 'none', buttons, clickCount:1});
+      await mouse('mouseMoved', start, 0);
+      await mouse('mousePressed', start, 1);
+      await mouse('mouseMoved', end, 1);
+      assert.equal(await execute("Boolean(document.querySelector('#mindMapOverlay .drop-child'))"), cue);
+      await mouse('mouseReleased', end, 0);
+      assert.equal(await execute("Boolean(document.querySelector('#mindMapOverlay .drop-child'))"), false);
+    };
+    await drag('right', 'two', false);
+    assert.deepEqual((await persisted()).nodes.find(item => item.id === fixture.root_id).children, ['right','left','last']);
+    await drag('left', 'right', true);
+    let graph = await persisted();
+    assert.deepEqual(graph.nodes.find(item => item.id === 'right').children, ['one','two','left']);
+    assert.deepEqual(graph.nodes.find(item => item.id === 'left').children, ['three','four']);
+    await toolbar('undo');
+    assert.deepEqual((await persisted()).nodes.find(item => item.id === fixture.root_id).children, ['right','left','last']);
+
+    await click(node('two'));
+    await click('#mindMapOverlay [data-node=two] details summary');
+    await click(node('two','up'));
+    assert.deepEqual((await persisted()).nodes.find(item => item.id === 'right').children, ['two','one']);
+    await toolbar('undo');
+    await click('#mindMapOverlay [data-node=two] details summary');
+    await click(node('two','parent'));
+    await waitForPage(client, "document.querySelector('#appDialogOptions [data-app-dialog-choice=left]')");
+    await click('#appDialogOptions [data-app-dialog-choice=left]');
+    await waitForPage(client, "!document.querySelector('#appDialog').open");
+    assert.deepEqual((await persisted()).nodes.find(item => item.id === 'left').children, ['three','four','two']);
+    await toolbar('undo');
+
+    await click(node('left','fold'));
+    assert.equal(await count(), 8);
+    assert.equal(await execute(`document.querySelector(${JSON.stringify(node('left','fold'))}).getAttribute('aria-label')`), '展开，含 2 个隐藏主题');
+    await click(node('left'));
+    await key('Delete', 46);
+    await waitForPage(client, "document.querySelector('#appDialog').open");
+    assert.match(await execute("document.querySelector('#appDialogMessage').textContent"), /3 个主题/);
+    await click('#appDialogConfirm');
+    await waitForPage(client, "document.querySelectorAll('#mindMapOverlay [data-node]').length === 7");
+    await toolbar('undo');
+    assert.equal(await count(), 8);
+    await toolbar('redo');
+    assert.equal(await count(), 7);
+    await toolbar('undo');
+    assert.equal(await count(), 8);
+    await toolbar('layout');
+    graph = await persisted();
+    assert.equal(graph.layout, 'right');
+    assert.equal(graph.nodes.find(item => item.id === 'left').side, 'left');
+    assert.equal(graph.nodes.find(item => item.id === 'left').collapsed, true);
+
+    const downloads = path.join(temporary, 'downloads');
+    fs.mkdirSync(downloads);
+    await client.call('Browser.setDownloadBehavior', {behavior:'allow', downloadPath:downloads});
+    await client.call('Emulation.setDeviceMetricsOverride', {width:390, height:844, deviceScaleFactor:1, mobile:false});
+    const panY = await execute("document.querySelector('.mind-map-canvas').getBoundingClientRect().bottom - 8");
+    await client.call('Input.dispatchMouseEvent', {type:'mousePressed', x:12, y:panY, button:'left', buttons:1, clickCount:1});
+    await client.call('Input.dispatchMouseEvent', {type:'mouseMoved', x:370, y:panY, button:'left', buttons:1});
+    await client.call('Input.dispatchMouseEvent', {type:'mouseReleased', x:370, y:panY, button:'left', buttons:0, clickCount:1});
+    assert.equal(await execute(`(() => {
+      const rect = document.querySelector(${JSON.stringify(node('one'))}).getBoundingClientRect();
+      return rect.right <= 0 || rect.left >= innerWidth || rect.bottom <= 0 || rect.top >= innerHeight;
+    })()`), true, 'the reference topic is outside the narrow canvas viewport');
+    await toolbar('png');
+    await toolbar('json');
+    const png = path.join(downloads, fixture.title + '.png'), json = path.join(downloads, fixture.title + '.json');
+    const bitmap = await completedDownload(png, completePng);
+    assert.equal(bitmap.subarray(1, 4).toString(), 'PNG');
+    assert.ok(bitmap.readUInt32BE(16) > 400);
+    assert.ok(bitmap.readUInt32BE(20) > 600, 'long visible text occupies multiple lines in the export');
+    const exported = JSON.parse(await completedDownload(json, bytes => Boolean(JSON.parse(bytes))));
+    assert.equal(exported.nodes.length, 10);
+    assert.equal(exported.nodes.find(item => item.id === 'left').collapsed, true);
+    assert.equal(exported.nodes.find(item => item.id === 'one').text.endsWith('尾字核验'), true);
+    assert.equal(Object.hasOwn(exported, 'revision'), false);
+
+    const firstPng = path.join(downloads, 'collapsed.png');
+    fs.renameSync(png, firstPng);
+    await click(node('left','fold'));
+    assert.equal(await count(), 10);
+    await toolbar('png');
+    const expanded = await completedDownload(png, completePng);
+    assert.equal(expanded.subarray(1, 4).toString(), 'PNG');
+    assert.ok(expanded.readUInt32BE(20) >= bitmap.readUInt32BE(20));
+    assert.notDeepEqual(bitmap, expanded);
+    const evidence = process.env.WORKBENCH_MIND_MAP_EVIDENCE;
+    if (evidence) {
+      fs.copyFileSync(firstPng, path.join(evidence, 'mind-map-collapsed.png'));
+      fs.copyFileSync(png, path.join(evidence, 'mind-map-expanded.png'));
+      fs.copyFileSync(json, path.join(evidence, 'mind-map-full-tree.json'));
+    }
+
+    await toolbar('history');
+    await waitForPage(client, "document.querySelector('#appDialogOptions [data-app-dialog-choice]')");
+    await click('#appDialogOptions [data-app-dialog-choice]:last-child');
+    await waitForPage(client, "document.querySelector('#appDialogTitle').textContent.startsWith('恢复')");
+    assert.equal(await count(), 10);
+    assert.equal(await execute("document.querySelectorAll('#mindMapOverlay .mind-map-label:not(:disabled)').length"), 0);
+    await click('#appDialogConfirm');
+    await waitForPage(client, "document.querySelector('#mindMapOverlay [data-role=status]').textContent === '已恢复历史'");
+    graph = await read();
+    assert.equal(graph.layout, 'balanced');
+    assert.equal(graph.nodes.length, 10);
+    assert.equal(graph.nodes.find(item => item.id === 'left').collapsed, false);
+    for (const width of [1440,390]) {
+      await client.call('Emulation.setDeviceMetricsOverride', {width, height:844, deviceScaleFactor:1, mobile:false});
+      for (const dark of [false,true]) {
+        await execute(`document.body.classList.toggle('dark', ${dark})`);
+        await toolbar('fit');
+        await click(node('right'));
+        const inside = await execute(`(() => {
+          const rect = document.querySelector(${JSON.stringify(node('right','child'))}).getBoundingClientRect();
+          const canvas = document.querySelector('.mind-map-canvas').getBoundingClientRect();
+          return rect.left >= canvas.left && rect.right <= canvas.right && rect.top >= canvas.top && rect.bottom <= canvas.bottom;
+        })()`);
+        assert.equal(inside, true, `add child control at ${width}px, dark=${dark}`);
+        if (evidence) {
+          const {data} = await client.call('Page.captureScreenshot', {format:'png'});
+          fs.writeFileSync(path.join(evidence, `mind-map-${width}-${dark ? 'dark' : 'light'}.png`), Buffer.from(data, 'base64'));
+        }
+      }
+    }
+
+    console.log('Mind-map browser editing and exports passed.');
+  } finally {
+    client?.close();
+    await stopProcess(browser);
+    await stopProcess(server);
+    assert.equal(path.dirname(temporary), os.tmpdir());
+    fs.rmSync(temporary, {recursive:true, force:true, maxRetries:5, retryDelay:200});
+  }
+}
+
+if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

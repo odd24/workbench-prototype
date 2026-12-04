@@ -203,7 +203,15 @@ const appState = stateCore.create({
 });
 window.Workbench.appState = appState;
 const requestRegistry = appState.requests;
-const conceptMapFeature = conceptMapCore.create({dom:domCore, api:apiCore, dialogs:dialogCore, appState, categoryCommand});
+const mindMapFeature = window.Workbench.mindMap.create({
+  root:$('#mindMapOverlay'), api, confirmDialog:appConfirm, promptDialog:appPrompt,
+  spaceKey:() => window.workbenchDataDir || '',
+  onClose:async detail => {
+    $('#conceptMapLibrary').hidden = false;
+    if (detail?.refresh) await conceptMapFeature.renderLibrary();
+  },
+});
+const conceptMapFeature = conceptMapCore.create({dom:domCore, api:apiCore, dialogs:dialogCore, appState, categoryCommand, mindMapFeature});
 const navigationFeature = navigationCore.create({storage:localStorage, location, history});
 
 const PROJECT_CARD_COLLAPSE_LIMIT = 5;
@@ -886,7 +894,7 @@ function persistNavigationState() {
 }
 
 async function setPage(page, options = {}) {
-  if (!await conceptMapFeature.leave()) return false;
+  if (!await mindMapFeature.close() || !await conceptMapFeature.leave()) return false;
   const managePages = navigationFeature.managePages;
   page = navigationFeature.resolvePage(page, projects, selectedProjectId);
   if (page !== 'agent_settings') agentSettingsFeature.deactivate();
@@ -966,7 +974,7 @@ function hasUnsavedProjectEdit() {
 }
 
 async function confirmLeaveManagePage() {
-  if (!await conceptMapFeature.flushSave()) return false;
+  if (!await mindMapFeature.flush() || !await conceptMapFeature.flushSave()) return false;
   if (activeManagePage === 'agent_proposals' && agentProposalsFeature.isBusy()) { notify('请先等待或查询提案操作结果'); return false; }
   if (activeManagePage === 'agent_settings' && agentSettingsFeature.isBusy()) { notify('请先等待或查询上次接入操作结果'); return false; }
   if (!hasUnsavedManageChanges()) return true;
@@ -5846,6 +5854,7 @@ document.addEventListener('input', event => {
 });
 
 function handleBeforeUnload(event) {
+  mindMapFeature.persistDraft();
   persistEditorDraft();
   persistDocumentDraft();
   if (recordSession.dirty && autoSaveOnLeaveEnabled() && currentRecord) {
@@ -5862,6 +5871,7 @@ function handleBeforeUnload(event) {
 }
 
 function handlePageHide() {
+  mindMapFeature.persistDraft();
   persistEditorDraft();
   persistDocumentDraft();
 }

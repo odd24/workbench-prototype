@@ -25,6 +25,7 @@
   <link rel="stylesheet" href="css/editor.css?v=20261107-3">
   <link rel="stylesheet" href="css/knowledge-base.css?v=20261109-7">
   <link rel="stylesheet" href="css/concept-map.css?v=20261110-2">
+  <link rel="stylesheet" href="css/mind-map.css?v=20261204-1">
   <link rel="stylesheet" href="css/responsive.css?v=20261110-1">
 </head>
 <body>
@@ -45,7 +46,7 @@
         </div>
         <button class="nav-item muted" data-page="archive"><span>◫</span><b>已归档项目</b></button>
         <div class="nav-label"><span>工作区</span></div>
-        <button class="nav-item" data-page="concept_maps"><span>◇</span><b>概念图</b></button>
+        <button class="nav-item" data-page="concept_maps"><span>◇</span><b>绘图图库</b></button>
         <button class="nav-item" data-page="documents"><span>▤</span><b>知识库</b></button>
         <button class="nav-item" data-page="timeline"><span>☷</span><b>全部记录</b></button>
         <button class="nav-item" data-page="tags"><span>⌗</span><b>标签管理</b></button>
@@ -137,6 +138,7 @@
 
       <section class="page concept-map-page" id="conceptMapPage">
         <div class="concept-map-library" id="conceptMapLibrary"></div>
+        <div id="mindMapOverlay" hidden></div>
         <div class="concept-map-workspace" id="conceptMapWorkspace" hidden>
           <header class="concept-map-toolbar">
             <button type="button" class="icon-button" id="closeConceptMap" title="返回概念图库" aria-label="返回概念图库">←</button>
@@ -374,7 +376,7 @@
   <script src="js/core/navigation.js?v=20261110-5"></script>
   <script src="js/core/application.js?v=20260917-1"></script>
   <script src="js/features/search.js?v=20260916-1"></script>
-  <script src="js/features/trash.js?v=20261110-3"></script>
+  <script src="js/features/trash.js?v=20261204-1"></script>
   <script src="js/features/manage.js?v=20260916-1"></script>
   <script src="js/features/agent-proposals.js?v=20261118.1"></script>
   <script src="js/features/agent-settings.js?v=20261118.1"></script>
@@ -387,7 +389,10 @@
   <script src="js/editor/editor-selection.js?v=20260916-1"></script>
   <script src="js/editor/editor-blocks.js?v=20260923-1"></script>
   <script src="js/editor/editor-host.js?v=20260923-1"></script>
-  <script src="concept-map.js?v=20261110-6"></script>
-  <script src="app.js?v=20261118-1"></script>
+  <script src="js/features/mind-map-library.js?v=20261204-1"></script>
+  <script src="js/features/mind-map-model.js?v=20261204-1"></script>
+  <script src="js/features/mind-map.js?v=20261204-1"></script>
+  <script src="concept-map.js?v=20261204-1"></script>
+  <script src="app.js?v=20261204-1"></script>
 </body>
 </html>

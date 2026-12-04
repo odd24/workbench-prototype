@@ -1,0 +1,182 @@
+/* MM-03: mind-map canvas, themes and interaction states. */
+.concept-map-card[data-tree] .concept-map-card-open {
+  height: auto;
+  min-height: 0;
+}
+
+.concept-map-card[data-tree] > details {
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+}
+
+.concept-map-card[data-tree] > details > summary { cursor: pointer; }
+.concept-map-card[data-tree] > details > label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 4px 0;
+}
+.concept-map-card[data-tree] > details select { min-width: 0; max-width: 100%; }
+
+.mind-map-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  background: var(--surface, #fff);
+  color: var(--text, #233046);
+}
+
+.mind-map-overlay[hidden] { display: none; }
+
+.mind-map-toolbar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.mind-map-toolbar strong {
+  max-width: min(240px, 64vw);
+  overflow-wrap: anywhere;
+}
+
+.mind-map-toolbar [role="status"] {
+  flex: 1 1 105px;
+  font-size: .86rem;
+}
+
+.mind-map-toolbar details { position: relative; }
+.mind-map-toolbar details > div {
+  position: absolute;
+  right: 0;
+  display: grid;
+  min-width: max-content;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface, #fff);
+}
+
+.mind-map-overlay button, .mind-map-overlay summary { cursor: pointer; }
+.mind-map-overlay button:disabled { cursor: default; opacity: .55; }
+.mind-map-overlay button:not(.mind-map-label) {
+  padding: 4px 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+}
+.mind-map-overlay button:not(:disabled):hover { background: var(--surface-2); }
+.mind-map-overlay :is(button, summary, textarea):focus-visible {
+  outline: 2px solid var(--accent, #3476ce);
+  outline-offset: 2px;
+}
+
+.mind-map-canvas {
+  --mind-node: var(--surface, #fff);
+  position: relative;
+  overflow: hidden;
+  touch-action: none;
+  background-color: var(--bg, #f2f6fc);
+  background-image: radial-gradient(var(--line) 1px, transparent 1px);
+  background-size: 21px 21px;
+  color: var(--text, #233046);
+}
+
+.mind-map-world, .mind-map-world svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  transform-origin: 0 0;
+}
+
+.mind-map-world svg { pointer-events: none; }
+.mind-map-world path { fill: none; stroke-width: 2; }
+
+.mind-map-node {
+  position: absolute;
+  display: grid;
+  border-radius: 11px;
+  background: var(--mind-node);
+}
+
+.mind-map-label {
+  display: block;
+  width: 100%;
+  min-height: 100%;
+  overflow: visible;
+  padding: 9px 15px;
+  border: 1px solid var(--branch);
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: 600 15px/22px "Microsoft YaHei", sans-serif;
+  text-align: left;
+  white-space: pre;
+}
+
+.mind-map-node.selected { z-index: 1; }
+.mind-map-node.selected .mind-map-label {
+  outline: 2px solid var(--branch);
+  outline-offset: 2px;
+}
+
+.mind-map-node.drop-child { outline: 4px dashed var(--branch); outline-offset: 4px; }
+.mind-map-node.drop-before::before, .mind-map-node.drop-after::after {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--branch);
+  content: '';
+  pointer-events: none;
+}
+.mind-map-node.drop-before::before { top: -8px; }
+.mind-map-node.drop-after::after { bottom: -8px; }
+
+.mind-map-fold { position: absolute; top: -18px; right: -12px; }
+.mind-map-node-tools {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  display: flex;
+  align-items: flex-start;
+  width: max-content;
+  gap: 4px;
+  padding: 3px;
+  background: var(--mind-node);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  white-space: nowrap;
+  transform: translateX(var(--mind-tool-offset, 0px)) scale(var(--mind-tool-scale, 1));
+  transform-origin: top left;
+}
+
+.mind-map-node-tools.above { top: auto; bottom: calc(100% + 5px); transform-origin: bottom left; }
+.mind-map-node-tools details > button { display: block; width: 100%; }
+.mind-map-node-tools [data-action="drag"] { cursor: grab; touch-action: none; }
+
+.mind-map-input {
+  z-index: 3;
+  width: max(155px, 100%);
+  max-height: 190px;
+  resize: none;
+  padding: 8px 13px;
+  border: 2px solid var(--accent, #3476ce);
+  border-radius: 10px;
+  background: var(--mind-node);
+  color: inherit;
+  font: 600 15px/22px "Microsoft YaHei", sans-serif;
+}
+
+.mind-map-input.mind-map-addition { position: absolute; width: 155px; }

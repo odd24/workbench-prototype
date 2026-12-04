@@ -7,7 +7,7 @@
     let selection = new Set();
     let loadVersion = 0;
     let bindCount = 0;
-    const kindName = kind => kind === 'project' ? '项目' : kind === 'document' ? '文档' : kind === 'concept-map' ? '概念图' : '记录';
+    const kindName = kind => kind === 'project' ? '项目' : kind === 'document' ? '文档' : kind === 'mind-map' ? '思维导图' : kind === 'concept-map' ? '概念图' : '记录';
 
     function updateSelection() {
       const eligible = items.filter(item => !item.protected);

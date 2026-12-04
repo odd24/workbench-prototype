@@ -1,0 +1,54 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const model = require('./js/features/mind-map-model');
+
+const node = (id, children = [], side) => ({id, text:id, children, side, collapsed:false});
+const tree = {
+  root_id:'root', layout:'balanced',
+  nodes:[node('root',['right','left','last']), node('right',['one','two'],'right'), node('left',['three','four'],'left'),
+    node('last',['five','six'],'right'), ...['one','two','three','four','five','six'].map(id => node(id))],
+};
+const geometry = graph => model.layout(graph, text => [...text].length * 15);
+const initial = geometry(tree);
+assert.equal(initial.boxes.size, 10);
+assert.equal(initial.links.length, 9);
+assert.ok(initial.boxes.get('left').x < initial.boxes.get('root').x);
+assert.equal(model.sideFor(model.byId(tree), tree.nodes[0]), 'left');
+
+tree.layout = 'right';
+assert.ok(geometry(tree).boxes.get('left').x > initial.boxes.get('root').x);
+tree.layout = 'balanced';
+assert.equal(geometry(tree).boxes.get('left').x, initial.boxes.get('left').x);
+tree.nodes[2].collapsed = true;
+assert.equal(geometry(tree).boxes.size, 8);
+assert.equal(geometry(tree).links.length, 7);
+assert.deepEqual(model.branch(model.byId(tree), 'left'), ['left','three','four']);
+
+const previous = structuredClone(tree);
+assert.equal(model.move(tree, 'right', 'one'), false);
+assert.equal(model.move(tree, 'root', 'last'), false);
+assert.deepEqual(tree, previous);
+assert.equal(model.move(tree, 'left', 'right', 'two'), true);
+assert.deepEqual(tree.nodes[1].children, ['one','left','two']);
+assert.deepEqual(model.branch(model.byId(tree), 'left'), ['left','three','four']);
+assert.equal(tree.nodes[2].side, undefined);
+assert.equal(tree.nodes[2].collapsed, true);
+assert.equal(model.move(tree, 'left', 'root', 'right', 'left'), true);
+assert.equal(tree.nodes[2].side, 'left');
+assert.deepEqual(tree.nodes[0].children, ['left','right','last']);
+
+tree.nodes.at(-1).text = '文件系统掉线现场'.repeat(36) + '尾字核验';
+const box = geometry(tree).boxes.get('six');
+assert.equal(box.lines.join(''), tree.nodes.at(-1).text);
+assert.ok(box.height > 100);
+
+const deep = {
+  root_id:'0', layout:'right',
+  nodes:Array.from({length:500}, (_, i) => node(String(i), i < 499 ? [String(i + 1)] : [], i === 1 ? 'right' : undefined)),
+};
+const depth = geometry(deep);
+assert.equal(depth.boxes.size, 500);
+assert.equal(depth.links.length, 499);
+assert.ok(depth.maxX > 70000);
+console.log('Mind-map model passed: topology, sides, layout, collapsed descendants, whole-branch moves, full wrapping, and 500-node depth.');

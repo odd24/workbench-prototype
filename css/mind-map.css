@@ -19,76 +19,156 @@
 .concept-map-card[data-tree] > details select { min-width: 0; max-width: 100%; }
 
 .mind-map-overlay {
+  --mind-paper: #fff;
+  --mind-link-width: 2;
+  --mind-text: #273346;
+  --mind-topic-ink: var(--mind-text);
+  --mind-toolbar-text: #415065;
+  --mind-hover: #f0f3fa;
+  --mind-selection: #526dcc;
+  --mind-root-fill: #273b68;
+  --mind-root-ink: #fff;
+  --mind-branch-0: #557acc;
+  --mind-branch-1: #bd7254;
+  --mind-branch-2: #428576;
+  --mind-branch-3: #9873af;
+  --mind-branch-4: #ad862f;
+  --mind-branch-5: #bb6482;
+  --mind-branch-fill-0: #e6edfc;
+  --mind-branch-fill-1: #fae9e0;
+  --mind-branch-fill-2: #e1f2eb;
+  --mind-branch-fill-3: #f0e8f6;
+  --mind-branch-fill-4: #f8efd5;
+  --mind-branch-fill-5: #f9e6ec;
   position: fixed;
   inset: 0;
   z-index: 40;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  background: var(--surface, #fff);
-  color: var(--text, #233046);
+  color: var(--mind-text);
+  background: var(--mind-paper);
+  font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
 }
-
-.mind-map-overlay[hidden] { display: none; }
-
+.dark .mind-map-overlay {
+  --mind-paper: #202630;
+  --mind-text: #edf1f7;
+  --mind-toolbar-text: #d7dfea;
+  --mind-hover: #323c4c;
+  --mind-selection: #9db4ff;
+  --mind-root-fill: #465e91;
+  --mind-branch-0: #91aff1;
+  --mind-branch-1: #e3a38b;
+  --mind-branch-2: #80c4af;
+  --mind-branch-3: #c1a0d3;
+  --mind-branch-4: #d4b570;
+  --mind-branch-5: #e29cb6;
+  --mind-branch-fill-0: #334464;
+  --mind-branch-fill-1: #554039;
+  --mind-branch-fill-2: #2f4943;
+  --mind-branch-fill-3: #493c52;
+  --mind-branch-fill-4: #4c4533;
+  --mind-branch-fill-5: #513c49;
+}
+.mind-map-overlay [hidden], .mind-map-overlay[hidden] { display: none !important; }
+html:has(.mind-map-overlay:not([hidden])),
+body:has(.mind-map-overlay:not([hidden])) { overflow: hidden; scrollbar-gutter: auto; }
 .mind-map-toolbar {
   position: relative;
-  z-index: 2;
-  display: flex;
-  flex-wrap: wrap;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  gap: 6px;
-  padding: 8px 12px;
+  gap: 16px;
+  min-height: 60px;
+  padding: 8px 18px;
   border-bottom: 1px solid var(--line);
+  background: var(--surface);
 }
-
-.mind-map-toolbar strong {
-  max-width: min(240px, 64vw);
-  overflow-wrap: anywhere;
+.mind-map-file, .mind-map-insert, .mind-map-commands, .mind-map-zoom {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
-
-.mind-map-toolbar [role="status"] {
-  flex: 1 1 105px;
-  font-size: .86rem;
+.mind-map-file { flex: 1 1 0; min-width: 0; }
+.mind-map-file > div { display: grid; min-width: 0; gap: 2px; }
+.mind-map-file [data-action="back"]::before { content: '‹'; font-size: 20px; line-height: 1; }
+.mind-map-file strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
 }
-
+.mind-map-toolbar [role="status"] { color: var(--muted); font-size: 12px; }
+.mind-map-commands { justify-content: flex-end; }
+.mind-map-insert {
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--mind-hover);
+}
+.mind-map-overlay button:not(.mind-map-label), .mind-map-overlay summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 4px 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--mind-toolbar-text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.35;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mind-map-overlay button:not(.mind-map-label):not(:disabled):hover, .mind-map-overlay summary:hover {
+  background: var(--mind-hover);
+  color: var(--mind-selection);
+}
+.mind-map-file [data-action="back"] { border-right-color: var(--line); border-radius: 0; margin-right: 5px; }
+.mind-map-insert [data-action] { font-weight: 600; }
+.mind-map-commands [data-action="layout"] { border-left-color: var(--line); border-radius: 0; }
+.mind-map-insert button:not(:disabled):hover { border-color: var(--line); }
+.mind-map-overlay button:disabled:not(.mind-map-label) { opacity: .45; cursor: default; }
+.mind-map-overlay :is(button, summary, textarea):focus-visible { outline: 2px solid var(--mind-selection); outline-offset: 2px; }
 .mind-map-toolbar details { position: relative; }
+.mind-map-overlay summary { list-style: none; }
+.mind-map-overlay summary::-webkit-details-marker { display: none; }
 .mind-map-toolbar details > div {
   position: absolute;
+  top: calc(100% + 6px);
   right: 0;
   display: grid;
-  min-width: max-content;
-  padding: 6px;
+  min-width: 148px;
+  padding: 5px;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface, #fff);
-}
-
-.mind-map-overlay button, .mind-map-overlay summary { cursor: pointer; }
-.mind-map-overlay button:disabled { cursor: default; opacity: .55; }
-.mind-map-overlay button:not(.mind-map-label) {
-  padding: 4px 7px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: 10px;
   background: var(--surface);
-  color: var(--text);
+  box-shadow: var(--shadow);
 }
-.mind-map-overlay button:not(:disabled):hover { background: var(--surface-2); }
-.mind-map-overlay :is(button, summary, textarea):focus-visible {
-  outline: 2px solid var(--accent, #3476ce);
-  outline-offset: 2px;
-}
-
+.mind-map-toolbar details > div > button { justify-content: flex-start; }
 .mind-map-canvas {
-  --mind-node: var(--surface, #fff);
   position: relative;
   overflow: hidden;
   touch-action: none;
-  background-color: var(--bg, #f2f6fc);
-  background-image: radial-gradient(var(--line) 1px, transparent 1px);
-  background-size: 21px 21px;
-  color: var(--text, #233046);
+  background: var(--mind-paper);
+  color: var(--mind-text);
 }
-
+.mind-map-zoom {
+  position: absolute;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  right: 16px;
+  z-index: 2;
+  padding: 3px 5px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 3px 14px #101a340d;
+}
+.mind-map-zoom button[data-action="fit"] { border-left-color: var(--line); border-radius: 0; }
+.mind-map-zoom [data-role] { font-size: 12px; font-variant-numeric: tabular-nums; }
 .mind-map-world, .mind-map-world svg {
   position: absolute;
   top: 0;
@@ -100,36 +180,31 @@
 }
 
 .mind-map-world svg { pointer-events: none; }
-.mind-map-world path { fill: none; stroke-width: 2; }
-
+.mind-map-world path { fill: none; stroke-width: var(--mind-link-width); stroke-linecap: round; }
 .mind-map-node {
   position: absolute;
   display: grid;
-  border-radius: 11px;
-  background: var(--mind-node);
+  border-radius: var(--node-radius);
 }
-
 .mind-map-label {
   display: block;
   width: 100%;
-  min-height: 100%;
-  overflow: visible;
-  padding: 9px 15px;
-  border: 1px solid var(--branch);
-  border-radius: inherit;
-  background: transparent;
-  color: inherit;
-  font: 600 15px/22px "Microsoft YaHei", sans-serif;
-  text-align: left;
+  height: 100%;
+  padding: var(--node-pad-y) var(--node-pad-x);
+  border: 0;
+  border-radius: var(--node-radius);
+  font: var(--node-font);
+  line-height: var(--node-line-height);
+  text-align: center;
   white-space: pre;
+  background: var(--branch-fill);
+  color: var(--node-ink, var(--mind-text));
 }
-
+.mind-map-node-root > .mind-map-label { background: var(--mind-root-fill); color: var(--mind-root-ink); }
+.mind-map-node-topic > .mind-map-label { background: transparent; text-align: left; box-shadow: inset 0 -2px var(--branch); }
 .mind-map-node.selected { z-index: 1; }
-.mind-map-node.selected .mind-map-label {
-  outline: 2px solid var(--branch);
-  outline-offset: 2px;
-}
-
+.mind-map-node.selected .mind-map-label { outline: 2px solid var(--mind-selection); outline-offset: 3px; }
+.mind-map-label:disabled { opacity: 1; }
 .mind-map-node.drop-child { outline: 4px dashed var(--branch); outline-offset: 4px; }
 .mind-map-node.drop-before::before, .mind-map-node.drop-after::after {
   position: absolute;
@@ -144,7 +219,26 @@
 .mind-map-node.drop-before::before { top: -8px; }
 .mind-map-node.drop-after::after { bottom: -8px; }
 
-.mind-map-fold { position: absolute; top: -18px; right: -12px; }
+.mind-map-overlay .mind-map-fold {
+  position: absolute;
+  top: -11px;
+  right: -11px;
+  z-index: 1;
+  min-width: 22px;
+  min-height: 22px;
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  font-size: 11px;
+}
+.mind-map-node:not(:hover):not(:focus-within):not(.selected) .mind-map-fold[aria-expanded="true"] { opacity: 0; }
+.mind-map-node-tools button:not(.mind-map-label), .mind-map-node-tools summary {
+  min-height: 27px;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+
 .mind-map-node-tools {
   position: absolute;
   top: calc(100% + 5px);
@@ -154,7 +248,7 @@
   width: max-content;
   gap: 4px;
   padding: 3px;
-  background: var(--mind-node);
+  background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 6px;
   white-space: nowrap;
@@ -169,14 +263,25 @@
 .mind-map-input {
   z-index: 3;
   width: max(155px, 100%);
-  max-height: 190px;
+  max-height: 65vh;
   resize: none;
+  overflow: auto;
+  scrollbar-width: thin;
   padding: 8px 13px;
   border: 2px solid var(--accent, #3476ce);
   border-radius: 10px;
-  background: var(--mind-node);
+  background: var(--surface);
   color: inherit;
-  font: 600 15px/22px "Microsoft YaHei", sans-serif;
+  font: var(--node-font, 500 15px/22px "Microsoft YaHei UI", sans-serif);
+  line-height: var(--node-line-height, 22px);
 }
 
+.mind-map-node-root > .mind-map-input {
+  min-width: 175px;
+  text-align: center;
+  background: var(--mind-root-fill);
+  color: var(--mind-root-ink);
+  border-color: var(--mind-selection);
+}
+.mind-map-node-root > .mind-map-input::placeholder { color: #e1e7fa; }
 .mind-map-input.mind-map-addition { position: absolute; width: 155px; }

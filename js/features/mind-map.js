@@ -3,6 +3,7 @@
   const model = global.Workbench.mindMapModel;
   const uuid = () => global.crypto.randomUUID();
   const colors = ['#3476ce', '#16816e', '#a35c20', '#8756c4', '#b84771', '#54762a'];
+  const fills = ['#e2edff', '#dbf2eb', '#f9ead9', '#eee6fa', '#fae5ee', '#eaf1da'];
   const svg = name => document.createElementNS('http://www.w3.org/2000/svg', name);
   const path = id => '/mind-maps/' + encodeURIComponent(id);
   const request = (method, value) => ({method, body:JSON.stringify(value)});
@@ -12,19 +13,31 @@
     root.classList.add('mind-map-overlay');
     root.innerHTML = `
       <header class="mind-map-toolbar">
-        <button data-action="back">返回图库</button>
-        <strong data-role="title"></strong><span data-role="status" role="status"></span>
-        <button data-action="retry" hidden>重试保存</button><button data-action="conflict" hidden>处理冲突</button>
-        <button data-action="undo">撤销</button><button data-action="redo">重做</button>
-        <button data-action="layout"></button>
-        <button data-action="zoom-out" aria-label="缩小">−</button><button data-action="fit">适应画布</button><button data-action="zoom-in" aria-label="放大">＋</button>
-        <details><summary>更多</summary><div>
-          <button data-action="history">历史</button><button data-action="png">导出 PNG</button>
-          <button data-action="png-small">缩小导出 PNG</button><button data-action="json">导出 JSON</button>
-        </div></details>
+        <div class="mind-map-file">
+          <button data-action="back" title="返回图库">返回图库</button>
+          <div><strong data-role="title"></strong><span data-role="status" role="status"></span></div>
+          <button data-action="retry" hidden>重试保存</button><button data-action="conflict" hidden>处理冲突</button>
+        </div>
+        <div class="mind-map-insert" role="group" aria-label="添加主题">
+          <button data-action="toolbar-child" title="添加子主题（Tab）" aria-keyshortcuts="Tab">＋ 子主题</button>
+          <button data-action="toolbar-sibling" title="添加同级主题（Enter）" aria-keyshortcuts="Enter">＋ 同级主题</button>
+        </div>
+        <div class="mind-map-commands" role="group" aria-label="画布操作">
+          <button data-action="undo" title="撤销（Ctrl/Cmd+Z）">撤销</button>
+          <button data-action="redo" title="重做（Ctrl/Cmd+Shift+Z）">重做</button>
+          <button data-action="layout" title="切换左右展开或向右展开"></button>
+          <details><summary>更多</summary><div>
+            <button data-action="history">历史</button><button data-action="png">导出 PNG</button>
+            <button data-action="png-small">缩小导出 PNG</button><button data-action="json">导出 JSON</button>
+          </div></details>
+        </div>
       </header>
       <div class="mind-map-canvas" tabindex="0" aria-label="思维导图画布">
         <div class="mind-map-world"><svg aria-hidden="true"></svg><div data-role="nodes"></div></div>
+        <div class="mind-map-zoom" role="group" aria-label="视图缩放">
+          <button data-action="zoom-out" title="缩小" aria-label="缩小">−</button><button data-role="zoom" data-action="actual-size" title="恢复实际大小（100%）并居中选中主题" aria-label="当前缩放比例 100%，恢复实际大小">100%</button><button data-action="zoom-in" title="放大" aria-label="放大">＋</button>
+          <button data-action="fit" title="适应画布">适应画布</button>
+        </div>
       </div>`;
     const role = name => root.querySelector(`[data-role="${name}"]`);
     const action = name => root.querySelector(`[data-action="${name}"]`);
@@ -33,7 +46,7 @@
     const connections = world.querySelector('svg');
     const nodesHost = role('nodes');
     const measure = document.createElement('canvas').getContext('2d');
-    measure.font = model.font;
+    let measuredFont;
     let state, selected, editor, geometry, drag, pan, preview;
     let openGeneration = 0;
     let commandFocus = true;
@@ -69,6 +82,11 @@
     function viewport() {
       const {x, y, zoom} = state.graph.viewport;
       world.style.transform = `translate(${x}px,${y}px) scale(${zoom})`;
+      const output = role('zoom'), percentage = `${Math.round(zoom * 100)}%`;
+      if (output.textContent !== percentage) {
+        output.textContent = percentage;
+        output.setAttribute('aria-label', `当前缩放比例 ${percentage}，恢复实际大小`);
+      }
       positionTools();
     }
 
@@ -81,12 +99,26 @@
       tools.classList.remove('above');
       tools.style.setProperty('--mind-tool-scale', 1 / zoom);
       tools.style.setProperty('--mind-tool-offset', '0px');
-      let bounds = tools.getBoundingClientRect();
-      if (bounds.bottom > available.bottom - 4) {
-        tools.classList.add('above');
-        bounds = tools.getBoundingClientRect();
-      }
+      const bounds = tools.getBoundingClientRect();
       const dx = Math.min(0, available.right - bounds.right - 4) + Math.max(0, available.left + 4 - bounds.left);
+      const selectedBox = geometry.boxes.get(selected);
+      const view = state.graph.viewport;
+      const originX = available.left + view.x, originY = available.top + view.y;
+      const score = top => {
+        const bottom = top + bounds.height;
+        let covered = Math.max(0, available.top + 4 - top, bottom - available.bottom + 4) * bounds.width;
+        for (const box of geometry.boxes.values()) {
+          if (box === selectedBox) continue;
+          const left = originX + box.x * zoom, y = originY + box.y * zoom;
+          const width = Math.min(left + box.width * zoom, bounds.right + dx) - Math.max(left, bounds.left + dx);
+          const height = Math.min(y + box.height * zoom, bottom) - Math.max(y, top);
+          if (width > 0 && height > 0) covered += width * height;
+        }
+        return covered;
+      };
+      if (selectedBox && score(originY + (selectedBox.y - 5) * zoom - bounds.height) < score(bounds.top)) {
+        tools.classList.add('above');
+      }
       tools.style.setProperty('--mind-tool-offset', `${dx / zoom}px`);
     }
 
@@ -96,6 +128,13 @@
       state.graph.viewport = {zoom, x:canvas.clientWidth / 2 - (minX + maxX) * zoom / 2, y:canvas.clientHeight / 2 - (minY + maxY) * zoom / 2};
       viewport();
       if (mark && state.graph.title && !preview) changed();
+    }
+
+    function actualSize() {
+      const box = geometry.boxes.get(selected) || geometry.boxes.get(state.graph.root_id);
+      state.graph.viewport = {zoom:1, x:canvas.clientWidth / 2 - box.x - box.width / 2, y:canvas.clientHeight / 2 - box.y - box.height / 2};
+      viewport();
+      if (state.graph.title) changed();
     }
 
     function reveal() {
@@ -116,6 +155,28 @@
       element.title = title;
       element.dataset.action = name;
       return element;
+    }
+
+    function styleNode(element, level, color = -1) {
+      const style = model.appearance[level];
+      element.classList.add(`mind-map-node-${level}`);
+      const variables = {
+        '--branch':`var(--mind-branch-${color}, ${colors[color] || '#273b68'})`,
+        '--branch-fill':`var(--mind-branch-fill-${color}, ${fills[color] || 'transparent'})`,
+        '--node-ink':level === 'root' ? 'var(--mind-root-ink, #fff)' : 'var(--mind-topic-ink, var(--mind-text, var(--text)))',
+        '--node-font':style.font,
+        '--node-line-height':`${style.lineHeight}px`,
+        '--node-pad-x':`${style.padX}px`,
+        '--node-pad-y':`${style.padY}px`,
+        '--node-radius':`${style.radius}px`,
+      };
+      for (const [name, value] of Object.entries(variables)) element.style.setProperty(name, value);
+    }
+
+    function updateInsertTools(graph) {
+      const canAdd = !preview && graph.nodes.length < 500;
+      action('toolbar-child').disabled = !canAdd;
+      action('toolbar-sibling').disabled = !canAdd || (editor?.id ?? selected) === graph.root_id;
     }
 
     function addControls(box, element, graph) {
@@ -150,7 +211,13 @@
     function render({anchor, focus = false} = {}) {
       const graph = preview || state.graph;
       const before = anchor && geometry?.boxes.get(anchor);
-      geometry = model.layout(graph, text => measure.measureText(text).width);
+      geometry = model.layout(graph, (text, font) => {
+        if (measuredFont !== font) {
+          measure.font = font;
+          measuredFont = font;
+        }
+        return measure.measureText(text).width;
+      });
       const after = anchor && geometry.boxes.get(anchor);
       if (before && after) {
         const view = state.graph.viewport;
@@ -160,7 +227,8 @@
       connections.replaceChildren(...geometry.links.map(link => {
         const line = svg('path'), middle = curve(link);
         line.setAttribute('d', `M${link.x1} ${link.y1} C${middle} ${link.y1},${middle} ${link.y2},${link.x2} ${link.y2}`);
-        line.setAttribute('stroke', colors[link.color]);
+        line.style.stroke = `var(--mind-branch-${link.color}, ${colors[link.color]})`;
+        line.style.strokeWidth = 'var(--mind-link-width, 2)';
         return line;
       }));
       const elements = [];
@@ -169,7 +237,8 @@
         node.className = 'mind-map-node';
         node.dataset.node = box.node.id;
         node.classList.toggle('selected', !preview && box.node.id === selected);
-        node.style.cssText = `left:${box.x}px;top:${box.y}px;width:${box.width}px;height:${box.height}px;--branch:${colors[box.color] || 'var(--accent, #3476ce)'}`;
+        node.style.cssText = `left:${box.x}px;top:${box.y}px;width:${box.width}px;height:${box.height}px`;
+        styleNode(node, box.level, box.color);
         if (editor?.id === box.node.id && !preview) node.append(editor.input);
         else {
           const label = button(box.lines.join('\n'), 'select', box.node.text);
@@ -190,6 +259,7 @@
       action('undo').disabled = !state.undo.length || Boolean(preview);
       action('redo').disabled = !state.redo.length || Boolean(preview);
       action('history').disabled = !graph.id || Boolean(preview);
+      updateInsertTools(graph);
       if (focus) focusSelected();
     }
 
@@ -278,22 +348,35 @@
     }
 
     function resizeInput(input) {
-      input.style.height = '';
-      input.style.height = Math.max(40, input.scrollHeight) + 'px';
+      const bounds = getComputedStyle(input);
+      const border = parseFloat(bounds.borderTopWidth) + parseFloat(bounds.borderBottomWidth);
+      const line = parseFloat(bounds.lineHeight) || 22;
+      input.style.height = '0px';
+      input.style.height = `${Math.max(30, line, input.scrollHeight + border)}px`;
     }
 
     function positionAddition(input, {parentId, after}) {
       const target = geometry.boxes.get(after || parentId);
       if (!target) return;
-      const left = target.side === 'left';
+      const graph = state.graph, nodes = model.byId(graph);
+      const level = parentId === graph.root_id ? 'branch' : 'topic';
+      const side = level === 'branch' ? graph.layout === 'right' ? 'right' : model.sideFor(nodes, nodes.get(graph.root_id)) : target.side;
+      const left = side === 'left';
+      const width = level === 'branch' ? 184 : 158;
+      const siblings = nodes.get(parentId).children;
+      const color = level === 'branch' ? (after ? siblings.indexOf(after) + 1 : siblings.length) % colors.length : target.color;
+      const onSameSide = after && side === target.side;
+      const anchor = onSameSide ? target : geometry.boxes.get(parentId);
       input.classList.add('mind-map-addition');
+      styleNode(input, level, color);
       const view = state.graph.viewport;
-      const x = after ? target.x : left ? target.x - 170 : target.x + target.width + 40;
-      const y = target.y + (after ? target.height + 12 : 0);
+      const x = onSameSide ? target.x : left ? anchor.x - width - 48 : anchor.x + anchor.width + 48;
+      const y = anchor.y + (onSameSide ? anchor.height + 12 : 0);
       input.style.left = x + 'px';
       input.style.top = y + 'px';
-      if (view.x + x * view.zoom < 0 || view.x + (x + 155) * view.zoom > canvas.clientWidth || view.y + (y + 40) * view.zoom > canvas.clientHeight) {
-        view.x = canvas.clientWidth / 2 - (x + 75) * view.zoom;
+      input.style.width = width + 'px';
+      if (view.x + x * view.zoom < 0 || view.x + (x + width) * view.zoom > canvas.clientWidth || view.y + (y + 40) * view.zoom > canvas.clientHeight) {
+        view.x = canvas.clientWidth / 2 - (x + width / 2) * view.zoom;
         view.y = canvas.clientHeight / 2 - (y + 20) * view.zoom;
         viewport();
       }
@@ -367,6 +450,7 @@
         addTools(geometry.boxes.get(id), element, state.graph);
       }
       focusSelected();
+      updateInsertTools(state.graph);
       if (revealNode) reveal();
       positionTools();
     }
@@ -659,30 +743,38 @@
       const ctx = bitmap.getContext('2d');
       if (!ctx) return status('无法分配 PNG 位图');
       const theme = getComputedStyle(canvas);
+      const token = (name, fallback) => theme.getPropertyValue(name).trim() || fallback;
       ctx.fillStyle = theme.backgroundColor;
       ctx.fillRect(0, 0, bitmap.width, bitmap.height);
       ctx.scale(scale, scale);
       ctx.translate(padding - minX, padding - minY);
-      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      ctx.lineWidth = Number(token('--mind-link-width', 2));
       for (const link of links) {
         const middle = curve(link);
-        ctx.strokeStyle = colors[link.color];
+        ctx.strokeStyle = token(`--mind-branch-${link.color}`, colors[link.color]);
         ctx.beginPath();
         ctx.moveTo(link.x1, link.y1);
         ctx.bezierCurveTo(middle, link.y1, middle, link.y2, link.x2, link.y2);
         ctx.stroke();
       }
-      ctx.font = model.font;
       ctx.textBaseline = 'middle';
       for (const box of boxes.values()) {
-        ctx.fillStyle = theme.getPropertyValue('--mind-node').trim() || '#fff';
-        ctx.strokeStyle = colors[box.color] || colors[0];
-        ctx.beginPath();
-        ctx.roundRect(box.x, box.y, box.width, box.height, 11);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = theme.color;
-        box.lines.forEach((line, index) => ctx.fillText(line, box.x + 16, box.y + 10 + (index + .5) * model.lineHeight));
+        const {x, y, width:nodeWidth, height:nodeHeight, level, color, style} = box;
+        if (level === 'topic') {
+          ctx.fillStyle = token(`--mind-branch-${color}`, colors[color]);
+          ctx.fillRect(x, y + nodeHeight - ctx.lineWidth, nodeWidth, ctx.lineWidth);
+        } else {
+          ctx.fillStyle = level === 'root' ? token('--mind-root-fill', '#273b68') : token(`--mind-branch-fill-${color}`, fills[color]);
+          ctx.beginPath();
+          ctx.roundRect(x, y, nodeWidth, nodeHeight, style.radius);
+          ctx.fill();
+        }
+        ctx.font = style.font;
+        ctx.textAlign = style.align;
+        ctx.fillStyle = level === 'root' ? token('--mind-root-ink', '#fff') : token('--mind-topic-ink', theme.color);
+        const textX = x + (style.align === 'center' ? nodeWidth / 2 : style.padX);
+        box.lines.forEach((line, index) => ctx.fillText(line, textX, y + style.padY + (index + .5) * style.lineHeight));
       }
       const s = state;
       bitmap.toBlob(blob => {
@@ -799,7 +891,7 @@
         return select(node);
       }
       if (name === 'fold') return fold(node);
-      if (name === 'child' || name === 'sibling') return add(name === 'child');
+      if (name === 'child' || name === 'sibling' || name === 'toolbar-child' || name === 'toolbar-sibling') return add(name.endsWith('child'));
       if (name === 'undo' || name === 'redo') return undo(name === 'redo');
       if (name === 'up' || name === 'down') return reorder(name === 'up' ? -1 : 1);
       if (name === 'parent') return chooseParent();
@@ -808,6 +900,7 @@
       if (name === 'history') return history();
       if (name === 'layout') return mutation(() => { state.graph.layout = state.graph.layout === 'balanced' ? 'right' : 'balanced'; });
       if (name === 'fit') return fit();
+      if (name === 'actual-size') return actualSize();
       if (name === 'zoom-out' || name === 'zoom-in') return zoom(name === 'zoom-in' ? 1.2 : 1 / 1.2);
       if (['png', 'png-small', 'json'].includes(name)) exportMap(name !== 'json', name === 'png-small');
     });
@@ -857,6 +950,7 @@
     }
 
     canvas.addEventListener('pointerdown', event => {
+      if (event.target.closest('.mind-map-zoom')) return;
       if (!state || event.button !== 0 || event.target.closest('button,textarea,details')) {
         const handle = event.target.closest('[data-action="drag"]');
         if (!handle || !state || preview || event.button !== 0) return;

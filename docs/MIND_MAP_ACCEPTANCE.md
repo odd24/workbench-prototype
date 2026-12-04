@@ -138,3 +138,9 @@ node test_mind_map_library_workflows.js
 第二次真人复现的本机匿名轨迹中，组合状态下的按键为 `key=Process / code=Space / keyCode=229`。以该键按下为起点，17 毫秒后收到 compositionend，87 毫秒后收到空格 keyup。1520 毫秒后才出现普通 Enter，随后焦点从中心输入框切到新输入框。这条轨迹确定了需要覆盖的顺序：空格结束组词后，用户期望第一次单独按 Enter 仍停在当前主题。
 
 最终复验（2026-12-04）：使用豆包输入「日志证据」，空格选词后分两次按 Enter。用户确认第一次留在中心，第二次才出现右侧输入框。本机诊断同步记录了第一次 Enter 后焦点编号保持 1，第二次后由 1 变为 2。A08 通过。自动回归 `node test_mind_map_editing.js` 覆盖同一事件顺序、等待 1.6 秒、按住重复、松开后第二次按键，以及继续输入或点按后的处理；`node test_mind_map_workflows.js` 核对十节点键盘路径和 500 节点保存重开。两项均通过。
+
+### 2026-12-04 · 画布和操作栏更新
+
+使用临时空库在真实 Edge 绘制十个主题的「产品发布计划」。顶部新增按钮可提交正在编辑的中心主题并接续录入；从图库重开后，三条一级分支的顺序与归属正确。演示专项核对中心、一级、子主题的字号分别为 24、18、15 像素，并验证桌面 1440 和窄屏 390 像素下的浅色与深色画布。在 390 像素宽的样图概览中，点击缩放百分比会恢复 100%，所选分支与画布中心偏差不超过 1 像素。下载的 PNG 包含屏外分支，JSON 与保存的树结构一致。修改范围为前端展示和操作入口，沿用原有存储格式及 API。
+
+`node test_mind_map_presentation.js` 可重跑上述流程；传入已有或新的临时输出目录可保存截图和 PNG。另通过 `test_mind_map_frontend.js`、`test_mind_map_workflows.js`、`test_mind_map_editing.js`、`test_mind_map_save_workflows.js`、`test_mind_map_library_workflows.js`、`test_concept_map_workflows.js` 与 `test_styles.js`。输入法部分重跑的是已采集的豆包事件序列。

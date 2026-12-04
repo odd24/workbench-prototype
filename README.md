@@ -52,6 +52,8 @@ python server.py
 
 ## 开发与维护
 
+思维导图首版处于规划阶段，默认从空白中心主题开始绘制。实施顺序见[思维导图方案](docs/MIND_MAP_PLAN.md)，操作样图、检查步骤与实测记录见[验收清单](docs/MIND_MAP_ACCEPTANCE.md)。
+
 在“设置 → AI Agent 接入”可开启/关闭接入、保存启动偏好、管理客户端授权，并通过“接入向导 → 检查并接入本机 Codex”预览、确认登记和自动检查连接，无需打开终端。同名冲突可改名或明确选择替换；写入前保留原配置备份。首次默认关闭；检查通过不代表当前聊天已加载工具。设计与阶段状态见 [实施与维护方案](docs/AGENT_SETTINGS_PLAN.md) 和 [台账](docs/AI_AGENT_PROGRESS.md)。
 
 高级手工接入仍可选择 CMD 或 PowerShell；检测到 Codex 后使用绝对路径生成命令，避免终端 PATH 差异。Windows 默认 CMD；通用 MCP 可复制程序与参数。

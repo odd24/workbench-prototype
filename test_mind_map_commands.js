@@ -1,0 +1,234 @@
+const assert = require('node:assert/strict');
+const childProcess = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {DevToolsClient, freePort, browserExecutable, waitForHttp, waitForPage, stopProcess} = require('./test_editor_workflows');
+
+async function main() {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-mind-map-commands-'));
+  const port = await freePort(), debugPort = await freePort();
+  const origin = 'http://127.0.0.1:' + port, debug = 'http://127.0.0.1:' + debugPort;
+  const server = childProcess.spawn(process.env.PYTHON || 'python',
+    ['server.py', '--data-dir', path.join(temporary, 'data'), '--port', String(port), '--disable-agent'],
+    {windowsHide:true, stdio:'ignore'});
+  let browser, client;
+  try {
+    await waitForHttp(origin + '/api/health');
+    browser = childProcess.spawn(browserExecutable(), ['--headless', '--disable-gpu', '--no-first-run', '--disable-background-networking',
+      '--remote-debugging-port=' + debugPort, '--user-data-dir=' + path.join(temporary, 'profile'), origin], {windowsHide:true, stdio:'ignore'});
+    await waitForHttp(debug + '/json/version', 30000);
+    const pages = await fetch(debug + '/json/list').then(response => response.json());
+    client = new DevToolsClient(pages.find(page => page.url.startsWith(origin)).webSocketDebuggerUrl);
+    await client.connect();
+    const rawCall = client.call.bind(client);
+    client.call = async (method, params) => {
+      let timer;
+      try {
+        return await Promise.race([rawCall(method, params), new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('CDP timeout: ' + method + ' ' + JSON.stringify(params))), 10000);
+        })]);
+      } finally { clearTimeout(timer); }
+    };
+    await client.call('Page.enable');
+    await client.call('Runtime.enable');
+    await client.call('Emulation.setDeviceMetricsOverride', {width:1440, height:900, deviceScaleFactor:1, mobile:false});
+    await waitForPage(client, 'apiAvailable');
+    const execute = expression => client.evaluate(expression);
+    const select = id => execute(`document.querySelector('[data-node="${id}"] .mind-map-label').click()`);
+    const menu = (id, command) => execute(`(() => {
+      const node = document.querySelector('[data-node="${id}"]');
+      node.querySelector('.mind-map-label').dispatchEvent(new MouseEvent('contextmenu', {bubbles:true}));
+      node.querySelector('details[open] [data-action="${command}"]').click();
+    })()`);
+    const key = async (name, vk, modifiers = 0) => {
+      for (const type of ['keyDown', 'keyUp']) await client.call('Input.dispatchKeyEvent',
+        {type, key:name, code:name.length === 1 ? 'Key' + name.toUpperCase() : name, windowsVirtualKeyCode:vk, modifiers,
+          ...(type === 'keyDown' && name === 'Enter' && modifiers === 8 ? {text:'\r'} : {})});
+    };
+    const type = value => client.call('Input.insertText', {text:value});
+    const finish = () => key('Enter', 13, 2);
+    const fixture = {
+      creation_key:'30000000000000000000000000000000', version:2, kind:'mind_map', title:'主题命令', category:'未分类',
+      root_id:'root', layout:'balanced', viewport:{x:0, y:0, zoom:1},
+      relationships:[{id:'inside', from:'branch', to:'leaf', label:'内部说明'},
+        {id:'outside', from:'leaf', to:'target', label:'外部说明'}],
+      nodes:[
+        {id:'root', text:'主题命令', children:['branch','target'], collapsed:false},
+        {id:'branch', text:'原分支', children:['leaf'], collapsed:false, side:'left',
+          style:{text_color:'#123456', fill_color:'#fedcba', font_size:20, shape:'pill', bold:true, italic:false}},
+        {id:'leaf', text:'中文节点', children:[], collapsed:false},
+        {id:'target', text:'粘贴目标', children:[], collapsed:false, side:'right'},
+      ],
+    };
+    const created = await fetch(origin + '/api/mind-maps', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(fixture)});
+    assert.equal(created.status, 201, await created.clone().text());
+    const {id} = await created.json();
+    const read = async () => {
+      assert.equal(await execute('mindMapFeature.flush()'), true);
+      return fetch(origin + '/api/mind-maps/' + id).then(response => response.json());
+    };
+    const load = () => execute(`mindMapFeature.open(${JSON.stringify(id)})`);
+    const find = (graph, id) => graph.nodes.find(node => node.id === id);
+    await execute("(async () => { await applicationFeature.start(); await setPage('concept_maps'); })()");
+    await load();
+    await select('branch');
+    await menu('branch', 'insert-parent');
+    assert.equal(await execute("document.activeElement.matches('.mind-map-addition')"), true);
+    await key('Escape', 27);
+    await key('Enter', 13, 8);
+    await type('前置主题');
+    await finish();
+    let graph = await read();
+    const before = graph.nodes.find(node => node.text === '前置主题');
+    assert.deepEqual(find(graph, 'root').children, [before.id, 'branch', 'target']);
+    assert.equal(before.side, 'left');
+
+    await select('branch');
+    await finish();
+    await type('插入上级');
+    await finish();
+    graph = await read();
+    const wrapper = graph.nodes.find(node => node.text === '插入上级');
+    assert.equal(wrapper.side, 'left');
+    assert.equal(find(graph, 'branch').side, undefined);
+    assert.deepEqual(wrapper.children, ['branch']);
+    await key('z', 90, 2);
+    assert.deepEqual(find(await read(), 'root').children, [before.id, 'branch', 'target']);
+    await key('z', 90, 10);
+    assert.deepEqual(find(await read(), wrapper.id).children, ['branch']);
+
+    await select('target');
+    await key('Insert', 45);
+    await type('连续');
+    await key('Enter', 13, 8);
+    await type('换行');
+    await finish();
+    graph = await read();
+    assert.equal(find(graph, find(graph, 'target').children[0]).text, '连续\n换行');
+
+    await select('branch');
+    await key('c', 67, 2);
+    await select('target');
+    await key('v', 86, 2);
+    graph = await read();
+    const clone = find(graph, find(graph, 'target').children.at(-1));
+    assert.notEqual(clone.id, 'branch');
+    assert.equal(clone.text, '原分支');
+    assert.deepEqual(clone.style, fixture.nodes[1].style);
+    assert.notEqual(clone.children[0], 'leaf');
+    assert.equal(find(graph, clone.children[0]).text, '中文节点');
+    const copiedLink = graph.relationships.find(link => link.from === clone.id);
+    assert.equal(copiedLink.to, clone.children[0]);
+    assert.equal(copiedLink.label, '内部说明');
+    assert.notEqual(copiedLink.id, 'inside');
+    assert.equal(graph.relationships.length, 3);
+
+    await select('branch');
+    await execute(`(() => {
+      const event = new ClipboardEvent('cut', {bubbles:true, cancelable:true});
+      Object.defineProperty(event, 'clipboardData', {value:{setData() { throw new Error('clipboard unavailable'); }}});
+      document.activeElement.dispatchEvent(event);
+    })()`);
+    assert.ok(find(await read(), 'branch'), 'a clipboard failure retains the original branch');
+    await key('x', 88, 2);
+    graph = await read();
+    assert.equal(find(graph, 'branch'), undefined);
+    assert.deepEqual(graph.relationships, [copiedLink]);
+    await select('target');
+    await key('v', 86, 2);
+    graph = await read();
+    assert.equal(find(graph, 'target').children.at(-1), 'branch');
+    assert.deepEqual(find(graph, 'branch').children, ['leaf']);
+    for (const link of fixture.relationships) assert.deepEqual(graph.relationships.find(item => item.id === link.id), link);
+    await load();
+    assert.equal(await execute("document.querySelector('[data-node=leaf] .mind-map-label').textContent"), '中文节点');
+
+    const pasteText = value => execute(`(() => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', ${JSON.stringify(value)});
+      document.activeElement.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData}));
+    })()`);
+    await select('target');
+    await pasteText('一号主题\r\n\t二级主题\r\n\t\t三级主题\r\n\r\n另一个主题');
+    graph = await read();
+    const added = find(graph, 'target').children.slice(-2).map(id => find(graph, id));
+    assert.deepEqual(added.map(node => node.text), ['一号主题', '另一个主题']);
+    assert.equal(find(graph, find(graph, added[0].children[0]).children[0]).text, '三级主题');
+    await key('z', 90, 2);
+    assert.ok(!(await read()).nodes.some(node => node.text === '一号主题'));
+    await select('target');
+    await pasteText('首行\n\t\t缺少上级');
+    assert.match(await execute("document.querySelector('#mindMapOverlay [data-role=status]').textContent"), /缩进/);
+    assert.ok(!(await read()).nodes.some(node => node.text === '首行'));
+
+    await menu('branch', 'toggle-boundary');
+    await menu('branch', 'edit-summary');
+    await waitForPage(client, "document.activeElement.id === 'appDialogInput'");
+    await type('复盘概要');
+    assert.equal(await execute("document.querySelector('#appDialogInput').value"), '复盘概要');
+    await execute("document.querySelector('#appDialogConfirm').click()");
+    await waitForPage(client, "document.querySelector('[data-summary=branch]')?.textContent === '复盘概要'");
+    graph = await read();
+    assert.equal(find(graph, 'branch').boundary, true);
+    assert.equal(find(graph, 'branch').summary, '复盘概要');
+    await execute("document.querySelector('#mindMapOverlay [data-action=undo]').click()");
+    assert.equal(find(await read(), 'branch').summary, undefined);
+    await execute("document.querySelector('#mindMapOverlay [data-action=redo]').click()");
+    assert.equal(find(await read(), 'branch').summary, '复盘概要');
+    await menu('branch', 'edit-summary');
+    await waitForPage(client, "document.activeElement.id === 'appDialogInput'");
+    await type('不应保存');
+    await execute("document.querySelector('#appDialog button[value=cancel]').click()");
+    assert.equal(find(await read(), 'branch').summary, '复盘概要');
+    const boundaryWidth = () => execute("Number(document.querySelector('[data-boundary=branch]').getAttribute('width'))");
+    const expandedWidth = await boundaryWidth();
+    await execute("document.querySelector('[data-node=branch] [data-action=fold]').click()");
+    assert.ok(await boundaryWidth() < expandedWidth);
+    await execute(`(() => {
+      const originalText = CanvasRenderingContext2D.prototype.fillText;
+      const originalBlob = HTMLCanvasElement.prototype.toBlob;
+      CanvasRenderingContext2D.prototype.fillText = function(value, ...args) {
+        if (value === '复盘概要') window.summaryPainted = true;
+        return originalText.call(this, value, ...args);
+      };
+      HTMLCanvasElement.prototype.toBlob = function(callback, ...args) {
+        return originalBlob.call(this, blob => { window.summaryPng = blob?.size; }, ...args);
+      };
+      document.querySelector('#mindMapOverlay [data-action=png]').click();
+    })()`);
+    await waitForPage(client, 'window.summaryPainted && window.summaryPng > 100');
+    await read();
+    await load();
+    assert.equal(await execute("document.querySelector('[data-summary=branch]')?.textContent"), '复盘概要');
+    await menu('branch', 'remove-summary');
+    await menu('branch', 'toggle-boundary');
+    assert.equal(find(await read(), 'branch').summary, undefined);
+    assert.equal(find(await read(), 'branch').boundary, undefined);
+
+    const full = Array.from({length:499}, (_, index) => ({
+      id:'node-' + index, text:'容量测试', children:[], collapsed:false, side:'right',
+    }));
+    const {relationships, ...baseFixture} = fixture;
+    const fullFixture = {...baseFixture, creation_key:'40000000000000000000000000000000', version:1,
+      nodes:[{...fixture.nodes[0], collapsed:true, children:full.map(node => node.id)}, ...full]};
+    const fullResponse = await fetch(origin + '/api/mind-maps', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(fullFixture)});
+    assert.equal(fullResponse.status, 201, await fullResponse.clone().text());
+    const fullId = (await fullResponse.json()).id;
+    await execute(`mindMapFeature.open(${JSON.stringify(fullId)})`);
+    await key('v', 86, 2);
+    assert.match(await execute("document.querySelector('#mindMapOverlay [data-role=status]').textContent"), /500/);
+    assert.equal((await fetch(origin + '/api/mind-maps/' + fullId).then(response => response.json())).nodes.length, 500);
+    console.log('Mind-map keyboard structure, clipboard, branch groups and PNG export passed.');
+  } finally {
+    client?.close();
+    await stopProcess(browser);
+    await stopProcess(server);
+    fs.rmSync(temporary, {recursive:true, force:true, maxRetries:10, retryDelay:100});
+  }
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

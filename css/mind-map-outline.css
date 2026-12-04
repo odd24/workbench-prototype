@@ -1,0 +1,33 @@
+/* MM: searchable outline for the mind map canvas. */
+.mind-map-outline {
+  position: absolute;
+  inset: 12px auto auto 12px;
+  z-index: 4;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: 8px;
+  width: min(288px, calc(100% - 24px));
+  max-height: calc(100% - 72px);
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 4px 20px #16253b22;
+  user-select: text;
+}
+.mind-map-outline header { display: flex; align-items: center; justify-content: space-between; }
+.mind-map-outline input { width: 100%; min-width: 0; }
+.mind-map-outline [role="list"] { overflow: auto; overscroll-behavior: contain; }
+.mind-map-outline [role="status"] { margin: 0; font-size: 13px; color: var(--muted); }
+.mind-map-outline [role="status"]:empty { display: none; }
+.mind-map-outline [role="list"] button[data-outline-id] {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  padding-inline-start: calc(8px + var(--depth) * 14px);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mind-map-outline button[aria-current="true"] { font-weight: 700; background: var(--mind-hover); }

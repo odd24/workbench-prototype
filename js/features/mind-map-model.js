@@ -1,6 +1,11 @@
 (function (global) {
   'use strict';
-  const family = '"Microsoft YaHei UI", "Microsoft YaHei", sans-serif';
+  const fonts = {
+    sans:'"Microsoft YaHei UI", "Microsoft YaHei", sans-serif',
+    serif:'Georgia, "SimSun", serif',
+    mono:'Consolas, "Microsoft YaHei UI", monospace',
+  };
+  const family = fonts.sans;
   const appearance = {
     root:{font:`700 24px ${family}`, lineHeight:34, padX:24, padY:13, minWidth:156, wrapWidth:300, radius:10, align:'center'},
     branch:{font:`650 18px ${family}`, lineHeight:27, padX:16, padY:8, minWidth:104, wrapWidth:260, radius:8, align:'center'},
@@ -9,6 +14,30 @@
   const copy = value => JSON.parse(JSON.stringify(value));
   const byId = graph => new Map(graph.nodes.map(node => [node.id, node]));
   const parents = graph => new Map(graph.nodes.flatMap(node => node.children.map(id => [id, node.id])));
+  const hexColor = value => /^#[0-9a-f]{6}$/i.test(value) ? value : '';
+  const themes = [
+    ['classic', '经典', ''],
+    ['ocean', '海蓝', '#176b90 #007ca2 #a94352 #3e63a3 #087e70 #725d9c #8e6615'],
+    ['forest', '森林', '#315f44 #457646 #98602f #3e7770 #6f781c #75598c #a14f50'],
+    ['ink', '墨灰', '#26313b #546776 #675d69 #526c63 #526477 #796047 #655b7c'],
+    ['sunset', '落日', '#8c3c53 #af4d4e #9e5b29 #854e96 #8d6627 #397675 #a44272'],
+  ].map(([id, label, colors]) => ({id, label, colors:colors ? colors.split(' ') : []}));
+
+  function nodeAppearance(graph, level, node) {
+    const base = appearance[level];
+    const match = /^(\d+) (\d+)px /.exec(base.font);
+    const overrides = node?.style || {};
+    const size = Number.isInteger(overrides.font_size) && overrides.font_size >= 12 && overrides.font_size <= 36
+      ? overrides.font_size : Number(match[2]);
+    const family = Object.hasOwn(fonts, graph.font) ? fonts[graph.font] : fonts.sans;
+    const weight = overrides.bold === true ? 700 : overrides.bold === false ? 400 : match[1];
+    const shape = overrides.shape || (level === 'topic' ? 'underline' : 'rounded');
+    return {...base, size, font:`${overrides.italic ? 'italic ' : ''}${weight} ${size}px ${family}`,
+      lineHeight:Math.round(size * base.lineHeight / Number(match[2])),
+      radius:shape === 'pill' ? 999 : shape === 'rounded' ? Math.max(base.radius, 8) : 0,
+      underline:shape === 'underline',
+      ink:hexColor(overrides.text_color), fill:hexColor(overrides.fill_color)};
+  }
 
   function branch(nodes, id) {
     const result = [], pending = [id];
@@ -30,6 +59,7 @@
     const nodes = byId(graph), parentById = parents(graph), target = nodes.get(parentId), parent = nodes.get(parentById.get(id));
     if (!target || !parent || branch(nodes, id).includes(parentId) || before === id || (before && !target.children.includes(before))) return false;
     const node = nodes.get(id);
+    delete node.floating;
     parent.children.splice(parent.children.indexOf(id), 1);
     if (parentId === graph.root_id) node.side = side || node.side || sideFor(nodes, target, id);
     else delete node.side;
@@ -44,7 +74,7 @@
     const nodes = byId(graph), root = nodes.get(graph.root_id), boxes = new Map(), links = [];
     const gap = 22, step = 64;
     function size(node, side, color, level) {
-      const style = appearance[level];
+      const style = nodeAppearance(graph, level, node);
       const lines = [];
       let line = '';
       for (const character of node.text || ' ') {
@@ -64,43 +94,64 @@
       boxes.set(node.id, box);
       return box;
     }
-    function height(group) {
+    const vertical = graph.layout === 'down';
+    function span(group) {
       return group.reduce((sum, item) => sum + item.total, 0) + gap * Math.max(0, group.length - 1);
     }
     function measureBranch(id, side, color, level) {
       const node = nodes.get(id), box = size(node, side, color, level);
       box.children = node.collapsed ? [] : node.children.map(child => measureBranch(child, side, color, 'topic'));
-      box.total = Math.max(box.height, height(box.children));
+      box.total = Math.max(vertical ? box.width : box.height, span(box.children));
       return box;
     }
     function connectionY(box) {
-      return box.y + (box.level === 'topic' ? box.height - 1 : box.height / 2);
+      return box.y + (box.style.underline ? box.height - 1 : box.height / 2);
     }
     function place(parent, group, center) {
-      let top = center - height(group) / 2;
+      let start = center - span(group) / 2;
       for (const box of group) {
-        const middle = top + box.total / 2;
-        const right = box.side === 'right';
-        box.x = right ? parent.x + parent.width + step : parent.x - step - box.width;
-        box.y = middle - box.height / 2;
-        const x1 = right ? parent.x + parent.width : parent.x;
-        const x2 = right ? box.x : box.x + box.width;
-        links.push({x1, y1:connectionY(parent), x2, y2:connectionY(box), color:box.color});
+        const middle = start + box.total / 2;
+        if (vertical) {
+          box.x = middle - box.width / 2;
+          box.y = parent.y + parent.height + step;
+          links.push({x1:parent.x + parent.width / 2, y1:parent.y + parent.height,
+            x2:middle, y2:box.y, vertical:true, color:box.color});
+        } else {
+          const right = box.side === 'right';
+          box.x = right ? parent.x + parent.width + step : parent.x - step - box.width;
+          box.y = middle - box.height / 2;
+          const x1 = right ? parent.x + parent.width : parent.x;
+          const x2 = right ? box.x : box.x + box.width;
+          links.push({x1, y1:connectionY(parent), x2, y2:connectionY(box), color:box.color});
+        }
         place(box, box.children, middle);
-        top += box.total + gap;
+        start += box.total + gap;
       }
     }
     const center = size(root, 'right', -1, 'root');
     center.x = -center.width / 2;
     center.y = -center.height / 2;
-    const branches = root.collapsed ? [] : root.children.map((id, i) => measureBranch(id, graph.layout === 'right' ? 'right' : nodes.get(id).side, i % 6, 'branch'));
-    place(center, branches.filter(box => box.side === 'left'), 0);
-    place(center, branches.filter(box => box.side === 'right'), 0);
+    const branches = [];
+    root.children.forEach((id, index) => {
+      const node = nodes.get(id);
+      if (root.collapsed && !node.floating) return;
+      const side = graph.layout === 'balanced' ? node.side : graph.layout;
+      const box = measureBranch(id, side, index % 6, 'branch');
+      if (node.floating) {
+        Object.assign(box, node.floating);
+        place(box, box.children, vertical ? box.x + box.width / 2 : box.y + box.height / 2);
+      } else branches.push(box);
+    });
+    if (vertical) place(center, branches, 0);
+    else {
+      place(center, branches.filter(box => box.side === 'left'), 0);
+      place(center, branches.filter(box => box.side === 'right'), 0);
+    }
     const visible = [...boxes.values()];
     return {boxes, links, minX:Math.min(...visible.map(b => b.x)), minY:Math.min(...visible.map(b => b.y)), maxX:Math.max(...visible.map(b => b.x + b.width)), maxY:Math.max(...visible.map(b => b.y + b.height))};
   }
 
-  const model = {copy, byId, parents, branch, sideFor, move, layout, appearance};
+  const model = {copy, byId, parents, branch, sideFor, move, layout, appearance, nodeAppearance, themes, fonts};
   global.Workbench ||= {};
   global.Workbench.mindMapModel = model;
   if (typeof module !== 'undefined') module.exports = model;

@@ -207,6 +207,7 @@ const mindMapFeature = window.Workbench.mindMap.create({
   root:$('#mindMapOverlay'), api, confirmDialog:appConfirm, promptDialog:appPrompt,
   spaceKey:() => window.workbenchDataDir || '',
   onClose:async detail => {
+    if (navigationFeature.readItemLink()?.kind === 'mind_map') navigationFeature.clearItemLink();
     $('#conceptMapLibrary').hidden = false;
     if (detail?.refresh) await conceptMapFeature.renderLibrary();
   },
@@ -5651,7 +5652,7 @@ document.addEventListener('change', async event => {
 
 async function openItemLink(link = navigationFeature.readItemLink()) {
   if (!link) return false;
-  if (link.invalid || !['issue', 'document', 'todo', 'info', 'project', 'concept_map', 'trash'].includes(link.kind) || link.kind === 'concept_map' && !/^CMAP-[0-9]+$/.test(link.itemId || '') || link.kind === 'trash' && !/^(?:record|document|concept-map|project)-agent-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}-[1-9][0-9]*$/.test(link.itemId || '')) {
+  if (link.invalid || !['issue', 'document', 'todo', 'info', 'project', 'concept_map', 'mind_map', 'trash'].includes(link.kind) || link.kind === 'concept_map' && !/^CMAP-[0-9]+$/.test(link.itemId || '') || link.kind === 'mind_map' && !/^MMAP-[a-f0-9]{32}$/.test(link.itemId || '') || link.kind === 'trash' && !/^(?:record|document|concept-map|project)-agent-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}-[1-9][0-9]*$/.test(link.itemId || '')) {
     navigationFeature.clearItemLink();
     notify('打开链接无效', '请检查条目类型和编号', true);
     return false;
@@ -5663,9 +5664,10 @@ async function openItemLink(link = navigationFeature.readItemLink()) {
       if (!requestRegistry.isCurrent(request)) return false;
       projects = updatedProjects;
     }
-    const resource = link.kind === 'concept_map' ? 'concept-maps' : link.kind === 'document' ? 'documents' : 'records';
+    const resource = {concept_map:'concept-maps', mind_map:'mind-maps', document:'documents'}[link.kind] || 'records';
     let item = link.kind === 'trash' ? {id:link.itemId, type:'trash'} : link.kind === 'project' ? {...projects.find(project => project.id === link.itemId), type:'project'} : await api(`/${resource}/${encodeURIComponent(link.itemId)}`);
     if (link.kind === 'concept_map') item = {...item, type:'concept_map'};
+    if (link.kind === 'mind_map') item = {...item, type:item.kind};
     if (!requestRegistry.isCurrent(request)) return false;
     if (!item || item.type !== link.kind || (link.kind === 'project' && !item.id)) throw new Error('链接类型与条目不符或目标不存在');
     if (recordConflict.current || hasUnsavedProjectEdit() || recordSession.saving || documentSession.saving) {
@@ -5688,6 +5690,13 @@ async function openItemLink(link = navigationFeature.readItemLink()) {
       if (await setPage('concept_maps', {preserveItemLink:true}) === false || !requestRegistry.isCurrent(request)) return false;
       await conceptMapFeature.open(item.id);
       return requestRegistry.isCurrent(request) && currentConceptMap?.id === item.id && currentPage === 'concept_maps';
+    }
+    if (link.kind === 'mind_map') {
+      if (item.id !== link.itemId) throw new Error('思维导图编号与链接不符');
+      if (await setPage('concept_maps', {preserveItemLink:true}) === false || !requestRegistry.isCurrent(request)) return false;
+      const opened = await mindMapFeature.open(item.id);
+      if (opened && requestRegistry.isCurrent(request)) $('#conceptMapLibrary').hidden = true;
+      return opened && requestRegistry.isCurrent(request);
     }
     if (link.kind === 'project') {
       if (!item.id) throw new Error('链接中的项目不存在');

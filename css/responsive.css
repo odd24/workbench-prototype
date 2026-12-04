@@ -58,6 +58,8 @@
   .mind-map-toolbar button:not(.mind-map-label), .mind-map-toolbar summary { min-height: 32px; padding-inline: 6px; font-size: 12px; }
   .mind-map-toolbar [role="status"] { margin-left: auto; }
   .mind-map-zoom { bottom: 8px; right: 8px; }
+  .mind-map-format { top: 8px; right: 8px; width: min(234px, calc(100% - 16px)); max-height: calc(100% - 64px); }
+  .mind-map-commands { flex-wrap: wrap; }
 
 .editor-toolbar-select>span{display:none}.editor-toolbar-select{padding:0 3px}.editor-toolbar-select select{max-width:86px;font-size:11px}
 .document-batch-bar{flex-wrap:wrap}.document-batch-bar>button{margin-left:auto}.document-format-toolbar{overflow-x:auto;flex-wrap:nowrap}.document-format-toolbar button,.document-format-toolbar label{flex:none}.document-visual-editor,.document-markdown-source{padding:20px 18px!important}.document-card-select span{display:none}

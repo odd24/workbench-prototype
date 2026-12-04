@@ -47,8 +47,9 @@
         if (params.getAll('item').length !== 1 || params.getAll('itemId').length !== 1 || [...params.keys()].some(key => !['item', 'itemId'].includes(key)) || !/^(?:record|document|concept-map|project)-agent-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}-[1-9][0-9]*$/.test(itemId || '')) return {invalid:true};
         return {kind, itemId};
       }
-      if (kind === 'concept_map') {
-        if (params.getAll('item').length !== 1 || params.getAll('itemId').length !== 1 || [...params.keys()].some(key => !['item', 'itemId'].includes(key)) || !/^CMAP-[0-9]+$/.test(itemId || '')) return {invalid:true};
+      if (kind === 'concept_map' || kind === 'mind_map') {
+        const pattern = kind === 'mind_map' ? /^MMAP-[a-f0-9]{32}$/ : /^CMAP-[0-9]+$/;
+        if (params.getAll('item').length !== 1 || params.getAll('itemId').length !== 1 || [...params.keys()].some(key => !['item', 'itemId'].includes(key)) || !pattern.test(itemId || '')) return {invalid:true};
         return {kind, itemId};
       }
       if (kind === 'project') {

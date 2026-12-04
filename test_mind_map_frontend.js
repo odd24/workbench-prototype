@@ -18,6 +18,16 @@ assert.equal(model.sideFor(model.byId(tree), tree.nodes[0]), 'left');
 
 tree.layout = 'right';
 assert.ok(geometry(tree).boxes.get('left').x > initial.boxes.get('root').x);
+tree.layout = 'left';
+assert.ok(geometry(tree).boxes.get('right').x < initial.boxes.get('root').x);
+tree.layout = 'down';
+const vertical = geometry(tree);
+assert.equal(vertical.links.length, 9);
+assert.ok(vertical.links.every(link => link.vertical && link.y2 > link.y1));
+const first = vertical.boxes.get('right');
+const second = vertical.boxes.get('left');
+assert.ok(first.x + first.width < second.x && first.y === second.y);
+assert.ok(vertical.boxes.get('two').y > first.y + first.height);
 tree.layout = 'balanced';
 assert.equal(geometry(tree).boxes.get('left').x, initial.boxes.get('left').x);
 tree.nodes[2].collapsed = true;

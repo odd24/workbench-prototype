@@ -68,6 +68,87 @@ class MindMapTests(unittest.TestCase):
         self.assertEqual(restored['nodes'], created['nodes'])
         self.assertEqual(len(self.repo.list_mind_map_history(map_id)), 2)
 
+    def test_format_and_layout_round_trip_with_v1_downgrade_protection(self):
+        original = self.repo.create_mind_map(candidate())
+        map_id = original['id']
+        path = f'/api/mind-maps/{map_id}'
+        formatted = copy.deepcopy(original) | {
+            'version': 2, 'layout': 'left', 'theme': 'forest', 'font': 'mono',
+            'palette': {'colors': ['#ABCDEF'] * 6, 'background': '#123ABC'},
+            'expected_revision': original['revision'],
+        }
+        formatted['nodes'][1]['style'] = {
+            'text_color': '#123ABC', 'fill_color': '#ABCDEF', 'font_size': 36,
+            'shape': 'pill', 'bold': True, 'italic': False,
+        }
+        formatted['nodes'][1]['floating'] = {'x': -1_000_000, 'y': 647.5}
+        formatted['nodes'][0]['boundary'] = True
+        formatted['nodes'][1]['summary'] = '  一级概要  '
+        formatted['nodes'][-1]['summary'] = '深层概要'
+        formatted['relationships'] = [
+            {'id': 'relation-a', 'from': 'a', 'to': 'b', 'label': '  关系  '},
+            {'id': 'relation-b', 'from': 'b', 'to': 'leaf', 'label': ''},
+        ]
+        saved = self.checked_request('PATCH', path, formatted, 200)
+        self.assertEqual(saved['palette']['background'], '#123abc')
+        self.assertEqual(saved['nodes'][1]['style'], {
+            'text_color': '#123abc', 'fill_color': '#abcdef', 'font_size': 36,
+            'shape': 'pill', 'bold': True, 'italic': False,
+        })
+        self.assertEqual(saved['nodes'][1]['floating'], {'x': -1_000_000, 'y': 647.5})
+        self.assertIs(saved['nodes'][0]['boundary'], True)
+        self.assertEqual(saved['nodes'][1]['summary'], '一级概要')
+        self.assertEqual(saved['nodes'][-1]['summary'], '深层概要')
+        self.assertEqual(saved['relationships'], [
+            {'id': 'relation-a', 'from': 'a', 'to': 'b', 'label': '关系'},
+            {'id': 'relation-b', 'from': 'b', 'to': 'leaf', 'label': ''},
+        ])
+        self.assertEqual(Repository(self.repo.root).get_mind_map(map_id), saved)
+        summary, = self.repo.list_mind_maps()
+        self.assertEqual((summary['node_count'], summary['edge_count']), (4, 4))
+        history, = self.repo.list_mind_map_history(map_id)
+        self.checked_request('PATCH', path, original | {'expected_revision': saved['revision']}, 409)
+        alternate = saved | {'layout': 'down', 'expected_revision': saved['revision']}
+        saved = self.checked_request('PATCH', path, alternate, 200)
+        self.assertEqual(saved['layout'], 'down')
+        formatted_snapshot = next(entry['version'] for entry in self.repo.list_mind_map_history(map_id)
+                                  if entry['revision'] == alternate['expected_revision'])
+        snapshot = self.repo.get_mind_map_history(map_id, formatted_snapshot)
+        self.assertIs(snapshot['nodes'][0]['boundary'], True)
+        self.assertEqual(snapshot['nodes'][-1]['summary'], '深层概要')
+        restored = self.checked_request('POST', path + '/history/' + history['version'] + '/restore',
+                                        {'expected_revision': saved['revision']}, 200)
+        self.assertEqual(restored['version'], 1)
+        self.assertNotIn('theme', restored)
+        self.assertNotIn('style', restored['nodes'][1])
+        self.assertNotIn('floating', restored['nodes'][1])
+        self.assertNotIn('relationships', restored)
+        self.assertNotIn('boundary', restored['nodes'][0])
+        self.assertNotIn('summary', restored['nodes'][1])
+
+    def test_invalid_relationships_are_rejected_without_writes(self):
+        made = self.repo.create_mind_map(candidate())
+        map_id = made['id']
+        path = f'/api/mind-maps/{map_id}'
+        relation = {'id': 'r', 'from': 'a', 'to': 'b', 'label': '关联'}
+        invalid = (
+            (1, [relation]),
+            (2, [relation] * 501),
+            (2, [relation | {'to': 'missing'}]),
+            (2, [relation | {'to': 'a'}]),
+            (2, [relation | {'label': '关联' * 61}]),
+            (2, [relation | {'label': 3}]),
+            (2, [relation, relation | {'to': 'leaf'}]),
+            (2, [relation, relation | {'id': 'r2', 'from': 'b', 'to': 'a'}]),
+        )
+        for version, relationships in invalid:
+            with self.subTest(version=version, relationships=len(relationships)):
+                self.checked_request('PATCH', path, made | {
+                    'version': version, 'relationships': relationships, 'expected_revision': made['revision'],
+                }, 400)
+                self.assertEqual(self.repo.get_mind_map(map_id), made)
+                self.assertEqual(self.repo.list_mind_map_history(map_id), [])
+
     def test_invalid_tree_and_versions_leave_files_untouched(self):
         made = self.repo.create_mind_map(candidate())
         path = f"/api/mind-maps/{made['id']}"
@@ -87,7 +168,28 @@ class MindMapTests(unittest.TestCase):
             lambda p: p['nodes'][0].update(text='🧭' * 121),
             lambda p: p['viewport'].update(zoom=0.19),
             lambda p: p['nodes'][1].update(side='down'),
-            lambda p: p.update(version=2),
+            lambda p: p.update(layout='left'),
+            lambda p: p.update(version=2, palette={'colors': [], 'background': '#ffffff'}),
+            lambda p: p.update(version=2, font='system'),
+            lambda p: p.update(version=2, theme='light'),
+            lambda p: p.update(version=2) or p['nodes'][1].update(style={'font_size': True}),
+            lambda p: p.update(version=2) or p['nodes'][1].update(style={'text_color': 'red'}),
+            lambda p: p.update(version=2) or p['nodes'][1].update(style={'shape': 'ellipse'}),
+            lambda p: p.update(version=2) or p['nodes'][1].update(style={'bold': 1}),
+            lambda p: p.update(version=2) or p['nodes'][1].update(style={'italic': 'false'}),
+            lambda p: p['nodes'][1].update(floating={'x': 0, 'y': 0}),
+            lambda p: p.update(version=2) or p['nodes'][0].update(floating={'x': 0, 'y': 0}),
+            lambda p: p.update(version=2) or p['nodes'][-1].update(floating={'x': 0, 'y': 0}),
+            lambda p: p.update(version=2) or p['nodes'][1].update(floating={'x': 1_000_001, 'y': 0}),
+            lambda p: p.update(version=2) or p['nodes'][1].update(floating={'x': True, 'y': 0}),
+            lambda p: p.update(version=2) or p['nodes'][1].update(floating={'x': '10', 'y': 0}),
+            lambda p: p['nodes'][1].update(boundary=True),
+            lambda p: p['nodes'][1].update(summary='旧版不支持'),
+            lambda p: p.update(version=2) or p['nodes'][1].update(boundary=False),
+            lambda p: p.update(version=2) or p['nodes'][1].update(boundary=1),
+            lambda p: p.update(version=2) or p['nodes'][1].update(summary='  '),
+            lambda p: p.update(version=2) or p['nodes'][1].update(summary='字' * 121),
+            lambda p: p.update(version=3),
         )
         for corrupt in variants:
             with self.subTest(corrupt=corrupt):
@@ -100,7 +202,7 @@ class MindMapTests(unittest.TestCase):
         valid['title'] = valid['nodes'][0]['text'] = '🧭' * 120
         accepted = self.checked_request('PATCH', path, valid, 200)
         history, = self.repo.list_mind_map_history(made['id'])
-        unknown = json.loads(before) | {'version': 2}
+        unknown = json.loads(before) | {'version': 3}
         snapshot = self.repo.history_dir / made['id'] / (history['version'] + '.json')
         snapshot.write_text(json.dumps(unknown), encoding='utf-8')
         self.checked_request('POST', path + '/history/' + history['version'] + '/restore',

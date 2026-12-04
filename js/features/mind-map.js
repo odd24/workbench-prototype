@@ -7,7 +7,10 @@
   const svg = name => document.createElementNS('http://www.w3.org/2000/svg', name);
   const path = id => '/mind-maps/' + encodeURIComponent(id);
   const request = (method, value) => ({method, body:JSON.stringify(value)});
-  const curve = link => (link.x1 + link.x2) / 2;
+  const layoutLabels = {balanced:'左右展开', right:'向右展开', left:'向左展开', down:'向下展开'};
+  const curve = ({x1, x2, y1, y2, vertical}) => vertical
+    ? [x1, (y1 + y2) / 2, x2, (y1 + y2) / 2]
+    : [(x1 + x2) / 2, y1, (x1 + x2) / 2, y2];
 
   function create({root, api, confirmDialog, promptDialog, onClose, onSaved, spaceKey = () => ''}) {
     root.classList.add('mind-map-overlay');
@@ -26,6 +29,9 @@
           <button data-action="undo" title="撤销（Ctrl/Cmd+Z）">撤销</button>
           <button data-action="redo" title="重做（Ctrl/Cmd+Shift+Z）">重做</button>
           <button data-action="layout" title="切换左右展开或向右展开"></button>
+          <button data-action="outline" aria-expanded="false">大纲</button>
+          <button data-action="relation" aria-pressed="false" title="将选中主题与另一个主题用联系线连接">联系</button>
+          <button data-action="format" aria-expanded="false" aria-controls="mind-map-format">格式</button>
           <details><summary>更多</summary><div>
             <button data-action="history">历史</button><button data-action="png">导出 PNG</button>
             <button data-action="png-small">缩小导出 PNG</button><button data-action="json">导出 JSON</button>
@@ -33,7 +39,41 @@
         </div>
       </header>
       <div class="mind-map-canvas" tabindex="0" aria-label="思维导图画布">
-        <div class="mind-map-world"><svg aria-hidden="true"></svg><div data-role="nodes"></div></div>
+        <div class="mind-map-world"><svg aria-label="主题连线"></svg><div data-role="nodes"></div></div>
+        <aside id="mind-map-format" class="mind-map-format" aria-label="格式" hidden>
+          <header><strong>格式</strong><button data-action="format-close" aria-label="关闭格式">×</button></header>
+          <div class="mind-map-format-tabs" role="group" aria-label="格式范围">
+            <button data-action="format-map" aria-pressed="true">全图</button>
+            <button data-action="format-node" aria-pressed="false">选中主题</button>
+          </div>
+          <fieldset data-role="map-format" aria-label="全图格式">
+            <div>主题</div>
+            <div class="mind-map-theme-options" role="group" aria-label="主题">
+              ${model.themes.map(({id, label, colors}) => `<button data-action="format-theme" data-theme="${id}" aria-pressed="false">
+                <span class="mind-map-theme-sample" aria-hidden="true">${[0, 1, 2, 3].map(index => `<i style="--swatch:${colors[index] || ['#273b68', '#557acc', '#bd7254', '#428576'][index]}"></i>`).join('')}</span>${label}</button>`).join('')}
+            </div>
+            <label>字体<select data-format="font"><option value="sans">无衬线</option><option value="serif">衬线</option><option value="mono">等宽</option></select></label>
+            <label>结构<select data-format="layout">${Object.entries(layoutLabels).map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}</select></label>
+            <details class="mind-map-custom-colors"><summary>自定义配色</summary>
+              <label>画布背景<input data-palette="background" type="color"></label>
+              ${colors.map((_, index) => `<label>分支色 ${index + 1}<input data-palette="${index}" type="color"></label>`).join('')}
+            </details>
+          </fieldset>
+          <fieldset data-role="node-format" aria-label="选中主题格式" hidden>
+            <p data-role="format-name"></p>
+            <label>文字颜色<input data-format="text_color" type="color"></label>
+            <label>填充颜色<input data-format="fill_color" type="color"></label>
+            <label>字号<select data-format="font_size"><option value="">跟随主题</option>${Array.from({length:25}, (_, i) => `<option value="${i + 12}">${i + 12} px</option>`).join('')}</select></label>
+            <label>形状<select data-format="shape"><option value="">跟随主题</option><option value="rounded">圆角矩形</option><option value="pill">胶囊形</option><option value="box">矩形</option><option value="underline">下划线</option></select></label>
+            <label>粗体<select data-format="bold"><option value="">跟随主题</option><option value="true">开启</option><option value="false">关闭</option></select></label>
+            <label>斜体<select data-format="italic"><option value="">跟随主题</option><option value="true">开启</option><option value="false">关闭</option></select></label>
+            <div class="mind-map-format-actions">
+              <button data-action="format-copy">复制样式</button>
+              <button data-action="format-paste">粘贴样式</button>
+            </div>
+            <button data-action="format-reset">重置主题格式</button>
+          </fieldset>
+        </aside>
         <div class="mind-map-zoom" role="group" aria-label="视图缩放">
           <button data-action="zoom-out" title="缩小" aria-label="缩小">−</button><button data-role="zoom" data-action="actual-size" title="恢复实际大小（100%）并居中选中主题" aria-label="当前缩放比例 100%，恢复实际大小">100%</button><button data-action="zoom-in" title="放大" aria-label="放大">＋</button>
           <button data-action="fit" title="适应画布">适应画布</button>
@@ -45,11 +85,16 @@
     const world = root.querySelector('.mind-map-world');
     const connections = world.querySelector('svg');
     const nodesHost = role('nodes');
+    const format = root.querySelector('.mind-map-format');
+    const outline = global.Workbench.mindMapOutline?.create(root, {navigate:navigateOutline});
     const measure = document.createElement('canvas').getContext('2d');
     let measuredFont;
     let state, selected, editor, geometry, drag, pan, preview;
     let openGeneration = 0;
     let commandFocus = true;
+    let formatScope = 'map';
+    let relationSource = null;
+    let copiedStyle;
     const status = value => { role('status').textContent = value; };
     const portability = graph => {
       const {revision, expected_revision, ...portable} = graph;
@@ -96,14 +141,33 @@
       if (!tools) return;
       const zoom = state.graph.viewport.zoom;
       const available = canvas.getBoundingClientRect();
-      tools.classList.remove('above');
+      tools.classList.remove('above', 'beside');
       tools.style.setProperty('--mind-tool-scale', 1 / zoom);
       tools.style.setProperty('--mind-tool-offset', '0px');
+      tools.style.removeProperty('--mind-tool-menu-height');
       const bounds = tools.getBoundingClientRect();
       const dx = Math.min(0, available.right - bounds.right - 4) + Math.max(0, available.left + 4 - bounds.left);
       const selectedBox = geometry.boxes.get(selected);
       const view = state.graph.viewport;
       const originX = available.left + view.x, originY = available.top + view.y;
+      const menuOpen = Boolean(tools.querySelector('details[open]'));
+      const topRoom = selectedBox ? originY + (selectedBox.y - 5) * zoom - available.top - 4 : 0;
+      const floor = menuOpen ? root.querySelector('.mind-map-zoom').getBoundingClientRect().top : available.bottom;
+      const bottomRoom = floor - bounds.top - 4;
+      const capMenu = room => tools.style.setProperty('--mind-tool-menu-height', `${Math.max(32, room - 6)}px`);
+      if (state.graph.layout === 'down' && selectedBox) {
+        const edge = format.hidden ? available.right : available.left + format.offsetLeft;
+        const right = originX + (selectedBox.x + selectedBox.width + 6) * zoom;
+        const left = originX + (selectedBox.x - 6) * zoom - bounds.width;
+        const sideX = right + bounds.width <= edge - 4 ? right : left >= available.left + 4 ? left : null;
+        const sideRoom = floor - originY - selectedBox.y * zoom - 4;
+        if (sideX !== null && (!menuOpen || sideRoom >= Math.min(bounds.height, Math.max(topRoom, bottomRoom)))) {
+          tools.classList.add('beside');
+          tools.style.setProperty('--mind-tool-offset', `${(sideX - bounds.left) / zoom}px`);
+          if (menuOpen) capMenu(sideRoom);
+          return;
+        }
+      }
       const score = top => {
         const bottom = top + bounds.height;
         let covered = Math.max(0, available.top + 4 - top, bottom - available.bottom + 4) * bounds.width;
@@ -116,16 +180,21 @@
         }
         return covered;
       };
-      if (selectedBox && score(originY + (selectedBox.y - 5) * zoom - bounds.height) < score(bounds.top)) {
+      const above = menuOpen && Math.min(topRoom, bottomRoom) < bounds.height
+        ? topRoom > bottomRoom
+        : selectedBox && score(originY + (selectedBox.y - 5) * zoom - bounds.height) < score(bounds.top);
+      if (above) {
         tools.classList.add('above');
       }
+      if (menuOpen) capMenu(above ? topRoom : bottomRoom);
       tools.style.setProperty('--mind-tool-offset', `${dx / zoom}px`);
     }
 
     function fit(mark = true) {
       const {minX, minY, maxX, maxY} = geometry;
-      const zoom = Math.max(.2, Math.min(1, (canvas.clientWidth - 90) / (maxX - minX), (canvas.clientHeight - 105) / (maxY - minY)));
-      state.graph.viewport = {zoom, x:canvas.clientWidth / 2 - (minX + maxX) * zoom / 2, y:canvas.clientHeight / 2 - (minY + maxY) * zoom / 2};
+      const width = !format.hidden && format.offsetLeft >= 360 ? format.offsetLeft : canvas.clientWidth;
+      const zoom = Math.max(.2, Math.min(1, (width - 90) / (maxX - minX), (canvas.clientHeight - 105) / (maxY - minY)));
+      state.graph.viewport = {zoom, x:width / 2 - (minX + maxX) * zoom / 2, y:canvas.clientHeight / 2 - (minY + maxY) * zoom / 2};
       viewport();
       if (mark && state.graph.title && !preview) changed();
     }
@@ -142,8 +211,10 @@
       if (!box) return;
       const view = state.graph.viewport;
       const x = view.x + (box.x + box.width / 2) * view.zoom, y = view.y + (box.y + box.height / 2) * view.zoom;
-      if (x >= 32 && x <= canvas.clientWidth - 32 && y >= 25 && y <= canvas.clientHeight - 38) return;
-      view.x += canvas.clientWidth / 2 - x;
+      const panelEdge = format.hidden ? canvas.clientWidth : format.offsetLeft;
+      const rightBound = panelEdge >= 100 ? panelEdge : canvas.clientWidth;
+      if (x >= 32 && x <= rightBound - 32 && y >= 25 && y <= canvas.clientHeight - 38) return;
+      view.x += rightBound / 2 - x;
       view.y += canvas.clientHeight / 2 - y;
       viewport();
     }
@@ -157,13 +228,14 @@
       return element;
     }
 
-    function styleNode(element, level, color = -1) {
-      const style = model.appearance[level];
+    function styleNode(element, level, color, style) {
       element.classList.add(`mind-map-node-${level}`);
+      element.classList.toggle('mind-map-node-underline', style.underline);
       const variables = {
-        '--branch':`var(--mind-branch-${color}, ${colors[color] || '#273b68'})`,
+        '--branch':color === -1 ? 'var(--mind-root-fill)' : `var(--mind-branch-${color}, ${colors[color]})`,
         '--branch-fill':`var(--mind-branch-fill-${color}, ${fills[color] || 'transparent'})`,
-        '--node-ink':level === 'root' ? 'var(--mind-root-ink, #fff)' : 'var(--mind-topic-ink, var(--mind-text, var(--text)))',
+        '--node-ink':style.ink || (level === 'root' && !style.underline ? 'var(--mind-root-ink, #fff)' : 'var(--mind-topic-ink, var(--mind-text, var(--text)))'),
+        '--node-fill':style.fill || (style.underline ? 'transparent' : level === 'root' ? 'var(--mind-root-fill)' : 'var(--branch-fill)'),
         '--node-font':style.font,
         '--node-line-height':`${style.lineHeight}px`,
         '--node-pad-x':`${style.padX}px`,
@@ -173,6 +245,69 @@
       for (const [name, value] of Object.entries(variables)) element.style.setProperty(name, value);
     }
 
+    function showFormat(open) {
+      format.hidden = !open;
+      action('format').setAttribute('aria-expanded', String(open));
+      if (open) {
+        updateFormat(preview || state.graph);
+        if (!preview) {
+          const view = state.graph.viewport;
+          const left = view.x + geometry.minX * view.zoom, right = view.x + geometry.maxX * view.zoom;
+          if (format.offsetLeft >= 360 && left >= 0 && right <= canvas.clientWidth && right > format.offsetLeft - 12) {
+            fit(false);
+          } else reveal();
+        }
+      }
+      positionTools();
+    }
+
+    function toHex(color, fallback) {
+      if (/^#[0-9a-f]{6}$/i.test(color)) return color;
+      if (typeof color !== 'string') return fallback;
+      const channels = color.match(/^rgb\((\d+), (\d+), (\d+)\)$/)?.slice(1);
+      return channels ? '#' + channels.map(value => Number(value).toString(16).padStart(2, '0')).join('') : fallback;
+    }
+
+    function currentPalette() {
+      const computed = getComputedStyle(canvas);
+      return {
+        background:toHex(computed.backgroundColor, '#ffffff'),
+        colors:colors.map((fallback, index) => toHex(computed.getPropertyValue(`--mind-branch-${index}`).trim(), fallback)),
+      };
+    }
+
+    function updateFormat(graph) {
+      if (format.hidden) return;
+      const graphScope = formatScope === 'map';
+      for (const scope of ['map', 'node']) {
+        action('format-' + scope).setAttribute('aria-pressed', String(formatScope === scope));
+      }
+      role('map-format').hidden = !graphScope;
+      role('node-format').hidden = graphScope;
+      role('map-format').disabled = Boolean(preview);
+      const activeTheme = model.themes.some(theme => theme.id === graph.theme) ? graph.theme : 'classic';
+      for (const item of format.querySelectorAll('[data-theme]')) item.setAttribute('aria-pressed', String(!graph.palette && item.dataset.theme === activeTheme));
+      format.querySelector('[data-format="font"]').value = graph.font || 'sans';
+      format.querySelector('[data-format="layout"]').value = graph.layout;
+      const palette = currentPalette();
+      for (const input of format.querySelectorAll('[data-palette]')) {
+        input.value = input.dataset.palette === 'background' ? palette.background : palette.colors[Number(input.dataset.palette)];
+      }
+      const box = geometry?.boxes.get(selected);
+      role('node-format').disabled = Boolean(preview) || !box;
+      role('format-name').textContent = box?.node.text || '新主题';
+      if (!box) return;
+      const computed = getComputedStyle(nodesHost.querySelector('.mind-map-node.selected .mind-map-label') || canvas);
+      format.querySelector('[data-format="text_color"]').value = box.style.ink || toHex(computed.color, '#273346');
+      format.querySelector('[data-format="fill_color"]').value = box.style.fill || toHex(computed.backgroundColor, toHex(getComputedStyle(canvas).backgroundColor, '#ffffff'));
+      format.querySelector('[data-format="font_size"]').value = box.node.style?.font_size || '';
+      for (const field of ['shape', 'bold', 'italic']) {
+        format.querySelector(`[data-format="${field}"]`).value = box.node.style?.[field] ?? '';
+      }
+      action('format-paste').disabled = !copiedStyle;
+      action('format-reset').disabled = !Object.keys(box.node.style || {}).length;
+    }
+
     function updateInsertTools(graph) {
       const canAdd = !preview && graph.nodes.length < 500;
       action('toolbar-child').disabled = !canAdd;
@@ -180,8 +315,10 @@
     }
 
     function addControls(box, element, graph) {
-      if (box.node.children.length) {
-        const count = box.node.collapsed ? model.branch(model.byId(graph), box.node.id).length - 1 : 0;
+      const nodes = box.node.id === graph.root_id || box.node.collapsed ? model.byId(graph) : null;
+      const children = box.node.id === graph.root_id ? box.node.children.filter(id => !nodes.get(id).floating) : box.node.children;
+      if (children.length) {
+        const count = box.node.collapsed ? children.reduce((sum, id) => sum + model.branch(nodes, id).length, 0) : 0;
         const text = box.node.collapsed ? `展开，含 ${count} 个隐藏主题` : '折叠分支';
         const fold = button(box.node.collapsed ? `＋${count}` : '−', 'fold', text);
         fold.className = 'mind-map-fold';
@@ -202,9 +339,14 @@
       more.append(summary, button('编辑主题', 'rename'), button('添加子主题', 'child'));
       if (box.node.id !== graph.root_id) {
         const handle = button('拖动', 'drag', '拖动整枝');
-        more.append(button('添加同级主题', 'sibling'), button('上移', 'up'), button('下移', 'down'), button('选择新父主题', 'parent'), button('删除分支', 'delete'));
+        more.append(button('添加同级主题', 'sibling'), button('在前面插入主题', 'insert-before', '在前面插入主题（Shift+Enter）'),
+          button('插入父主题', 'insert-parent', '插入父主题（Ctrl/Cmd+Enter）'), button('上移', 'up'), button('下移', 'down'),
+          button('选择新父主题', 'parent'), button('删除分支', 'delete'));
         controls.append(button('＋ 同级', 'sibling'), handle);
       }
+      more.append(button(box.node.boundary ? '移除分支外框' : '添加分支外框', 'toggle-boundary'),
+        button(box.node.summary ? '编辑概要' : '添加概要', 'edit-summary'));
+      if (box.node.summary) more.append(button('移除概要', 'remove-summary'));
       more.addEventListener('toggle', positionTools);
       controls.append(more);
       element.append(controls);
@@ -212,6 +354,38 @@
 
     function render({anchor, focus = false} = {}) {
       const graph = preview || state.graph;
+      canvas.dataset.layout = graph.layout;
+      const preset = model.themes.find(theme => theme.id === graph.theme)?.colors || [];
+      const palette = graph.palette?.colors || preset.slice(1);
+      canvas.style.removeProperty('--mind-root-fill');
+      canvas.style.removeProperty('--mind-paper');
+      canvas.style.removeProperty('--mind-text');
+      canvas.style.removeProperty('--mind-topic-ink');
+      if (preset.length) canvas.style.setProperty('--mind-root-fill', preset[0]);
+      if (graph.palette?.background) canvas.style.setProperty('--mind-paper', graph.palette.background);
+      const paper = toHex(getComputedStyle(canvas).backgroundColor, '#ffffff');
+      if (graph.palette?.background) {
+        const linear = paper.slice(1).match(/../g).map(value => {
+          const channel = parseInt(value, 16) / 255;
+          return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+        });
+        const luminance = linear[0] * .2126 + linear[1] * .7152 + linear[2] * .0722;
+        const ink = luminance > .18 ? '#181c24' : '#fff';
+        canvas.style.setProperty('--mind-text', ink);
+        canvas.style.setProperty('--mind-topic-ink', ink);
+      }
+      for (let index = 0; index < colors.length; index++) {
+        canvas.style.removeProperty(`--mind-branch-${index}`);
+        canvas.style.removeProperty(`--mind-branch-fill-${index}`);
+        const branchColor = toHex(palette[index], '');
+        if (!branchColor) continue;
+        canvas.style.setProperty(`--mind-branch-${index}`, branchColor);
+        const fill = branchColor.slice(1).match(/../g).map((channel, i) => {
+          const base = parseInt(paper.slice(i * 2 + 1, i * 2 + 3), 16);
+          return Math.round(base * .75 + parseInt(channel, 16) * .25).toString(16).padStart(2, '0');
+        }).join('');
+        canvas.style.setProperty(`--mind-branch-fill-${index}`, '#' + fill);
+      }
       const before = anchor && geometry?.boxes.get(anchor);
       geometry = model.layout(graph, (text, font) => {
         if (measuredFont !== font) {
@@ -220,19 +394,32 @@
         }
         return measure.measureText(text).width;
       });
+      const groupModule = global.Workbench.mindMapGroup;
+      geometry.groups = groupModule.layout(graph, geometry, (value, font) => {
+        measuredFont = measure.font = font;
+        return measure.measureText(value).width;
+      });
+      const groups = groupModule.elements(geometry.groups, getComputedStyle(canvas).color, paper);
       const after = anchor && geometry.boxes.get(anchor);
       if (before && after) {
         const view = state.graph.viewport;
         view.x += (before.x + before.width / 2 - after.x - after.width / 2) * view.zoom;
         view.y += (before.y + before.height / 2 - after.y - after.height / 2) * view.zoom;
       }
-      connections.replaceChildren(...geometry.links.map(link => {
-        const line = svg('path'), middle = curve(link);
-        line.setAttribute('d', `M${link.x1} ${link.y1} C${middle} ${link.y1},${middle} ${link.y2},${link.x2} ${link.y2}`);
+      connections.replaceChildren(...groups.boundaries, ...geometry.links.map(link => {
+        const line = svg('path');
+        line.setAttribute('d', `M${link.x1} ${link.y1} C${curve(link).join(' ')} ${link.x2} ${link.y2}`);
         line.style.stroke = `var(--mind-branch-${link.color}, ${colors[link.color]})`;
         line.style.strokeWidth = 'var(--mind-link-width, 2)';
         return line;
       }));
+      const relations = global.Workbench.mindMapRelations;
+      geometry.relations = relations.layout(graph, geometry, (value, font) => {
+        measuredFont = measure.font = font;
+        return measure.measureText(value).width;
+      });
+      connections.append(...geometry.relations.map(curve => relations.element(curve, !preview)), ...groups.summaries);
+      action('relation').disabled = Boolean(preview || graph.nodes.length < 2);
       const existing = new Map([...nodesHost.children].map(node => [node.dataset.node, node]));
       const elements = [];
       for (const box of geometry.boxes.values()) {
@@ -241,7 +428,7 @@
         node.dataset.node = box.node.id;
         node.classList.toggle('selected', !preview && box.node.id === selected);
         node.style.cssText = `left:${box.x}px;top:${box.y}px;width:${box.width}px;height:${box.height}px`;
-        styleNode(node, box.level, box.color);
+        styleNode(node, box.level, box.color, box.style);
         if (editor?.id === box.node.id && !preview) {
           if (node.firstElementChild !== editor.input) node.replaceChildren(editor.input);
         } else {
@@ -249,6 +436,9 @@
           const text = box.lines.join('\n');
           if (label.textContent !== text) label.textContent = text;
           label.title = `${box.node.text}\n双击或按空格编辑`;
+          const decoration = [box.node.boundary && '带分支外框', box.node.summary && '概要：' + box.node.summary].filter(Boolean).join('。');
+          if (decoration) label.setAttribute('aria-description', decoration);
+          else label.removeAttribute('aria-description');
           label.className = 'mind-map-label';
           label.tabIndex = !preview && box.node.id === selected ? 0 : -1;
           label.disabled = Boolean(preview);
@@ -272,12 +462,14 @@
       }
       viewport();
       role('title').textContent = graph.title || '新建思维导图';
-      action('layout').textContent = graph.layout === 'balanced' ? '左右展开' : '向右展开';
+      action('layout').textContent = layoutLabels[graph.layout];
       action('layout').disabled = !graph.title || Boolean(preview);
       action('undo').disabled = !state.undo.length || Boolean(preview);
       action('redo').disabled = !state.redo.length || Boolean(preview);
       action('history').disabled = !graph.id || Boolean(preview);
       updateInsertTools(graph);
+      updateFormat(graph);
+      outline?.update(graph, selected);
       if (focus) focusSelected();
     }
 
@@ -298,14 +490,14 @@
       if (!s.conflict && !s.restoring && s.graph.title) s.timer = setTimeout(save, s.graph.id ? 650 : 0);
     }
 
-    function mutation(update, next = selected, dropAnchor = null) {
+    function mutation(update, next = selected, dropAnchor = null, focus = true) {
       const previous = model.copy(state.graph);
       const selection = selected;
       if (update() === false || JSON.stringify(previous) === JSON.stringify(state.graph)) return;
       if (previous.title) state.undo.push({graph:previous, selected:selection});
       state.redo = [];
       selected = next;
-      render({anchor:dropAnchor || selection, focus:true});
+      render({anchor:dropAnchor || selection, focus});
       if (!dropAnchor) reveal();
       changed();
     }
@@ -317,8 +509,9 @@
       if (!entry?.graph.title) return;
       from.pop();
       to.push({graph:model.copy(state.graph), selected});
-      const {id, created, updated, revision, viewport:currentView} = state.graph;
-      state.graph = {...entry.graph, id, created, updated, revision, viewport:currentView};
+      const {id, created, updated, revision, version, viewport:currentView} = state.graph;
+      state.graph = {...entry.graph, id, created, updated, revision,
+        version:Math.max(version, entry.graph.version), viewport:currentView};
       selected = entry.selected;
       render({focus:true});
       reveal();
@@ -373,27 +566,35 @@
       input.style.height = `${Math.max(30, line, input.scrollHeight + border)}px`;
     }
 
-    function positionAddition(input, {parentId, after}) {
-      const target = geometry.boxes.get(after || parentId);
+    function positionAddition(input, {parentId, after, before, wrap, floating}) {
+      const relative = before || wrap;
+      const target = geometry.boxes.get(relative || after || parentId);
       if (!target) return;
       const graph = state.graph, nodes = model.byId(graph);
       const level = parentId === graph.root_id ? 'branch' : 'topic';
-      const side = level === 'branch' ? graph.layout === 'right' ? 'right' : model.sideFor(nodes, nodes.get(graph.root_id)) : target.side;
+      const side = level === 'branch' && !relative && graph.layout === 'balanced'
+        ? model.sideFor(nodes, nodes.get(graph.root_id)) : graph.layout === 'left' ? 'left' : target.side;
       const left = side === 'left';
       const width = level === 'branch' ? 184 : 158;
       const siblings = nodes.get(parentId).children;
-      const color = level === 'branch' ? (after ? siblings.indexOf(after) + 1 : siblings.length) % colors.length : target.color;
-      const onSameSide = after && side === target.side;
+      const color = level === 'branch' && !relative ? (after ? siblings.indexOf(after) + 1 : siblings.length) % colors.length : target.color;
+      const onSameSide = relative || after && side === target.side;
       const anchor = onSameSide ? target : geometry.boxes.get(parentId);
       input.classList.add('mind-map-addition');
-      styleNode(input, level, color);
+      styleNode(input, level, color, model.nodeAppearance(graph, level));
       const view = state.graph.viewport;
-      const x = onSameSide ? target.x : left ? anchor.x - width - 48 : anchor.x + anchor.width + 48;
-      const y = anchor.y + (onSameSide ? anchor.height + 12 : 0);
+      const down = graph.layout === 'down';
+      let x = onSameSide ? target.x : left ? anchor.x - width - 48 : anchor.x + anchor.width + 48;
+      let y = anchor.y + (relative ? -42 : onSameSide ? anchor.height + 12 : 0);
+      if (down) {
+        x = before ? target.x - width - 12 : after ? target.x + target.width + 12 : target.x + (target.width - width) / 2;
+        y = wrap ? target.y - 42 : before || after ? target.y : target.y + target.height + 30;
+      }
+      if (floating) ({x, y} = floating);
       input.style.left = x + 'px';
       input.style.top = y + 'px';
       input.style.width = width + 'px';
-      if (view.x + x * view.zoom < 0 || view.x + (x + width) * view.zoom > canvas.clientWidth || view.y + (y + 40) * view.zoom > canvas.clientHeight) {
+      if (view.x + x * view.zoom < 0 || view.x + (x + width) * view.zoom > canvas.clientWidth || view.y + y * view.zoom < 0 || view.y + (y + 40) * view.zoom > canvas.clientHeight) {
         view.x = canvas.clientWidth / 2 - (x + width / 2) * view.zoom;
         view.y = canvas.clientHeight / 2 - (y + 20) * view.zoom;
         viewport();
@@ -422,8 +623,20 @@
         if (add) {
           const parent = nodes.get(add.parentId);
           const node = {id, text, children:[], collapsed:false};
-          if (parent.id === graph.root_id) node.side = model.sideFor(nodes, parent);
-          parent.children.splice(add.after ? parent.children.indexOf(add.after) + 1 : parent.children.length, 0, id);
+          const relative = add.before || add.wrap;
+          if (parent.id === graph.root_id) node.side = relative ? nodes.get(relative).side : model.sideFor(nodes, parent);
+          const floating = add.floating || (add.wrap && nodes.get(add.wrap).floating);
+          if (floating && parent.id === graph.root_id) {
+            node.floating = floating;
+            graph.version = 2;
+          }
+          const index = relative ? parent.children.indexOf(relative) : add.after ? parent.children.indexOf(add.after) + 1 : parent.children.length;
+          if (add.wrap) {
+            node.children.push(add.wrap);
+            delete nodes.get(add.wrap).side;
+            delete nodes.get(add.wrap).floating;
+          }
+          parent.children.splice(index, add.wrap ? 1 : 0, id);
           parent.collapsed = false;
           graph.nodes.push(node);
         } else {
@@ -479,8 +692,30 @@
       }
       focusSelected();
       updateInsertTools(state.graph);
+      updateFormat(state.graph);
+      outline?.update(state.graph, selected);
       if (revealNode) reveal();
       positionTools();
+    }
+
+    function navigateOutline(id, edit = false) {
+      if (!state || !finishPointerEdit()) return false;
+      const graph = preview || state.graph;
+      const nodes = model.byId(graph), parents = model.parents(graph);
+      if (!nodes.has(id) || (preview && !geometry.boxes.has(id))) return false;
+      if (preview) {
+        const box = geometry.boxes.get(id), view = state.graph.viewport;
+        view.x = canvas.clientWidth / 2 - (box.x + box.width / 2) * view.zoom;
+        view.y = canvas.clientHeight / 2 - (box.y + box.height / 2) * view.zoom;
+        viewport();
+        return true;
+      }
+      if (!geometry.boxes.has(id)) mutation(() => {
+        for (let parent = parents.get(id); parent; parent = parents.get(parent)) nodes.get(parent).collapsed = false;
+      }, id);
+      select(id, true);
+      if (edit) startEdit(id);
+      return true;
     }
 
     function fold(id) {
@@ -504,6 +739,7 @@
       mutation(() => {
         parent.children.splice(index, 1);
         s.graph.nodes = s.graph.nodes.filter(node => !deleted.has(node.id));
+        if (s.graph.relationships) s.graph.relationships = s.graph.relationships.filter(rel => !deleted.has(rel.from) && !deleted.has(rel.to));
       }, next);
     }
 
@@ -516,6 +752,12 @@
       if (!parent) return;
       const index = parent.children.indexOf(selected);
       if (!parent.children[index + offset]) return;
+      if (model.byId(graph).get(selected).floating) {
+        return mutation(() => {
+          parent.children.splice(index, 1);
+          parent.children.splice(index + offset, 0, selected);
+        });
+      }
       relocate(selected, parent.id, parent.children[index + (offset < 0 ? -1 : 2)]);
     }
 
@@ -549,9 +791,13 @@
 
     function sameTree(left, right) {
       const fields = graph => JSON.stringify([
-        graph.title, graph.project_id, graph.category, graph.layout, graph.root_id,
+        graph.title, graph.project_id, graph.category, graph.layout, graph.root_id, graph.theme, graph.font || 'sans', graph.palette || null,
         graph.viewport.x, graph.viewport.y, graph.viewport.zoom,
-        graph.nodes.map(node => [node.id, node.text, node.children, node.collapsed, node.side]).sort((a, b) => a[0].localeCompare(b[0])),
+        graph.nodes.map(node => [node.id, node.text, node.children, node.collapsed, node.side, node.floating?.x, node.floating?.y,
+          node.boundary, node.summary,
+          ...['text_color', 'fill_color', 'font_size', 'shape', 'bold', 'italic'].map(field => node.style?.[field]),
+        ]).sort((a, b) => a[0].localeCompare(b[0])),
+        (graph.relationships || []).map(rel => [rel.id, rel.from, rel.to, rel.label]),
       ]);
       return fields(left) === fields(right);
     }
@@ -646,6 +892,8 @@
       if (!await flush()) return false;
       openGeneration += 1;
       endDrag();
+      outline?.close();
+      showFormat(false);
       state = null;
       editor = null;
       geometry = null;
@@ -692,6 +940,7 @@
           status('已读取磁盘版');
         } else {
           s.graph.revision = disk.revision;
+          s.graph.version = Math.max(s.graph.version, disk.version);
           if (s.seq === s.saved) s.seq += 1;
           if (commitEdit()) await save();
         }
@@ -777,34 +1026,38 @@
       ctx.fillRect(0, 0, bitmap.width, bitmap.height);
       ctx.scale(scale, scale);
       ctx.translate(padding - minX, padding - minY);
+      const groupModule = global.Workbench.mindMapGroup;
+      groupModule.paint(ctx, geometry.groups, theme.color, theme.backgroundColor, 'boundaries');
       ctx.lineCap = 'round';
       ctx.lineWidth = Number(token('--mind-link-width', 2));
       for (const link of links) {
-        const middle = curve(link);
         ctx.strokeStyle = token(`--mind-branch-${link.color}`, colors[link.color]);
         ctx.beginPath();
         ctx.moveTo(link.x1, link.y1);
-        ctx.bezierCurveTo(middle, link.y1, middle, link.y2, link.x2, link.y2);
+        ctx.bezierCurveTo(...curve(link), link.x2, link.y2);
         ctx.stroke();
       }
       ctx.textBaseline = 'middle';
+      global.Workbench.mindMapRelations.paint(ctx, geometry.relations, theme.color, theme.backgroundColor);
       for (const box of boxes.values()) {
         const {x, y, width:nodeWidth, height:nodeHeight, level, color, style} = box;
-        if (level === 'topic') {
-          ctx.fillStyle = token(`--mind-branch-${color}`, colors[color]);
-          ctx.fillRect(x, y + nodeHeight - ctx.lineWidth, nodeWidth, ctx.lineWidth);
-        } else {
-          ctx.fillStyle = level === 'root' ? token('--mind-root-fill', '#273b68') : token(`--mind-branch-fill-${color}`, fills[color]);
+        if (style.fill || !style.underline) {
+          ctx.fillStyle = style.fill || (level === 'root' ? token('--mind-root-fill', '#273b68') : token(`--mind-branch-fill-${color}`, fills[color]));
           ctx.beginPath();
           ctx.roundRect(x, y, nodeWidth, nodeHeight, style.radius);
           ctx.fill();
         }
+        if (style.underline) {
+          ctx.fillStyle = token(`--mind-branch-${color}`, token('--mind-root-fill', '#273b68'));
+          ctx.fillRect(x, y + nodeHeight - ctx.lineWidth, nodeWidth, ctx.lineWidth);
+        }
         ctx.font = style.font;
         ctx.textAlign = style.align;
-        ctx.fillStyle = level === 'root' ? token('--mind-root-ink', '#fff') : token('--mind-topic-ink', theme.color);
+        ctx.fillStyle = style.ink || (level === 'root' && !style.underline ? token('--mind-root-ink', '#fff') : theme.color);
         const textX = x + (style.align === 'center' ? nodeWidth / 2 : style.padX);
         box.lines.forEach((line, index) => ctx.fillText(line, textX, y + style.padY + (index + .5) * style.lineHeight));
       }
+      groupModule.paint(ctx, geometry.groups, theme.color, theme.backgroundColor, 'summaries');
       const s = state;
       bitmap.toBlob(blob => {
         if (state !== s) return;
@@ -823,14 +1076,227 @@
     }
 
     function themeEntryKey(event) {
-      if (event.code === 'Enter' || event.code === 'NumpadEnter' || event.code === 'Tab') return event.code;
-      if (event.key === 'Enter' || event.key === 'Tab') return event.key;
+      if (['Enter', 'NumpadEnter', 'Tab', 'Insert'].includes(event.code)) return event.code;
+      if (['Enter', 'Tab', 'Insert'].includes(event.key)) return event.key;
       return null;
     }
 
     function isCandidateDigit(event) {
       return /^[0-9]$/.test(event.key) || /^(Digit|Numpad)[0-9]$/.test(event.code);
     }
+
+    function insertRelative(mode) {
+      if (!commitEdit()) return;
+      const graph = state.graph;
+      const parentId = model.parents(graph).get(selected);
+      if (!parentId) return status('中心主题没有上级或同级主题');
+      if (graph.nodes.length >= 500) return status('每张思维导图最多 500 个主题');
+      startEdit(uuid(), {parentId, [mode]:selected});
+    }
+
+    const branchMime = 'application/x-workbench-mind-map-branch';
+    let cutBranch;
+
+    function validClipboardStyle(style) {
+      if (style === undefined) return true;
+      if (!style || typeof style !== 'object' || Array.isArray(style)) return false;
+      return Object.entries(style).every(([name, value]) => {
+        if (name === 'font_size') return Number.isInteger(value) && value >= 12 && value <= 36;
+        if (name === 'shape') return ['rounded', 'pill', 'box', 'underline'].includes(value);
+        if (name === 'bold' || name === 'italic') return typeof value === 'boolean';
+        return ['text_color', 'fill_color'].includes(name) && typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+      });
+    }
+
+    function topicsFromText(text) {
+      if (text.length > 2000000) throw new Error('剪贴板文字太长');
+      const topics = [], levels = [];
+      for (const line of text.split(/\r\n?|\n/)) {
+        const title = line.trim();
+        if (!title) continue;
+        const depth = line.match(/^\t*/)[0].length;
+        if (depth > levels.length) throw new Error('剪贴板文字的 Tab 缩进跳过了上级主题');
+        if (topics.length === 500) throw new Error('每张思维导图最多 500 个主题');
+        const parent = depth === 0 ? -1 : levels[depth - 1];
+        levels.splice(depth, levels.length - depth, topics.length);
+        topics.push({text:title, parent, collapsed:false});
+      }
+      return topics;
+    }
+
+    function branchClipboard(event) {
+      if (!state || preview || editor || !commandFocus || event.defaultPrevented || !event.clipboardData ||
+          event.target !== canvas && !event.target.matches('.mind-map-label')) return;
+      const graph = state.graph, nodes = model.byId(graph);
+      const node = nodes.get(selected), parents = model.parents(graph);
+      if (event.type === 'paste') {
+        let raw, text, items, relationships = [];
+        try {
+          raw = event.clipboardData.getData(branchMime);
+          if (!raw) text = event.clipboardData.getData('text/plain');
+        } catch { return status('无法读取分支剪贴板'); }
+        if (!raw && !text?.trim()) return;
+        event.preventDefault();
+        if (raw) {
+          try {
+            if (raw.length > 2000000) return status('剪贴板分支太大');
+            ({topics:items, relationships = []} = JSON.parse(raw));
+          } catch { return status('剪贴板中的分支格式无效'); }
+        } else {
+          try { items = topicsFromText(text); }
+          catch (error) { return status(error.message); }
+        }
+        if (!Array.isArray(items) || !items.length || items.length > 500 ||
+            !items.every((item, index) => item && typeof item.text === 'string' && item.text.trim() === item.text &&
+              item.text && [...item.text].length <= 500 && !/\p{Surrogate}/u.test(item.text) &&
+              typeof item.collapsed === 'boolean' && validClipboardStyle(item.style) &&
+              (item.boundary === undefined || item.boundary === true) &&
+              (item.summary === undefined || typeof item.summary === 'string' && item.summary && item.summary.trim() === item.summary &&
+                [...item.summary].length <= 120 && !/\p{Surrogate}/u.test(item.summary)) &&
+              Number.isInteger(item.parent) && (item.parent === -1 ? !raw || index === 0 : item.parent >= 0 && item.parent < index))) {
+          return status('剪贴板中的分支格式无效');
+        }
+        if (graph.nodes.length + items.length > 500) return status('每张思维导图最多 500 个主题');
+        if (!Array.isArray(relationships) || relationships.length > 500 ||
+            !relationships.every(link => link && Number.isInteger(link.from) && Number.isInteger(link.to) &&
+              link.from >= 0 && link.from < items.length && link.to >= 0 && link.to < items.length && link.from !== link.to &&
+              typeof link.label === 'string' && [...link.label].length <= 120 && !/\p{Surrogate}/u.test(link.label))) {
+          return status('剪贴板中的分支关系格式无效');
+        }
+        const linkPairs = relationships.map(({from, to}) => Math.min(from, to) + ':' + Math.max(from, to));
+        if (new Set(linkPairs).size !== relationships.length) return status('剪贴板中的分支关系重复');
+        const sameCutMap = cutBranch?.space === state.space && cutBranch.rootId === graph.root_id &&
+          (cutBranch.creationKey && cutBranch.creationKey === state.creationKey || cutBranch.mapId && cutBranch.mapId === graph.id);
+        const restoreIds = sameCutMap && cutBranch.raw === raw && cutBranch.ids.every(id => !nodes.has(id));
+        const ids = restoreIds ? cutBranch.ids : items.map(() => uuid());
+        const links = graph.relationships || [];
+        const existingLinkIds = new Set(links.map(link => link.id));
+        const finalNodeIds = new Set([...nodes.keys(), ...ids]);
+        const copiedLinks = restoreIds
+          ? cutBranch.links.filter(({id, from, to}) => !existingLinkIds.has(id) && finalNodeIds.has(from) && finalNodeIds.has(to))
+          : relationships.map(({from, to, label}) => ({id:uuid(), from:ids[from], to:ids[to], label}));
+        if (links.length + copiedLinks.length > 500) return status('每张思维导图最多 500 条关系');
+        const copies = items.map(({text, collapsed, style, boundary, summary}, index) => ({
+          id:ids[index], text, collapsed, children:[], ...(style === undefined ? {} : {style}),
+          ...(boundary ? {boundary} : {}), ...(summary ? {summary} : {}),
+        }));
+        const top = [];
+        for (let index = 0; index < copies.length; index += 1) {
+          const parent = items[index].parent;
+          if (parent === -1) top.push(copies[index]);
+          else copies[parent].children.push(ids[index]);
+        }
+        if (node.id === graph.root_id && restoreIds && cutBranch.floating) top[0].floating = cutBranch.floating;
+        mutation(() => {
+          for (const topic of top) {
+            if (node.id === graph.root_id) topic.side = model.sideFor(nodes, node);
+            node.children.push(topic.id);
+            nodes.set(topic.id, topic);
+          }
+          node.collapsed = false;
+          if (copies[0].floating || copies.some(item => item.style || item.boundary || item.summary) || copiedLinks.length) graph.version = 2;
+          if (copiedLinks.length) graph.relationships = links.concat(copiedLinks);
+          graph.nodes.push(...copies);
+        }, ids[0]);
+        if (restoreIds) cutBranch = null;
+        return;
+      }
+      const cutting = event.type === 'cut';
+      const parent = nodes.get(parents.get(selected));
+      if (cutting && !parent) return status('中心主题不能剪切');
+      const ids = model.branch(nodes, selected);
+      const indexes = new Map(ids.map((id, index) => [id, index]));
+      const levels = [];
+      const topics = ids.map((id, index) => {
+        const {text, collapsed, style, boundary, summary} = nodes.get(id);
+        const parent = indexes.get(parents.get(id)) ?? -1;
+        levels[index] = parent === -1 ? 0 : levels[parent] + 1;
+        return {text, collapsed, parent, style, boundary, summary};
+      });
+      const links = graph.relationships || [];
+      const internal = links.filter(({from, to}) => indexes.has(from) && indexes.has(to))
+        .map(({from, to, label}) => ({from:indexes.get(from), to:indexes.get(to), label}));
+      const raw = JSON.stringify({topics, relationships:internal, token:uuid()});
+      try {
+        event.clipboardData.setData(branchMime, raw);
+        event.clipboardData.setData('text/plain', topics.map(({text}, index) =>
+          text.split('\n').map(line => '\t'.repeat(levels[index]) + line).join('\n')).join('\n'));
+        if (event.clipboardData.getData(branchMime) !== raw) return status('分支未写入剪贴板');
+      } catch { return status('分支未写入剪贴板'); }
+      event.preventDefault();
+      if (!cutting) {
+        cutBranch = null;
+        return;
+      }
+      const removedLinks = links.filter(({from, to}) => indexes.has(from) || indexes.has(to));
+      cutBranch = {
+        raw, ids, space:state.space, mapId:graph.id, rootId:graph.root_id, creationKey:state.creationKey,
+        floating:node.floating, links:removedLinks,
+      };
+      const index = parent.children.indexOf(selected);
+      const next = parent.children[index + 1] || parent.children[index - 1] || parent.id;
+      mutation(() => {
+        parent.children.splice(index, 1);
+        graph.nodes = graph.nodes.filter(item => !indexes.has(item.id));
+        if (removedLinks.length) graph.relationships = links.filter(({from, to}) => !indexes.has(from) && !indexes.has(to));
+      }, next);
+    }
+
+    for (const name of ['copy', 'cut', 'paste']) root.addEventListener(name, branchClipboard);
+
+    function setRelationSource(id) {
+      relationSource = id;
+      action('relation').setAttribute('aria-pressed', String(Boolean(id)));
+    }
+
+    async function editGroup(id, command) {
+      const s = state, seq = s.seq, node = model.byId(s.graph).get(id);
+      if (preview || !node) return;
+      let summary;
+      if (command === 'edit-summary') {
+        const value = await promptDialog({title:node.summary ? '编辑概要' : '添加概要', message:node.text,
+          input:{label:'概要文字', value:node.summary || '', required:true}});
+        if (state !== s || seq !== s.seq || preview || value == null || value === false) return;
+        summary = value.trim();
+        if (!summary || [...summary].length > 120 || /\p{Surrogate}/u.test(summary)) return status('概要文字须为 1–120 个字符');
+      }
+      mutation(() => {
+        if (command === 'toggle-boundary') {
+          if (node.boundary) delete node.boundary;
+          else node.boundary = true;
+        } else if (command === 'remove-summary') delete node.summary;
+        else node.summary = summary;
+        if (node.boundary || node.summary) s.graph.version = 2;
+      }, id);
+    }
+
+    async function editRelation(event, remove = false) {
+      const group = event.target.closest('[data-relation]');
+      if (!group || !state || preview) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!finishPointerEdit()) return;
+      const s = state, seq = s.seq;
+      const relation = s.graph.relationships?.find(item => item.id === group.dataset.relation);
+      if (!relation) return;
+      const nodes = model.byId(s.graph);
+      const endpoints = nodes.get(relation.from).text + ' ↔ ' + nodes.get(relation.to).text;
+      const value = remove
+        ? await confirmDialog({title:'删除联系线？', message:endpoints, danger:true})
+        : await promptDialog({title:'编辑联系线', message:endpoints, input:{label:'说明', value:relation.label, required:false}});
+      if (state !== s || seq !== s.seq || value == null || value === false) return;
+      if (!remove && [...value.trim()].length > 120) return status('联系说明最多 120 个字符');
+      mutation(() => {
+        if (remove) s.graph.relationships = s.graph.relationships.filter(item => item.id !== relation.id);
+        else relation.label = value.trim();
+      });
+    }
+
+    connections.addEventListener('click', event => editRelation(event));
+    connections.addEventListener('contextmenu', event => editRelation(event, true));
+    connections.addEventListener('keydown', event => {
+      if (['Enter', ' ', 'Delete'].includes(event.key)) editRelation(event, event.key === 'Delete');
+    });
 
     function keyboard(event) {
       if (!state || preview || event.defaultPrevented) return;
@@ -868,11 +1334,11 @@
           event.preventDefault();
           return;
         }
-        if (key === 'Tab' && !event.shiftKey || key === 'Enter' || key === 'Escape') {
+        if (key === 'Tab' && !event.shiftKey || key === 'Insert' && !mod && !event.shiftKey && !event.altKey || key === 'Enter' || key === 'Escape') {
           event.preventDefault();
           if (key === 'Escape') cancelEdit();
           else if (key === 'Enter' && mod) commitEdit();
-          else add(key === 'Tab');
+          else add(key === 'Tab' || key === 'Insert');
         }
         return;
       }
@@ -885,6 +1351,10 @@
         return;
       }
       if (event.shiftKey && key === 'Tab') return;
+      if (relationSource && key === 'Enter' && !mod && !event.shiftKey) {
+        event.preventDefault();
+        return nodesHost.querySelector('.mind-map-node.selected .mind-map-label')?.click();
+      }
       if (event.altKey && !mod && (key === 'ArrowUp' || key === 'ArrowDown')) {
         event.preventDefault();
         reorder(key === 'ArrowUp' ? -1 : 1);
@@ -895,28 +1365,77 @@
         undo(event.shiftKey || key.toLowerCase() === 'y');
         return;
       }
-      if (mod || !['Tab', 'Enter', 'Delete', 'F2', ' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) return;
+      if (key === 'Enter' && !event.altKey && (mod && !event.shiftKey || !mod && event.shiftKey)) {
+        event.preventDefault();
+        return insertRelative(mod ? 'wrap' : 'before');
+      }
+      if (mod || !['Tab', 'Insert', 'Enter', 'Delete', 'F2', ' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) return;
+      if (key === 'Insert' && (event.shiftKey || event.altKey)) return;
       event.preventDefault();
-      if (key === 'Tab' || key === 'Enter') return add(key === 'Tab');
+      if (key === 'Tab' || key === 'Insert' || key === 'Enter') return add(key !== 'Enter');
       if (key === 'F2' || key === ' ') return startEdit(selected);
       if (key === 'Delete') return remove();
       const graph = state.graph, nodes = model.byId(graph);
       const node = nodes.get(selected), parentId = model.parents(graph).get(selected);
       const siblings = nodes.get(parentId)?.children || [];
-      if (key === 'ArrowRight') {
+      const down = graph.layout === 'down';
+      if (key === (down ? 'ArrowDown' : 'ArrowRight')) {
         if (node.children.length) {
           if (node.collapsed) fold(node.id);
           select(node.children[0], true);
         }
         return;
       }
-      const destination = key === 'ArrowLeft' ? parentId : siblings[siblings.indexOf(selected) + (key === 'ArrowDown' ? 1 : -1)];
+      const destination = key === (down ? 'ArrowUp' : 'ArrowLeft') ? parentId
+        : siblings[siblings.indexOf(selected) + (key === (down ? 'ArrowRight' : 'ArrowDown') ? 1 : -1)];
       if (destination) select(destination, true);
     }
 
+    format.addEventListener('change', event => {
+      if (!state || preview || !finishPointerEdit()) return;
+      const {format:field, palette:color} = event.target.dataset;
+      const {value} = event.target;
+      if (!field && color === undefined) return;
+      mutation(() => {
+        if (field !== 'layout' || value === 'left' || value === 'down') state.graph.version = 2;
+        if (color !== undefined) {
+          const palette = currentPalette();
+          if (color === 'background') palette.background = value;
+          else palette.colors[Number(color)] = value;
+          state.graph.palette = palette;
+        } else if (field === 'font' || field === 'layout') state.graph[field] = value;
+        else if (field) {
+          const node = model.byId(state.graph).get(selected);
+          node.style ||= {};
+          if (!value) delete node.style[field];
+          else if (field === 'font_size') node.style[field] = Number(value);
+          else if (field === 'bold' || field === 'italic') node.style[field] = value === 'true';
+          else node.style[field] = value;
+        }
+      }, selected, null, false);
+    });
+
     root.addEventListener('click', event => {
-      if (!state || preview) return;
+      if (!state) return;
       const name = event.target.closest('[data-action]')?.dataset.action;
+      if (name === 'format-close') {
+        showFormat(false);
+        action('format').focus({preventScroll:true});
+        return;
+      }
+      if (name === 'outline' && finishPointerEdit()) {
+        showFormat(false);
+        return outline?.toggle();
+      }
+      if (name === 'format' && finishPointerEdit()) {
+        outline?.close();
+        return showFormat(format.hidden);
+      }
+      if (name === 'format-map' || name === 'format-node') {
+        formatScope = name.slice(7);
+        return updateFormat(preview || state.graph);
+      }
+      if (preview || (format.contains(event.target) && !['format-theme', 'format-reset', 'format-copy', 'format-paste'].includes(name))) return;
       const node = event.target.closest('[data-node]')?.dataset.node;
       if (editor && event.target === editor.input) return;
       const menu = nodesHost.querySelector('.mind-map-node-tools details[open]');
@@ -924,12 +1443,54 @@
       if (name === 'back') return back();
       if (name === 'conflict') return resolve();
       if (!finishPointerEdit()) return;
+      const toolbarMenu = event.target.closest('.mind-map-toolbar details[open]');
+      if (name && toolbarMenu) toolbarMenu.open = false;
+      if (name === 'format-theme') return mutation(() => {
+        state.graph.version = 2;
+        state.graph.theme = event.target.closest('[data-theme]').dataset.theme;
+        delete state.graph.palette;
+      }, selected, null, false);
+      if (name === 'format-reset') return mutation(() => {
+        delete model.byId(state.graph).get(selected).style;
+      }, selected, null, false);
+      if (name === 'format-copy') {
+        copiedStyle = {...model.byId(state.graph).get(selected).style};
+        updateFormat(state.graph);
+        status('已复制主题样式');
+        return;
+      }
+      if (name === 'format-paste' && copiedStyle) return mutation(() => {
+        const node = model.byId(state.graph).get(selected);
+        if (Object.keys(copiedStyle).length) {
+          state.graph.version = 2;
+          node.style = {...copiedStyle};
+        } else delete node.style;
+      }, selected, null, false);
+      if (name === 'relation') {
+        setRelationSource(relationSource ? null : selected);
+        if (relationSource) focusSelected();
+        return status(relationSource ? '点击另一个主题建立联系，Esc 取消' : '已取消添加联系');
+      }
+      if (name === 'select' && relationSource) {
+        const from = relationSource;
+        setRelationSource(null);
+        const existing = state.graph.relationships || [];
+        if (from === node || existing.some(rel => [rel.from, rel.to].includes(from) && [rel.from, rel.to].includes(node))) return status('请选择两个尚未建立联系的不同主题');
+        if (existing.length >= 500) return status('每张导图最多 500 条联系线');
+        return mutation(() => {
+          state.graph.version = 2;
+          state.graph.relationships = [...existing, {id:uuid(), from, to:node, label:''}];
+        }, node);
+      }
+      if (relationSource) setRelationSource(null);
       if (name === 'select') {
         if (node === selected && commandFocus) return;
         return select(node);
       }
       if (name === 'fold') return fold(node);
       if (name === 'rename') return startEdit(node);
+      if (name === 'insert-before' || name === 'insert-parent') return insertRelative(name === 'insert-before' ? 'before' : 'wrap');
+      if (['toggle-boundary', 'edit-summary', 'remove-summary'].includes(name)) return editGroup(node, name);
       if (name === 'child' || name === 'sibling' || name === 'toolbar-child' || name === 'toolbar-sibling') return add(name.endsWith('child'));
       if (name === 'undo' || name === 'redo') return undo(name === 'redo');
       if (name === 'up' || name === 'down') return reorder(name === 'up' ? -1 : 1);
@@ -944,9 +1505,22 @@
       if (['png', 'png-small', 'json'].includes(name)) exportMap(name !== 'json', name === 'png-small');
     });
 
+    function canvasPoint(clientX, clientY) {
+      const bounds = canvas.getBoundingClientRect();
+      const view = state.graph.viewport;
+      return {x:(clientX - bounds.left - view.x) / view.zoom, y:(clientY - bounds.top - view.y) / view.zoom};
+    }
+
     canvas.addEventListener('dblclick', event => {
       const id = event.target.closest('.mind-map-label')?.closest('[data-node]')?.dataset.node;
-      if (id && !preview && finishPointerEdit()) startEdit(id);
+      if (!state || preview) return;
+      if (id && finishPointerEdit()) return startEdit(id);
+      if (event.target !== canvas || !finishPointerEdit()) return;
+      if (state.graph.nodes.length >= 500) return status('每张导图最多 500 个主题');
+      const point = canvasPoint(event.clientX, event.clientY);
+      if (Math.max(Math.abs(point.x), Math.abs(point.y)) <= 1000000) {
+        startEdit(uuid(), {parentId:state.graph.root_id, floating:point});
+      }
     });
     canvas.addEventListener('contextmenu', event => {
       const id = event.target.closest('.mind-map-label')?.closest('[data-node]')?.dataset.node;
@@ -960,6 +1534,18 @@
       positionTools();
     });
     root.addEventListener('keydown', event => {
+      if (relationSource && event.key === 'Escape') {
+        event.preventDefault();
+        setRelationSource(null);
+        status('已取消添加联系');
+        return;
+      }
+      if (event.key === 'Escape' && !format.hidden && format.contains(event.target)) {
+        event.preventDefault();
+        showFormat(false);
+        action('format').focus({preventScroll:true});
+        return;
+      }
       if (drag && event.key === 'Escape') {
         event.preventDefault();
         endDrag();
@@ -995,7 +1581,7 @@
       endDrag();
     });
     canvas.addEventListener('wheel', event => {
-      if (!state || event.target === editor?.input) return;
+      if (!state || event.target === editor?.input || event.target.closest('.mind-map-format, .mind-map-node-tools details[open]')) return;
       event.preventDefault();
       const rect = canvas.getBoundingClientRect();
       zoom(event.deltaY > 0 ? .9 : 1.1, event.clientX - rect.left, event.clientY - rect.top);
@@ -1010,7 +1596,7 @@
     }
 
     canvas.addEventListener('pointerdown', event => {
-      if (!state || event.button !== 0 || drag || pan || event.target.closest('.mind-map-zoom')) return;
+      if (!state || event.button !== 0 || drag || pan || event.target.closest('.mind-map-zoom, .mind-map-format, [data-relation]')) return;
       const grip = event.target.closest('.mind-map-label, [data-action="drag"]');
       const id = grip?.closest('[data-node]')?.dataset.node;
       if (id && !preview && id !== state.graph.root_id) {
@@ -1056,16 +1642,26 @@
       drag.element?.classList.remove('drop-child', 'drop-before', 'drop-after');
       drag.element = null;
       drag.target = null;
+      drag.floating = null;
+      if (document.elementFromPoint(event.clientX, event.clientY) === canvas &&
+          (drag.nodes.get(drag.id).floating || event.altKey)) {
+        const box = geometry.boxes.get(drag.id), zoom = state.graph.viewport.zoom;
+        const x = box.x + (event.clientX - drag.initialX) / zoom;
+        const y = box.y + (event.clientY - drag.initialY) / zoom;
+        if (Math.max(Math.abs(x), Math.abs(y)) <= 1000000) drag.floating = {x, y};
+        return;
+      }
       const element = document.elementsFromPoint(event.clientX, event.clientY)
         .find(candidate => candidate.matches('.mind-map-label'))?.closest('.mind-map-node');
       if (!element || !nodesHost.contains(element)) return;
       const target = element.dataset.node, graph = state.graph, nodes = drag.nodes;
       if (drag.excluded.has(target)) return;
       const bounds = element.getBoundingClientRect();
-      const portion = (event.clientY - bounds.top) / bounds.height;
+      const vertical = graph.layout === 'down';
+      const portion = vertical ? (event.clientX - bounds.left) / bounds.width : (event.clientY - bounds.top) / bounds.height;
       const parentId = drag.parents.get(target);
       let cue = 'drop-child';
-      if (parentId && (portion < .23 || portion > .77)) {
+      if (parentId && !nodes.get(target).floating && (portion < .23 || portion > .77)) {
         const siblings = nodes.get(parentId).children.filter(id => id !== drag.id);
         const before = siblings[siblings.indexOf(target) + (portion > .77 ? 1 : 0)];
         const side = parentId === graph.root_id && graph.layout === 'balanced' ? nodes.get(target).side : undefined;
@@ -1081,9 +1677,16 @@
 
     global.addEventListener('pointerup', event => {
       if (drag?.pointer === event.pointerId) {
-        const {id, target} = drag;
+        const {id, target, floating} = drag;
         endDrag();
-        if (target) relocate(id, target.parentId, target.before, target.side, target.anchor);
+        if (floating) {
+          mutation(() => {
+            const graph = state.graph, node = model.byId(graph).get(id);
+            if (!node.floating && !model.move(graph, id, graph.root_id)) return false;
+            graph.version = 2;
+            node.floating = floating;
+          }, id, state.graph.root_id);
+        } else if (target) relocate(id, target.parentId, target.before, target.side, target.anchor);
       }
     });
 
@@ -1118,6 +1721,12 @@
     new ResizeObserver(positionTools).observe(canvas);
 
     function show(graph, creationKey) {
+      setRelationSource(null);
+      outline?.close();
+      showFormat(false);
+      root.querySelector('.mind-map-toolbar details').open = false;
+      formatScope = 'map';
+      copiedStyle = undefined;
       state = {graph, creationKey, space:spaceKey(), undo:[], redo:[], seq:0, saved:0};
       selected = graph.root_id;
       commandFocus = true;

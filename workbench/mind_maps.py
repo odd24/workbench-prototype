@@ -18,6 +18,11 @@ from .write_coordinator import RevisionConflict, content_revision
 MAP_ID = r'MMAP-[a-f0-9]{32}'
 NODE_ID = r'[A-Za-z0-9_-]{1,128}'
 HISTORY_ID = r'[0-9]{8}-[0-9]{6}-[0-9]{6}-[a-f0-9]{8}'
+HEX_COLOR = r'#[0-9a-fA-F]{6}'
+THEMES = ('classic', 'ocean', 'forest', 'ink', 'sunset')
+FONTS = ('sans', 'serif', 'mono')
+NODE_SHAPES = ('rounded', 'pill', 'box', 'underline')
+NODE_STYLE_FIELDS = {'text_color', 'fill_color', 'font_size', 'shape', 'bold', 'italic'}
 
 
 def _matches(pattern, value):
@@ -31,21 +36,61 @@ def _checked_path(path):
 def _check_version(item):
     if not isinstance(item, dict) or item.get('kind') != 'mind_map':
         raise ValueError('思维导图数据类型无效')
-    if type(item.get('version')) is not int or item['version'] != 1:
+    if type(item.get('version')) is not int or item['version'] not in (1, 2):
         raise ValueError('思维导图版本尚不支持，请保留原文件')
 
 
-def _text(value, limit):
+def _text(value, limit, *, minimum=1):
     if not isinstance(value, str):
         raise ValueError('主题文字格式无效')
     value = value.strip()
-    if not 1 <= len(value) <= limit or any('\ud800' <= char <= '\udfff' for char in value):
-        raise ValueError(f'主题文字须为 1–{limit} 个 Unicode 字符')
+    if not minimum <= len(value) <= limit or any('\ud800' <= char <= '\udfff' for char in value):
+        raise ValueError(f'文字须为 {minimum}–{limit} 个 Unicode 字符')
     return value
+
+
+def _relationships(item, by_id):
+    raw = item['relationships']
+    if item['version'] != 2 or not isinstance(raw, list) or len(raw) > 500:
+        raise ValueError('思维导图关系线需要新版文件，且不能超过 500 条')
+    result, ids, pairs = [], set(), set()
+    for relation in raw:
+        if not isinstance(relation, dict) or set(relation) != {'id', 'from', 'to', 'label'}:
+            raise ValueError('思维导图关系线格式无效')
+        key, start, end = relation['id'], relation['from'], relation['to']
+        if not _matches(NODE_ID, key) or key in ids:
+            raise ValueError('思维导图关系线标识无效或重复')
+        if not all(_matches(NODE_ID, node) and node in by_id for node in (start, end)) or start == end:
+            raise ValueError('思维导图关系线须连接两个不同的已有节点')
+        pair = frozenset((start, end))
+        if pair in pairs:
+            raise ValueError('思维导图同一节点对只能有一条关系线')
+        ids.add(key)
+        pairs.add(pair)
+        result.append({'id': key, 'from': start, 'to': end, 'label': _text(relation['label'], 120, minimum=0)})
+    return result
 
 
 def _normalize(item):
     _check_version(item)
+    version = item['version']
+    formatting = {}
+    if version == 1 and {'theme', 'font', 'palette'}.intersection(item):
+        raise ValueError('思维导图格式需要新版文件')
+    if version == 2:
+        for field, choices in (('theme', THEMES), ('font', FONTS)):
+            if field in item:
+                if item[field] not in choices:
+                    raise ValueError('思维导图主题或字体无效')
+                formatting[field] = item[field]
+        palette = item.get('palette')
+        if palette is not None:
+            if (not isinstance(palette, dict) or set(palette) != {'colors', 'background'}
+                    or not isinstance(palette['colors'], list) or len(palette['colors']) != 6
+                    or not all(_matches(HEX_COLOR, color) for color in [*palette['colors'], palette['background']])):
+                raise ValueError('思维导图自定义配色无效')
+            formatting['palette'] = {'colors': [color.lower() for color in palette['colors']],
+                                     'background': palette['background'].lower()}
     nodes = item.get('nodes')
     root_id = item.get('root_id')
     if not _matches(NODE_ID, root_id) or not isinstance(nodes, list) or not 1 <= len(nodes) <= 500:
@@ -70,6 +115,41 @@ def _normalize(item):
                       'children': children, 'collapsed': collapsed}
         if 'side' in node:
             normalized['side'] = node['side']
+        if 'boundary' in node:
+            if version != 2 or node['boundary'] is not True:
+                raise ValueError('思维导图分支边界须为新版文件中的 true')
+            normalized['boundary'] = True
+        if 'summary' in node:
+            if version != 2:
+                raise ValueError('思维导图分支概要需要新版文件')
+            normalized['summary'] = _text(node['summary'], 120)
+        if 'floating' in node:
+            floating = node['floating']
+            if (version != 2 or not isinstance(floating, dict) or set(floating) != {'x', 'y'}
+                    or any(type(value) not in (int, float) or not -1_000_000 <= value <= 1_000_000
+                           for value in floating.values())):
+                raise ValueError('思维导图自由主题坐标无效')
+            normalized['floating'] = floating.copy()
+        if 'style' in node:
+            if version == 1:
+                raise ValueError('思维导图节点格式需要新版文件')
+            style = node['style']
+            if not isinstance(style, dict) or set(style) - NODE_STYLE_FIELDS:
+                raise ValueError('思维导图节点格式无效')
+            style = dict(style)
+            for field in ('text_color', 'fill_color'):
+                if field in style:
+                    if not _matches(HEX_COLOR, style[field]):
+                        raise ValueError('思维导图节点颜色无效')
+                    style[field] = style[field].lower()
+            if 'font_size' in style and (type(style['font_size']) is not int or not 12 <= style['font_size'] <= 36):
+                raise ValueError('思维导图节点字号无效')
+            if 'shape' in style and style['shape'] not in NODE_SHAPES:
+                raise ValueError('思维导图节点形状无效')
+            if any(field in style and type(style[field]) is not bool for field in ('bold', 'italic')):
+                raise ValueError('思维导图节点粗体或斜体格式无效')
+            if style:
+                normalized['style'] = style
         by_id[node_id] = normalized
     if root_id not in by_id or parents.keys() != by_id.keys() - {root_id}:
         raise ValueError('思维导图存在悬空或无父主题')
@@ -87,12 +167,13 @@ def _normalize(item):
         if parents.get(node_id) == root_id:
             if node.get('side') not in ('left', 'right'):
                 raise ValueError('一级主题的展开方向无效')
-        elif 'side' in node:
-            raise ValueError('只有一级主题可指定展开方向')
+        elif 'side' in node or 'floating' in node:
+            raise ValueError('只有一级主题可指定展开方向或自由坐标')
     title = _text(item.get('title'), 120)
     if by_id[root_id]['text'] != title:
         raise ValueError('图名必须与中心主题一致')
-    if item.get('layout') not in ('balanced', 'right'):
+    layouts = ('balanced', 'right') if version == 1 else ('balanced', 'right', 'left', 'down')
+    if item.get('layout') not in layouts:
         raise ValueError('思维导图布局无效')
     viewport = item.get('viewport')
     if not isinstance(viewport, dict):
@@ -110,9 +191,11 @@ def _normalize(item):
         project_id.encode('utf-8')
     category = validate_category_name(category)
     category.encode('utf-8')
-    return {'version': 1, 'kind': 'mind_map', 'title': title, 'root_id': root_id,
+    if 'relationships' in item:
+        formatting['relationships'] = _relationships(item, by_id)
+    return {'version': version, 'kind': 'mind_map', 'title': title, 'root_id': root_id,
             'layout': item['layout'], 'viewport': viewport, 'nodes': list(by_id.values()),
-            'category': category, 'project_id': project_id}
+            'category': category, 'project_id': project_id, **formatting}
 
 
 class MindMapRepository:
@@ -156,8 +239,10 @@ class MindMapRepository:
                                'warning': '思维导图版本未知或文件损坏，已保留原文件'})
                 continue
             size = len(item['nodes'])
-            result.append({key: value for key, value in item.items() if key not in ('nodes', 'viewport', 'root_id', 'layout')}
-                          | {'node_count': size, 'edge_count': size - 1})
+            tree_edges = size - 1 - sum('floating' in node for node in item['nodes'])
+            result.append({key: value for key, value in item.items()
+                           if key not in ('nodes', 'viewport', 'root_id', 'layout', 'relationships')}
+                          | {'node_count': size, 'edge_count': tree_edges + len(item.get('relationships', []))})
         return sorted(result, key=lambda item: item.get('updated', ''), reverse=True)
 
     def _store(self, path, item):
@@ -204,11 +289,13 @@ class MindMapRepository:
             raise ValueError('历史版本标识无效')
         return _checked_path(self.history / map_id / f'{version}.json')
 
-    def update(self, map_id, payload):
+    def update(self, map_id, payload, *, restore_snapshot=False):
         path = self.path(map_id)
         current, before = self._read(path, map_id)
         self._expected(payload, current)
         content = _normalize(payload)
+        if content['version'] < current['version'] and not restore_snapshot:
+            raise RevisionConflict('思维导图含新版格式，请刷新后保存')
         if content['root_id'] != current['root_id'] or payload.get('id', map_id) != map_id:
             raise ValueError('思维导图和中心主题的标识不可更改')
         if content['project_id'] != current['project_id']:
@@ -245,7 +332,8 @@ class MindMapRepository:
         item = self.get(map_id)
         self._expected(payload, item)
         snapshot = self.get_history(map_id, version)
-        return self.update(map_id, {**snapshot, 'expected_revision': payload['expected_revision']})
+        return self.update(map_id, {**snapshot, 'expected_revision': payload['expected_revision']},
+                           restore_snapshot=True)
 
     def delete(self, map_id, payload):
         path = self.path(map_id)

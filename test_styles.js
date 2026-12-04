@@ -15,6 +15,7 @@ const stylesheets = [
   'knowledge-base.css',
   'concept-map.css',
   'mind-map.css',
+  'mind-map-outline.css',
   'responsive.css',
 ];
 const css = stylesheets
@@ -25,6 +26,7 @@ for (const file of stylesheets) {
   const source = fs.readFileSync(path.join(root, 'css', file), 'utf8');
   const header = file === 'responsive.css'
     ? /^\/\* RF-404: responsive overrides/
+    : file === 'mind-map-outline.css' ? /^\/\* MM: searchable outline/
     : file === 'mind-map.css' ? /^\/\* MM-03: mind-map/ : new RegExp(`^/\\* RF-403: ${file.replace('.css', '')};`);
   assert.match(source, header);
   assert.equal((source.match(/\{/g) || []).length, (source.match(/\}/g) || []).length, `${file} has unbalanced blocks`);

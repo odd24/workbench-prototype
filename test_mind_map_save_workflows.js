@@ -119,10 +119,14 @@ async function main() {
     const second = await connect(secondPage);
     await click(second, '[data-tree] [data-action=open]');
     await waitForPage(second, titleIs('断线恢复'));
+    await click(first, control('format'));
+    await click(first, overlay + ' [data-theme=ocean]');
+    await click(first, control('format-close'));
     await rename(first, created.root_id, '窗口甲保存');
     await waitForPage(first, saved);
     const firstWrite = await read(resource);
     assert.equal(firstWrite.title, '窗口甲保存');
+    assert.equal(firstWrite.version, 2);
 
     await rename(second, created.root_id, '窗口乙草稿');
     await waitForPage(second, conflicted);
@@ -163,6 +167,7 @@ async function main() {
     await click(second, '#appDialogConfirm');
     await waitForPage(second, saved);
     assert.equal((await read(resource)).title, '窗口乙草稿');
+    assert.equal((await read(resource)).version, 2, 'explicit replacement of a newer map keeps the format version');
     assert.equal(await second.evaluate(`${draft}.length`), 0);
 
     const history = await read(resource + '/history');

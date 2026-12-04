@@ -4,6 +4,8 @@
 
 绘图图库在 `concept-map.js` 复用搜索、排序和工作区入口。`js/features/mind-map-library.js` 管理树图卡片及分类，`mind-map-model.js` 从有序父子关系计算可见几何，`mind-map.js` 将同一几何用于交互、历史预览和 PNG。树图的 HTTP 入口经组合仓储进入 `workbench/mind_maps.py` 和 `workbench/mind_map_categories.py`。本机普通网页使用这些入口；Agent 注册表继续沿用原有资源类型。
 
+网页导图的主题测量与分支布局共用 `js/features/mind-map-model.js`。大纲通过 `mind-map-outline.js` 定位画布节点；关系线模块 `mind-map-relations.js` 和分支标注模块 `mind-map-group.js` 分别把相同的几何交给 SVG 和 PNG。修改沿用同一画布的撤销、自动保存和版本冲突处理。
+
 ## 技术边界
 
 本地工作台是单进程、单用户、本地优先应用：

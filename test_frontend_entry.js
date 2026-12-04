@@ -38,6 +38,11 @@ location.search = '?item=document&itemId=DOC%2D0001';
 assert.deepEqual(navigation.readItemLink(), {kind:'document', itemId:'DOC-0001'});
 location.search = '?item=concept_map&itemId=CMAP-0001';
 assert.deepEqual(navigation.readItemLink(), {kind:'concept_map', itemId:'CMAP-0001'});
+const treeId = 'MMAP-' + '1234abcd'.repeat(4);
+location.search = '?item=mind_map&itemId=' + treeId;
+assert.deepEqual(navigation.readItemLink(), {kind:'mind_map', itemId:treeId});
+location.search = '?item=mind_map&itemId=CMAP-0001';
+assert.deepEqual(navigation.readItemLink(), {invalid:true});
 for (const search of ['?item=concept_map&itemId=DOC-1', '?item=concept_map&itemId=CMAP-1&itemId=CMAP-2', '?item=concept_map&itemId=CMAP-1&extra=1', '?item=concept_map&itemId=..%2Fsecret']) {
   location.search = search;
   assert.deepEqual(navigation.readItemLink(), {invalid:true});

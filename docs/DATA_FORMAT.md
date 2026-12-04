@@ -318,6 +318,14 @@ D阶段响应保留proposal_id/version/state/receipt/result；HTTP/MCP的receipt
 
 ## 思维导图
 
-正式图位于 `mind-maps/MMAP-<32 位小写十六进制创建键>.json`。格式为 `version: 1`、`kind: "mind_map"`。根的文本投影为标题，`root_id` 和节点 ID 稳定，`children` 的数组顺序决定同级顺序。根限 120 个 Unicode 码点，其余主题限 500，全图至多 500 个主题。一级的 `side`、各节点的 `collapsed`、布局、视口、项目和分类均落盘。布局计算产生的坐标和连接线仅用于绘制。字段示例见[思维导图方案](MIND_MAP_PLAN.md)。
+v2 一级节点可以保存 `floating: {"x": 数值, "y": 数值}`，表示节点左上角在画布世界坐标系中的位置。两坐标须为 −1,000,000 至 1,000,000 的有限数值。此字段省略时节点随整体布局，一级节点仍需保留 `side`，根节点和更深层的节点不能指定自由坐标。
+
+v2 图可保存最多 500 条 `relationships`。每条关系线含唯一 `id`、两个不同的现有节点 ID（`from` 和 `to`）以及可为空的 `label`（去除首尾空白后至多 120 个 Unicode 码点）。同一对节点最多一条关系线，交换端点也视为重复。关系线独立于父子树。图库边数统计真实树边与关系线，排除自由主题到根的结构归属边。
+
+v2 的任意节点可保存 `boundary: true` 和 `summary`。概要去除首尾空白后须有 1～120 个 Unicode 码点。移除边界或概要时省略对应字段。
+
+正式图位于 `mind-maps/MMAP-<32 位小写十六进制创建键>.json`，`kind` 为 `"mind_map"`。根的文本投影为标题，`root_id` 和节点 ID 稳定，`children` 的数组顺序决定同级顺序。根限 120 个 Unicode 码点，其余主题限 500，全图至多 500 个主题。一级的 `side`、各节点的 `collapsed`、布局、视口、项目和分类均落盘。布局计算产生的坐标和连接线仅用于绘制。字段示例见[思维导图方案](MIND_MAP_PLAN.md)。
+
+`version: 1` 保持可读写，布局为 `balanced`、`right`。使用格式设置或新布局的候选须为 `version: 2`，新增布局为 `left`、`down`，一级节点的 `side` 仍为 `left` 或 `right`。可选 `theme` 为 `classic`、`ocean`、`forest`、`ink` 或 `sunset`，可选 `font` 为 `sans`、`serif` 或 `mono`。可选 `palette` 保存六项 `colors` 和 `background`，省略或传入 `null` 使用主题配色。节点可选 `style` 独立覆盖文字色 `text_color`、填充色 `fill_color` 及 12～36 的正整数字号 `font_size`、形状 `shape`（`rounded`、`pill`、`box`、`underline`，缺省时由主题样式决定）、粗体 `bold` 和斜体 `italic`（布尔值），可只指定其中需要覆盖的项。颜色使用六位十六进制，写入时统一为小写。普通更新拒绝把 v2 图保存为 v1，显式历史恢复可写回 v1 快照。旧图无需批量迁移。
 
 创建键与根身份共同识别原创建；已回收图的占用标记位于 `config/mind-map-retired/`。更新、整图删除和历史恢复需要原始文件字节的 `expected_revision`。版本冲突返回 409。更新前的字节快照保存在 `history/MMAP-…/*.json`，分类配置位于 `config/mind-map-categories.json`。未知版本的图保留在原处。

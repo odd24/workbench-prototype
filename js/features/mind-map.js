@@ -195,16 +195,18 @@
     function addTools(box, element, graph) {
       const controls = document.createElement('div');
       controls.className = 'mind-map-node-tools';
-      controls.append(button('＋ 子主题', 'child'));
+      controls.append(button('＋ 子主题', 'child'), button('改名', 'rename', '编辑主题（双击、空格或 F2）'));
+      const more = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = '节点操作';
+      more.append(summary, button('编辑主题', 'rename'), button('添加子主题', 'child'));
       if (box.node.id !== graph.root_id) {
         const handle = button('拖动', 'drag', '拖动整枝');
-        const more = document.createElement('details');
-        const summary = document.createElement('summary');
-        summary.textContent = '节点操作';
-        more.append(summary, button('上移', 'up'), button('下移', 'down'), button('选择新父主题', 'parent'), button('删除分支', 'delete'));
-        more.addEventListener('toggle', positionTools);
-        controls.append(button('＋ 同级', 'sibling'), handle, more);
+        more.append(button('添加同级主题', 'sibling'), button('上移', 'up'), button('下移', 'down'), button('选择新父主题', 'parent'), button('删除分支', 'delete'));
+        controls.append(button('＋ 同级', 'sibling'), handle);
       }
+      more.addEventListener('toggle', positionTools);
+      controls.append(more);
       element.append(controls);
     }
 
@@ -231,28 +233,44 @@
         line.style.strokeWidth = 'var(--mind-link-width, 2)';
         return line;
       }));
+      const existing = new Map([...nodesHost.children].map(node => [node.dataset.node, node]));
       const elements = [];
       for (const box of geometry.boxes.values()) {
-        const node = document.createElement('div');
+        const node = existing.get(box.node.id) || document.createElement('div');
         node.className = 'mind-map-node';
         node.dataset.node = box.node.id;
         node.classList.toggle('selected', !preview && box.node.id === selected);
         node.style.cssText = `left:${box.x}px;top:${box.y}px;width:${box.width}px;height:${box.height}px`;
         styleNode(node, box.level, box.color);
-        if (editor?.id === box.node.id && !preview) node.append(editor.input);
-        else {
-          const label = button(box.lines.join('\n'), 'select', box.node.text);
+        if (editor?.id === box.node.id && !preview) {
+          if (node.firstElementChild !== editor.input) node.replaceChildren(editor.input);
+        } else {
+          const label = node.querySelector('.mind-map-label') || button('', 'select');
+          const text = box.lines.join('\n');
+          if (label.textContent !== text) label.textContent = text;
+          label.title = `${box.node.text}\n双击或按空格编辑`;
           label.className = 'mind-map-label';
           label.tabIndex = !preview && box.node.id === selected ? 0 : -1;
           label.disabled = Boolean(preview);
-          node.append(label);
+          for (const child of [...node.children]) {
+            if (child !== label) child.remove();
+          }
+          if (!label.parentElement) node.append(label);
           if (!preview) addControls(box, node, graph);
         }
         elements.push(node);
       }
-      nodesHost.replaceChildren(...elements);
+      if (editor?.add) elements.push(editor.input);
+      const current = new Set(elements);
+      for (const node of [...nodesHost.children]) {
+        if (!current.has(node)) node.remove();
+      }
+      let reference = nodesHost.firstElementChild;
+      for (const node of elements) {
+        if (node === reference) reference = node.nextElementSibling;
+        else nodesHost.insertBefore(node, reference);
+      }
       viewport();
-      if (editor && !graph.nodes.some(node => node.id === editor.id)) nodesHost.append(editor.input);
       role('title').textContent = graph.title || '新建思维导图';
       action('layout').textContent = graph.layout === 'balanced' ? '左右展开' : '向右展开';
       action('layout').disabled = !graph.title || Boolean(preview);
@@ -280,15 +298,15 @@
       if (!s.conflict && !s.restoring && s.graph.title) s.timer = setTimeout(save, s.graph.id ? 650 : 0);
     }
 
-    function mutation(update, next = selected) {
+    function mutation(update, next = selected, dropAnchor = null) {
       const previous = model.copy(state.graph);
       const selection = selected;
       if (update() === false || JSON.stringify(previous) === JSON.stringify(state.graph)) return;
       if (previous.title) state.undo.push({graph:previous, selected:selection});
       state.redo = [];
       selected = next;
-      render({anchor:selection, focus:true});
-      reveal();
+      render({anchor:dropAnchor || selection, focus:true});
+      if (!dropAnchor) reveal();
       changed();
     }
 
@@ -424,6 +442,16 @@
       render({focus:true});
     }
 
+    function discardEmptyAddition() {
+      if (!editor?.add || editor.composing || editor.input.value.trim()) return false;
+      cancelEdit();
+      return true;
+    }
+
+    function finishPointerEdit() {
+      return discardEmptyAddition() || commitEdit();
+    }
+
     function add(child) {
       if (!commitEdit()) return;
       const graph = state.graph;
@@ -479,8 +507,8 @@
       }, next);
     }
 
-    function relocate(id, parent, before, side) {
-      mutation(() => model.move(state.graph, id, parent, before, side), id);
+    function relocate(id, parent, before, side, dropAnchor) {
+      mutation(() => model.move(state.graph, id, parent, before, side), id, dropAnchor);
     }
 
     function reorder(offset) {
@@ -614,12 +642,13 @@
     }
 
     async function close() {
+      discardEmptyAddition();
       if (!await flush()) return false;
       openGeneration += 1;
+      endDrag();
       state = null;
       editor = null;
       geometry = null;
-      drag = null;
       pan = null;
       root.hidden = true;
       return true;
@@ -816,6 +845,7 @@
           }
           return;
         }
+        if (key === 'Enter' && event.shiftKey && !mod && !event.altKey) return;
         // A candidate key may be reported again after compositionend while still held.
         // Release it on keyup so a deliberate next key has no timing dependency.
         if (entryKey && editor.composingKeys.has(entryKey)) {
@@ -846,7 +876,8 @@
         }
         return;
       }
-      if (!commandFocus || event.target !== canvas && !event.target.matches('.mind-map-label')) return;
+      if (editor || event.isComposing || event.keyCode === 229 || !commandFocus ||
+          event.target !== canvas && !event.target.matches('.mind-map-label')) return;
       if (key === 'Escape') {
         event.preventDefault();
         commandFocus = false;
@@ -854,15 +885,20 @@
         return;
       }
       if (event.shiftKey && key === 'Tab') return;
+      if (event.altKey && !mod && (key === 'ArrowUp' || key === 'ArrowDown')) {
+        event.preventDefault();
+        reorder(key === 'ArrowUp' ? -1 : 1);
+        return;
+      }
       if (mod && key.toLowerCase() === 'z' || mod && key.toLowerCase() === 'y') {
         event.preventDefault();
         undo(event.shiftKey || key.toLowerCase() === 'y');
         return;
       }
-      if (mod || !['Tab', 'Enter', 'Delete', 'F2', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) return;
+      if (mod || !['Tab', 'Enter', 'Delete', 'F2', ' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) return;
       event.preventDefault();
       if (key === 'Tab' || key === 'Enter') return add(key === 'Tab');
-      if (key === 'F2') return startEdit(selected);
+      if (key === 'F2' || key === ' ') return startEdit(selected);
       if (key === 'Delete') return remove();
       const graph = state.graph, nodes = model.byId(graph);
       const node = nodes.get(selected), parentId = model.parents(graph).get(selected);
@@ -881,16 +917,19 @@
     root.addEventListener('click', event => {
       if (!state || preview) return;
       const name = event.target.closest('[data-action]')?.dataset.action;
+      const node = event.target.closest('[data-node]')?.dataset.node;
       if (editor && event.target === editor.input) return;
+      const menu = nodesHost.querySelector('.mind-map-node-tools details[open]');
+      if (menu && !menu.contains(event.target)) menu.open = false;
       if (name === 'back') return back();
       if (name === 'conflict') return resolve();
-      if (!commitEdit()) return;
-      const node = event.target.closest('[data-node]')?.dataset.node;
+      if (!finishPointerEdit()) return;
       if (name === 'select') {
         if (node === selected && commandFocus) return;
         return select(node);
       }
       if (name === 'fold') return fold(node);
+      if (name === 'rename') return startEdit(node);
       if (name === 'child' || name === 'sibling' || name === 'toolbar-child' || name === 'toolbar-sibling') return add(name.endsWith('child'));
       if (name === 'undo' || name === 'redo') return undo(name === 'redo');
       if (name === 'up' || name === 'down') return reorder(name === 'up' ? -1 : 1);
@@ -907,13 +946,33 @@
 
     canvas.addEventListener('dblclick', event => {
       const id = event.target.closest('.mind-map-label')?.closest('[data-node]')?.dataset.node;
-      if (id && !preview && commitEdit()) startEdit(id);
+      if (id && !preview && finishPointerEdit()) startEdit(id);
+    });
+    canvas.addEventListener('contextmenu', event => {
+      const id = event.target.closest('.mind-map-label')?.closest('[data-node]')?.dataset.node;
+      if (!id || !state || preview) return;
+      event.preventDefault();
+      if (!finishPointerEdit()) return;
+      select(id);
+      const menu = nodesHost.querySelector('.mind-map-node.selected .mind-map-node-tools details');
+      menu.open = true;
+      menu.querySelector('summary').focus({preventScroll:true});
+      positionTools();
     });
     root.addEventListener('keydown', event => {
       if (drag && event.key === 'Escape') {
         event.preventDefault();
         endDrag();
-      } else keyboard(event);
+        return;
+      }
+      const menu = event.target.closest('.mind-map-node-tools details[open]');
+      if (menu && event.key === 'Escape') {
+        event.preventDefault();
+        menu.open = false;
+        focusSelected();
+        return;
+      }
+      keyboard(event);
     });
     global.addEventListener('keyup', event => {
       if (!editor) return;
@@ -933,6 +992,7 @@
     global.addEventListener('blur', () => {
       editor?.composingKeys.clear();
       if (editor) editor.unknownCandidateUntil = 0;
+      endDrag();
     });
     canvas.addEventListener('wheel', event => {
       if (!state || event.target === editor?.input) return;
@@ -943,24 +1003,21 @@
 
     function endDrag() {
       if (!drag) return;
-      const id = drag.pointer;
       drag.element?.classList.remove('drop-child', 'drop-before', 'drop-after');
+      drag.marker?.remove();
+      canvas.classList.remove('is-dragging');
       drag = null;
-      if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
     }
 
     canvas.addEventListener('pointerdown', event => {
-      if (event.target.closest('.mind-map-zoom')) return;
-      if (!state || event.button !== 0 || event.target.closest('button,textarea,details')) {
-        const handle = event.target.closest('[data-action="drag"]');
-        if (!handle || !state || preview || event.button !== 0) return;
-        handle.focus({preventScroll:true});
-        drag = {pointer:event.pointerId, id:handle.closest('[data-node]').dataset.node};
-        canvas.setPointerCapture(event.pointerId);
-        event.preventDefault();
+      if (!state || event.button !== 0 || drag || pan || event.target.closest('.mind-map-zoom')) return;
+      const grip = event.target.closest('.mind-map-label, [data-action="drag"]');
+      const id = grip?.closest('[data-node]')?.dataset.node;
+      if (id && !preview && id !== state.graph.root_id) {
+        drag = {id, pointer:event.pointerId, initialX:event.clientX, initialY:event.clientY};
         return;
       }
-      if (event.target.closest('[data-node]') || !commitEdit()) return;
+      if (event.target.closest('[data-node],button,textarea,details') || !finishPointerEdit()) return;
       commandFocus = false;
       canvas.focus({preventScroll:true});
       const {x, y} = state.graph.viewport;
@@ -975,38 +1032,62 @@
         view.y = pan.y + event.clientY - pan.initialY;
         viewport();
       }
+    });
+
+    global.addEventListener('pointermove', event => {
       if (drag?.pointer !== event.pointerId) return;
+      if (!(event.buttons & 1)) return endDrag();
+      if (!drag.excluded) {
+        if (Math.hypot(event.clientX - drag.initialX, event.clientY - drag.initialY) < 5) return;
+        if (!finishPointerEdit()) return endDrag();
+        select(drag.id);
+        drag.nodes = model.byId(state.graph);
+        drag.parents = model.parents(state.graph);
+        drag.excluded = new Set(model.branch(drag.nodes, drag.id));
+        drag.marker = document.createElement('div');
+        drag.marker.className = 'mind-map-drag-preview';
+        drag.marker.textContent = drag.nodes.get(drag.id).text;
+        drag.marker.setAttribute('aria-hidden', 'true');
+        root.append(drag.marker);
+        canvas.classList.add('is-dragging');
+      }
+      drag.marker.style.left = `${event.clientX + 12}px`;
+      drag.marker.style.top = `${event.clientY + 12}px`;
       drag.element?.classList.remove('drop-child', 'drop-before', 'drop-after');
       drag.element = null;
       drag.target = null;
-      const element = document.elementFromPoint(event.clientX, event.clientY)?.closest('.mind-map-node');
+      const element = document.elementsFromPoint(event.clientX, event.clientY)
+        .find(candidate => candidate.matches('.mind-map-label'))?.closest('.mind-map-node');
       if (!element || !nodesHost.contains(element)) return;
-      const target = element.dataset.node, graph = state.graph, nodes = model.byId(graph);
-      if (model.branch(nodes, drag.id).includes(target)) return;
+      const target = element.dataset.node, graph = state.graph, nodes = drag.nodes;
+      if (drag.excluded.has(target)) return;
       const bounds = element.getBoundingClientRect();
       const portion = (event.clientY - bounds.top) / bounds.height;
-      const parentId = model.parents(graph).get(target);
+      const parentId = drag.parents.get(target);
       let cue = 'drop-child';
       if (parentId && (portion < .23 || portion > .77)) {
         const siblings = nodes.get(parentId).children.filter(id => id !== drag.id);
         const before = siblings[siblings.indexOf(target) + (portion > .77 ? 1 : 0)];
         const side = parentId === graph.root_id && graph.layout === 'balanced' ? nodes.get(target).side : undefined;
-        drag.target = {parentId, before, side};
+        drag.target = {parentId, before, side, anchor:target};
         cue = portion > .77 ? 'drop-after' : 'drop-before';
       } else {
         const side = target === graph.root_id && graph.layout === 'balanced' ? (event.clientX < bounds.left + bounds.width / 2 ? 'left' : 'right') : undefined;
-        drag.target = {parentId:target, side};
+        drag.target = {parentId:target, side, anchor:target};
       }
       drag.element = element;
       element.classList.add(cue);
     });
 
-    canvas.addEventListener('pointerup', event => {
+    global.addEventListener('pointerup', event => {
       if (drag?.pointer === event.pointerId) {
         const {id, target} = drag;
         endDrag();
-        if (target) relocate(id, target.parentId, target.before, target.side);
+        if (target) relocate(id, target.parentId, target.before, target.side, target.anchor);
       }
+    });
+
+    canvas.addEventListener('pointerup', event => {
       if (pan?.pointer === event.pointerId) {
         const {x, y} = state.graph.viewport;
         const moved = x !== pan.x || y !== pan.y;
@@ -1014,16 +1095,26 @@
         if (moved && state.graph.title && !preview) changed();
       }
     });
-    function cancelPointer(event) {
-      if (drag?.pointer === event.pointerId) endDrag();
+    function cancelPan(event) {
       if (pan?.pointer === event.pointerId) {
         Object.assign(state.graph.viewport, {x:pan.x, y:pan.y});
         pan = null;
         viewport();
       }
     }
-    canvas.addEventListener('pointercancel', cancelPointer);
-    canvas.addEventListener('lostpointercapture', cancelPointer);
+    canvas.addEventListener('pointercancel', cancelPan);
+    global.addEventListener('pointercancel', event => {
+      if (drag?.pointer === event.pointerId) endDrag();
+    });
+    canvas.addEventListener('pointerleave', event => {
+      if (drag?.pointer === event.pointerId && !drag.marker) endDrag();
+    });
+    canvas.addEventListener('lostpointercapture', event => {
+      if (event.target === canvas) cancelPan(event);
+    });
+    global.addEventListener('lostpointercapture', event => {
+      if (drag?.pointer === event.pointerId) endDrag();
+    });
     new ResizeObserver(positionTools).observe(canvas);
 
     function show(graph, creationKey) {

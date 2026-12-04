@@ -205,6 +205,29 @@ body:has(.mind-map-overlay:not([hidden])) { overflow: hidden; scrollbar-gutter: 
 .mind-map-node.selected { z-index: 1; }
 .mind-map-node.selected .mind-map-label { outline: 2px solid var(--mind-selection); outline-offset: 3px; }
 .mind-map-label:disabled { opacity: 1; }
+.mind-map-node:not(.mind-map-node-root) > .mind-map-label:enabled {
+  cursor: grab;
+  user-select: none;
+}
+.mind-map-node-root > .mind-map-label:enabled { cursor: pointer; }
+.mind-map-canvas.is-dragging,
+.mind-map-canvas.is-dragging * { cursor: grabbing; }
+.mind-map-drag-preview {
+  position: fixed;
+  z-index: 6;
+  pointer-events: none;
+  max-width: min(260px, 60vw);
+  padding: 6px 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border: 1px solid var(--mind-selection);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--mind-text);
+  box-shadow: 0 4px 14px #182e5b24;
+  font-size: 14px;
+}
 .mind-map-node.drop-child { outline: 4px dashed var(--branch); outline-offset: 4px; }
 .mind-map-node.drop-before::before, .mind-map-node.drop-after::after {
   position: absolute;
@@ -257,6 +280,7 @@ body:has(.mind-map-overlay:not([hidden])) { overflow: hidden; scrollbar-gutter: 
 }
 
 .mind-map-node-tools.above { top: auto; bottom: calc(100% + 5px); transform-origin: bottom left; }
+.mind-map-node-tools details[open] { display: grid; gap: 2px; }
 .mind-map-node-tools details > button { display: block; width: 100%; }
 .mind-map-node-tools [data-action="drag"] { cursor: grab; touch-action: none; }
 

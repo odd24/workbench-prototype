@@ -1,0 +1,311 @@
+const assert = require('node:assert/strict');
+const {spawn} = require('node:child_process');
+const {randomUUID} = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {DevToolsClient, freePort, browserExecutable, waitForHttp, waitForPage, stopProcess} = require('./test_editor_workflows');
+
+async function main() {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-tree-pointer-'));
+  const baseline = process.argv.includes('--baseline');
+  let server, browser, client;
+  try {
+    const port = await freePort();
+    const debug = await freePort();
+    const origin = `http://127.0.0.1:${port}`;
+    const devtools = `http://127.0.0.1:${debug}`;
+    server = spawn('python', ['server.py', '--disable-agent', '--port', String(port), '--data-dir', path.join(temporary, 'data')], {windowsHide:true, stdio:'ignore'});
+    await waitForHttp(origin + '/api/health');
+    const fixture = {
+      creation_key:randomUUID().replaceAll('-', ''), version:1, kind:'mind_map', title:'鼠标编辑验收',
+      root_id:'root', project_id:null, category:'未分类', layout:'balanced', viewport:{x:0,y:0,zoom:1},
+      nodes:[
+        {id:'root', text:'鼠标编辑验收', children:['right','left'], collapsed:false},
+        {id:'right', text:'右侧主题', children:['leaf'], collapsed:false, side:'right'},
+        {id:'left', text:'左侧主题', children:[], collapsed:false, side:'left'},
+        {id:'leaf', text:'原有叶节点', children:[], collapsed:false},
+      ],
+    };
+    const creation = await fetch(origin + '/api/mind-maps', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(fixture),
+    });
+    assert.equal(creation.status, 201);
+    const original = await creation.json();
+    const read = () => fetch(origin + '/api/mind-maps/' + original.id).then(response => response.json());
+    async function persisted(check) {
+      const deadline = Date.now() + 10000;
+      let current;
+      do {
+        current = await read();
+        if (check(current)) return current;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      } while (Date.now() < deadline);
+      throw new Error('Timed out waiting for saved graph ' + JSON.stringify(current.nodes));
+    }
+    browser = spawn(browserExecutable(), ['--headless', '--disable-gpu', '--no-first-run', '--disable-background-networking',
+      `--remote-debugging-port=${debug}`, `--user-data-dir=${path.join(temporary, 'profile')}`, origin], {windowsHide:true, stdio:'ignore'});
+    await waitForHttp(devtools + '/json/version');
+    const pages = await fetch(devtools + '/json/list').then(response => response.json());
+    client = new DevToolsClient(pages.find(page => page.url.startsWith(origin)).webSocketDebuggerUrl);
+    await client.connect();
+    await client.call('Runtime.enable');
+    await client.call('Emulation.setDeviceMetricsOverride', {width:1440,height:900,deviceScaleFactor:1,mobile:false});
+    await waitForPage(client, 'apiAvailable');
+    await client.evaluate('applicationFeature.start().then(() => true)');
+    const find = selector => `document.querySelector(${JSON.stringify(selector)})`;
+    async function center(selector) {
+      return client.evaluate(`(() => {
+        const element = ${find(selector)};
+        const box = element.getBoundingClientRect();
+        const x = box.left + box.width / 2, y = box.top + box.height / 2;
+        if (!element.contains(document.elementFromPoint(x, y))) throw new Error('Element center is obscured: ' + ${JSON.stringify(selector)});
+        return {x,y};
+      })()`);
+    }
+    const mouse = (type, point, buttons, clickCount = 1) => client.call('Input.dispatchMouseEvent', {
+      type, ...point, button:type === 'mouseMoved' ? 'none' : 'left', buttons, clickCount,
+    });
+    async function click(point, count = 1) {
+      if (typeof point === 'string') point = await center(point);
+      await mouse('mouseMoved', point, 0);
+      for (let n = 1; n <= count; n++) {
+        await mouse('mousePressed', point, 1, n);
+        await mouse('mouseReleased', point, 0, n);
+      }
+    }
+    async function contextClick(selector) {
+      const point = await center(selector);
+      await mouse('mouseMoved', point, 0);
+      for (const [type, buttons] of [['mousePressed', 2], ['mouseReleased', 0]]) {
+        await client.call('Input.dispatchMouseEvent', {type, ...point, button:'right', buttons, clickCount:1});
+      }
+    }
+    async function keyPress(key, code, windowsVirtualKeyCode, modifiers = 0) {
+      for (const type of ['keyDown', 'keyUp']) {
+        await client.call('Input.dispatchKeyEvent', {
+          type, key, code, windowsVirtualKeyCode, modifiers,
+          ...(key === 'Enter' && type === 'keyDown' ? {text:'\r', unmodifiedText:'\r'} : {}),
+        });
+      }
+    }
+    const node = id => `#mindMapOverlay .mind-map-node[data-node="${id}"] .mind-map-label`;
+    const button = action => `#mindMapOverlay .mind-map-toolbar [data-action="${action}"]`;
+    const inputFocused = "document.activeElement.matches('.mind-map-input')";
+    async function selectText() {
+      await keyPress('a', 'KeyA', 65, 2);
+    }
+    async function drag(fromId, toId) {
+      const from = await center(node(fromId));
+      const to = await center(node(toId));
+      await client.evaluate(`(() => {
+        window.mouseTrace = [];
+        const trace = new AbortController();
+        for (const type of ['pointerdown','pointermove','pointerleave','pointerup','pointercancel','gotpointercapture','lostpointercapture','dragstart']) {
+          document.addEventListener(type, event => window.mouseTrace.push([type,event.button,event.buttons,event.pointerId,event.target.className]), {capture:true, signal:trace.signal});
+        }
+        window.stopMouseTrace = () => trace.abort();
+        return true;
+      })()`);
+      await mouse('mouseMoved', from, 0);
+      await mouse('mousePressed', from, 1);
+      for (const fraction of [.04,.2,.55,.85,1]) {
+        await mouse('mouseMoved', {x:from.x + (to.x-from.x)*fraction, y:from.y + (to.y-from.y)*fraction}, 1);
+      }
+      const observed = await client.evaluate(`(() => ({
+        cue:document.querySelector('#mindMapOverlay .drop-child')?.dataset.node,
+        hover:document.elementsFromPoint(${to.x},${to.y}).slice(0,4).map(item => item.className),
+        marker:Boolean(document.querySelector('#mindMapOverlay .mind-map-drag-preview')),
+        trace:window.mouseTrace,
+      }))()`);
+      await mouse('mouseReleased', to, 0);
+      await client.evaluate('window.stopMouseTrace()');
+      assert.equal(await client.evaluate("Boolean(document.querySelector('#mindMapOverlay .drop-child'))"), false);
+      return {...observed, to};
+    }
+    const ready = () => waitForPage(client, "!document.querySelector('#mindMapOverlay').hidden && document.querySelectorAll('#mindMapOverlay .mind-map-node').length >= 4");
+    await click('[data-page=concept_maps]');
+    const gallery = `[data-tree="${original.id}"] [data-action="open"]`;
+    await waitForPage(client, find(gallery));
+    await click(gallery);
+    await ready();
+    const outcomes = [];
+    async function check(label, run) {
+      try {
+        await run();
+        outcomes.push([label, 'PASS']);
+      } catch (error) {
+        if (!baseline) throw error;
+        outcomes.push([label, error.message]);
+      }
+    }
+    async function commitAtBlank() {
+      const point = await client.evaluate(`(() => {
+        const box = document.querySelector('.mind-map-canvas').getBoundingClientRect();
+        const x = box.left + 35, y = box.top + 35;
+        if (!document.elementFromPoint(x,y).matches('.mind-map-canvas')) throw new Error('Commit point is not blank canvas');
+        return {x,y};
+      })()`);
+      await click(point);
+      assert.equal(await client.evaluate(inputFocused), false);
+    }
+    await check('double-click unselected existing node, type, click blank and save', async () => {
+      await click(node('right'), 2);
+      await waitForPage(client, inputFocused, 1500);
+      await selectText();
+      await client.call('Input.insertText', {text:'已改名的右侧主题'});
+      await commitAtBlank();
+      await persisted(map => map.nodes.some(item => item.id === 'right' && item.text === '已改名的右侧主题'));
+    });
+    await check('drag unselected node body onto destination and save new parent', async () => {
+      const observed = await drag('leaf', 'left');
+      assert.equal(observed.cue, 'left', 'drop destination cue on target ' + JSON.stringify(observed));
+      if (!baseline) {
+        const after = await center(node('left'));
+        assert.ok(Math.hypot(after.x - observed.to.x, after.y - observed.to.y) <= 1, 'receiving parent stays at the drop point');
+      }
+      const map = await persisted(value => value.nodes.find(item => item.id === 'left').children.includes('leaf'));
+      assert.deepEqual(map.nodes.find(item => item.id === 'right').children, []);
+      await click('#mindMapOverlay [data-action="fit"]');
+    });
+    await check('toolbar add child and click blank to save', async () => {
+      await click(node('right'));
+      await click(button('toolbar-child'));
+      await waitForPage(client, inputFocused, 1500);
+      await client.call('Input.insertText', {text:'从工具栏添加'});
+      await commitAtBlank();
+      const map = await persisted(value => value.nodes.some(item => item.text === '从工具栏添加'));
+      assert.ok(map.nodes.find(item => item.id === 'right').children.includes(map.nodes.find(item => item.text === '从工具栏添加').id));
+    });
+    await check('node separate add control and click blank to save', async () => {
+      await click(node('left'));
+      await click('#mindMapOverlay [data-action="child"]');
+      await waitForPage(client, inputFocused, 1500);
+      await client.call('Input.insertText', {text:'从节点旁添加'});
+      await commitAtBlank();
+      const map = await persisted(value => value.nodes.some(item => item.text === '从节点旁添加'));
+      assert.ok(map.nodes.find(item => item.id === 'left').children.includes(map.nodes.find(item => item.text === '从节点旁添加').id));
+    });
+    if (!baseline) {
+      await check('root and self-descendant drags never propose a drop', async () => {
+        assert.equal((await drag('root', 'left')).cue, undefined);
+        assert.equal((await drag('left', 'leaf')).cue, undefined);
+      });
+      await check('click an existing topic to discard a blank temporary child', async () => {
+        await click(node('right'));
+        await click(button('toolbar-child'));
+        await waitForPage(client, inputFocused, 1500);
+        await click(node('left'));
+        assert.equal(await client.evaluate(inputFocused), false);
+        assert.ok(await client.evaluate(`${find(node('left'))}.closest('.mind-map-node').classList.contains('selected')`));
+        assert.equal(await client.evaluate("document.querySelectorAll('#mindMapOverlay .mind-map-node').length"), 6);
+      });
+      await check('double-click another existing topic from a blank temporary child', async () => {
+        await click(node('right'));
+        await click(button('toolbar-child'));
+        await waitForPage(client, inputFocused, 1500);
+        await click(node('left'), 2);
+        await waitForPage(client, inputFocused, 1500);
+        assert.equal(await client.evaluate('document.activeElement.value'), '左侧主题');
+        await keyPress('Escape', 'Escape', 27);
+        assert.equal(await client.evaluate("document.querySelectorAll('#mindMapOverlay .mind-map-node').length"), 6);
+      });
+      await check('use node rename control and keep empty edits focused until valid', async () => {
+        await click(node('left'));
+        await click('#mindMapOverlay [data-action="rename"]');
+        await waitForPage(client, inputFocused, 1500);
+        await selectText();
+        await keyPress('Backspace', 'Backspace', 8);
+        await click(node('right'));
+        assert.equal(await client.evaluate(inputFocused), true);
+        await client.call('Input.insertText', {text:'已用改名按钮'});
+        await commitAtBlank();
+        await persisted(map => map.nodes.some(item => item.id === 'left' && item.text === '已用改名按钮'));
+      });
+      await check('right-click existing topic to rename, and right-click root to add', async () => {
+        await contextClick(node('left'));
+        await click('#mindMapOverlay [data-node="left"] details[open] [data-action="rename"]');
+        await waitForPage(client, inputFocused, 1500);
+        await client.call('Input.insertText', {text:'右键改名的主题'});
+        await commitAtBlank();
+        await persisted(map => map.nodes.some(item => item.id === 'left' && item.text === '右键改名的主题'));
+        await contextClick(node('root'));
+        await click('#mindMapOverlay [data-node="root"] details[open] [data-action="child"]');
+        await waitForPage(client, inputFocused, 1500);
+        await client.call('Input.insertText', {text:'右键新增的根子主题'});
+        await commitAtBlank();
+        const map = await persisted(value => value.nodes.some(item => item.text === '右键新增的根子主题'));
+        assert.ok(map.nodes.find(item => item.id === 'root').children.includes(map.nodes.find(item => item.text === '右键新增的根子主题').id));
+      });
+      await check('use Space to edit, Shift+Enter for a literal newline, and Alt arrows to reorder', async () => {
+        await click(node('leaf'));
+        await keyPress(' ', 'Space', 32);
+        await waitForPage(client, inputFocused, 1500);
+        await client.call('Input.insertText', {text:'首行'});
+        await keyPress('Enter', 'Enter', 13, 8);
+        assert.equal(await client.evaluate('document.activeElement.value'), '首行\n');
+        await client.call('Input.insertText', {text:'末行'});
+        await commitAtBlank();
+        await persisted(map => map.nodes.some(item => item.id === 'leaf' && item.text === '首行\n末行'));
+        await click(node('leaf'));
+        await keyPress('ArrowDown', 'ArrowDown', 40, 1);
+        await persisted(map => map.nodes.find(item => item.id === 'left').children[1] === 'leaf');
+        await keyPress('ArrowUp', 'ArrowUp', 38, 1);
+        await persisted(map => map.nodes.find(item => item.id === 'left').children[0] === 'leaf');
+      });
+      await check('adding a child to a collapsed branch expands it and keeps earlier children', async () => {
+        await click('#mindMapOverlay [data-node="right"] [data-action="fold"]');
+        const before = await persisted(map => map.nodes.find(item => item.id === 'right').collapsed);
+        const branch = before.nodes.find(item => item.id === 'right');
+        await click(node('right'));
+        await click('#mindMapOverlay [data-node="right"] [data-action="child"]');
+        await waitForPage(client, inputFocused, 1500);
+        await client.call('Input.insertText', {text:'收起后新增'});
+        await commitAtBlank();
+        const after = await persisted(map => map.nodes.some(item => item.text === '收起后新增'));
+        const updated = after.nodes.find(item => item.id === 'right');
+        assert.equal(updated.collapsed, false);
+        assert.deepEqual(updated.children, [...branch.children, after.nodes.find(item => item.text === '收起后新增').id]);
+      });
+      await check('right-click the node menu and choose rename at 390 pixels', async () => {
+        await client.call('Emulation.setDeviceMetricsOverride', {width:390,height:900,deviceScaleFactor:1,mobile:true});
+        await waitForPage(client, 'innerWidth === 390');
+        await click('#mindMapOverlay [data-action="fit"]');
+        await contextClick(node('root'));
+        await click('#mindMapOverlay [data-node="root"] details[open] [data-action="rename"]');
+        await waitForPage(client, inputFocused, 1500);
+        assert.equal(await client.evaluate('document.activeElement.value'), original.title);
+        await keyPress('Escape', 'Escape', 27);
+        await client.call('Emulation.setDeviceMetricsOverride', {width:1440,height:900,deviceScaleFactor:1,mobile:false});
+        await waitForPage(client, 'innerWidth === 1440');
+        await click('#mindMapOverlay [data-action="fit"]');
+      });
+    }
+    await check('return to gallery and reopen saved graph', async () => {
+      await click(button('back'));
+      await waitForPage(client, "document.querySelector('#mindMapOverlay').hidden");
+      await click(gallery);
+      await ready();
+      const map = await read();
+      assert.ok(map.nodes.some(item => item.id === 'right' && item.text === '已改名的右侧主题'));
+      const left = map.nodes.find(item => item.id === 'left');
+      assert.ok(left.children.includes('leaf'));
+      for (const label of ['从工具栏添加','从节点旁添加']) {
+        assert.ok(map.nodes.some(item => item.text === label));
+        assert.ok((await client.evaluate("document.querySelector('#mindMapOverlay').innerText")).includes(label));
+      }
+    });
+    for (const [label, result] of outcomes) console.log(`${label}: ${result}`);
+  } catch (error) {
+    if (client?.navigationEvents.length) console.error(client.navigationEvents);
+    throw error;
+  } finally {
+    client?.close();
+    await stopProcess(browser);
+    await stopProcess(server);
+    assert.equal(path.dirname(temporary), os.tmpdir());
+    fs.rmSync(temporary, {recursive:true, force:true, maxRetries:5, retryDelay:200});
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

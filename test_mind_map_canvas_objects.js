@@ -193,7 +193,8 @@ async function main() {
       const popup = ${menu};
       const bounds = popup?.getBoundingClientRect();
       const canvas = document.querySelector('.mind-map-canvas').getBoundingClientRect();
-      return Boolean(bounds && bounds.height > 0 && bounds.top >= canvas.top && bounds.bottom <= canvas.bottom);
+      return Boolean(bounds && bounds.height > 0 && bounds.top >= canvas.top && bounds.bottom <= canvas.bottom &&
+        popup.closest('.mind-map-node-tools').style.getPropertyValue('--mind-tool-menu-height'));
     })()`);
     const scroll = await client.evaluate(`(() => {
       const details = ${menu};
@@ -201,7 +202,14 @@ async function main() {
       return details.scrollHeight > details.clientHeight ? {x:left + width / 2, y:top + height / 2} : null;
     })()`);
     if (scroll) {
+      await mouse('mouseMoved', scroll, 0, 'none');
+      await waitForPage(client, `${menu}.matches(':hover')`);
+      await client.evaluate(`window.menuWheelReceived = new Promise(resolve => {
+        document.addEventListener('wheel', event => resolve(${menu}.contains(event.target)), {once:true, passive:true});
+      }); true`);
       await client.call('Input.dispatchMouseEvent', {type:'mouseWheel', ...scroll, deltaY:300, deltaX:0});
+      assert.ok(await client.evaluate('Promise.race([window.menuWheelReceived, new Promise(r => setTimeout(() => r(false), 2000))])'),
+        'wheel reaches the open topic menu');
       await waitForPage(client, `${menu}.scrollTop > 0`);
     }
     await click(`[data-node="${floating.id}"] details[open] [data-action="delete"]`);

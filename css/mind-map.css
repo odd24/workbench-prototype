@@ -278,20 +278,56 @@ body:has(.mind-map-overlay:not([hidden])) { overflow: hidden; scrollbar-gutter: 
 .mind-map-canvas[data-layout="down"] .drop-before::before { left: -8px; right: auto; }
 .mind-map-canvas[data-layout="down"] .drop-after::after { right: -8px; left: auto; }
 
-.mind-map-overlay .mind-map-fold {
+.mind-map-overlay button.mind-map-fold:not(.mind-map-label) {
   position: absolute;
-  top: -11px;
-  right: -11px;
+  top: 50%;
+  left: 100%;
+  transform: translateY(-50%);
   z-index: 1;
-  min-width: 22px;
-  min-height: 22px;
-  padding: 1px 5px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--surface);
-  font-size: 11px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--branch) 55%, var(--mind-text));
 }
-.mind-map-node:not(:hover):not(:focus-within):not(.selected) .mind-map-fold[aria-expanded="true"] { opacity: 0; }
+.mind-map-node-underline > .mind-map-fold[data-direction]:not([data-direction="down"]) { top: calc(100% - 1px); }
+.mind-map-overlay button.mind-map-fold[data-direction="left"] { left: auto; right: 100%; }
+.mind-map-overlay button.mind-map-fold[data-direction="down"] {
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.mind-map-fold-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  height: 14px;
+  border: 1px solid color-mix(in srgb, var(--branch) 50%, var(--mind-paper));
+  border-radius: 8px;
+  background: var(--mind-paper);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.mind-map-fold[aria-expanded="true"] .mind-map-fold-mark::before {
+  content: '';
+  width: 6px;
+  height: 1px;
+  background: currentColor;
+}
+.mind-map-fold[aria-expanded="false"] .mind-map-fold-mark { min-width: 18px; padding-inline: 4px; }
+.mind-map-fold:is(:hover, :focus-visible) .mind-map-fold-mark {
+  border-color: currentColor;
+  background: color-mix(in srgb, var(--branch) 12%, var(--mind-paper));
+}
+.mind-map-node:not(:hover):not(:focus-within) .mind-map-fold[aria-expanded="true"] {
+  opacity: 0;
+  pointer-events: none;
+}
+.mind-map-canvas.is-dragging .mind-map-fold { visibility: hidden; }
 .mind-map-node-tools button:not(.mind-map-label), .mind-map-node-tools summary {
   min-height: 28px;
   padding: 3px 5px;
@@ -401,43 +437,35 @@ body:has(.mind-map-overlay:not([hidden])) { overflow: hidden; scrollbar-gutter: 
 }
 
 .mind-map-input {
-  z-index: 3;
-  width: max(155px, 100%);
-  max-height: 65vh;
-  resize: none;
-  overflow: auto;
-  scrollbar-width: thin;
-  padding: 8px 13px;
-  border: 2px solid var(--accent, #3476ce);
-  border-radius: 10px;
-  background: var(--surface);
-  color: var(--node-ink, inherit);
-  font: var(--node-font, 500 15px/22px "Microsoft YaHei UI", sans-serif);
-  line-height: var(--node-line-height, 22px);
-}
-
-.mind-map-node-root > .mind-map-input {
-  min-width: 175px;
-  text-align: center;
-  background: var(--node-fill, var(--mind-root-fill));
-  color: var(--node-ink, var(--mind-root-ink));
-  border-color: var(--mind-selection);
-}
-.mind-map-node-root > .mind-map-input::placeholder { color: #e1e7fa; }
-.mind-map-input.mind-map-addition {
+  display: block;
   box-sizing: border-box;
   width: 100%;
   height: 100%;
-  max-height: none;
-  padding: calc(var(--node-pad-y) - 2px) calc(var(--node-pad-x) - 3px);
-  border-radius: var(--node-radius, 8px);
-  text-align: var(--node-align, left);
-  overflow-wrap: anywhere;
+  min-height: 0;
+  resize: none;
+  overflow: auto;
+  scrollbar-width: none;
+  padding: var(--node-pad-y) var(--node-pad-x);
+  border: 0;
+  border-radius: var(--node-radius);
+  background: var(--node-fill);
+  color: var(--node-ink, var(--mind-text));
+  font: var(--node-font);
+  line-height: var(--node-line-height);
+  text-align: var(--node-align);
+  word-break: break-all;
 }
-.mind-map-input.mind-map-addition:focus {
-  border-color: var(--mind-selection);
-  outline: none;
-  box-shadow: none;
+
+.mind-map-node-underline > .mind-map-input { background: transparent; }
+.mind-map-input::placeholder { color: currentColor; opacity: .72; }
+.mind-map-input::selection {
+  --selection-tint: color-mix(in srgb, var(--branch) 55%, var(--node-ink));
+  background-color: color-mix(in srgb, var(--selection-tint) 27%, transparent);
+  color: var(--node-ink);
+}
+.mind-map-overlay .mind-map-node > .mind-map-input:focus {
+  outline: 1px solid var(--mind-selection);
+  outline-offset: 1px;
 }
 
 .mind-map-format {

@@ -78,6 +78,13 @@ async function main() {
     await click('[data-tree] [data-action=open]');
     await waitForPage(client, "!document.querySelector('#mindMapOverlay').hidden && document.querySelectorAll('#mindMapOverlay [data-node]').length === 10");
     await client.call('Emulation.setDeviceMetricsOverride', {width:1440,height:900,deviceScaleFactor:1,mobile:false});
+    await click(`.mind-map-node[data-node="${branches[1].children[0]}"] .mind-map-label`);
+    await key(' ', 32);
+    await client.evaluate("document.querySelector('.mind-map-world svg path').dataset.reflowProbe = 'present'");
+    await text('短文');
+    assert.ok(await client.evaluate("document.querySelector('.mind-map-world svg path[data-reflow-probe]')?.isConnected"),
+      'short text that fits the minimum node width preserves the current layout');
+    await key('Escape', 27);
     async function draftPlacement() {
       return client.evaluate(`(() => {
         const input = document.activeElement;
@@ -246,6 +253,38 @@ async function main() {
     assert.equal(await client.evaluate(`getComputedStyle(${select(label)}).fontSize`), '28px');
     assert.equal(await client.evaluate(`getComputedStyle(${select(label)}).color`), 'rgb(10, 32, 64)');
     assert.equal(await client.evaluate(`getComputedStyle(${select(label)}).fontStyle`), 'italic');
+    const edited = '上线检查清单，包含一段需要在原主题内换行的中文补充说明'.repeat(3);
+    const appearance = `(element => {
+      const css = getComputedStyle(element);
+      return [css.width, css.height, css.borderRadius, css.backgroundColor, css.color,
+        css.font, css.padding, css.textAlign];
+    })`;
+    await click(label);
+    const beforeEdit = await client.evaluate(`${appearance}(${select(label)})`);
+    await key(' ', 32);
+    const input = `.mind-map-node[data-node="${active}"] .mind-map-input`;
+    assert.deepEqual(await client.evaluate(`${appearance}(${select(input)})`), beforeEdit);
+    assert.deepEqual(await client.evaluate(`(() => {
+      const input = ${select(input)};
+      const css = getComputedStyle(input);
+      return [input === document.activeElement, input.selectionStart, input.selectionEnd,
+        css.borderTopWidth, css.outlineWidth, Boolean(input.parentElement.querySelector('.mind-map-node-tools'))];
+    })()`), [true, 0, '上线检查清单'.length, '0px', '1px', false]);
+    await text(edited);
+    assert.ok(await client.evaluate(`(() => {
+      const input = ${select(input)};
+      const css = getComputedStyle(input);
+      return input === document.activeElement && input.selectionStart === input.value.length &&
+        input.offsetHeight === input.parentElement.offsetHeight &&
+        input.offsetWidth === input.parentElement.offsetWidth &&
+        input.offsetHeight > parseFloat(${JSON.stringify(beforeEdit[1])}) &&
+        input.scrollHeight <= input.clientHeight + 1;
+    })()`), 'long text reflows the topic and remains visible in the matching textarea');
+    await enter();
+    await click(button('back'));
+    await waitForPage(client, "document.querySelector('#mindMapOverlay').hidden");
+    await click('[data-tree] [data-action=open]');
+    await waitForPage(client, `!document.querySelector('#mindMapOverlay').hidden && ${select(label)}?.textContent.replaceAll('\\n', '') === ${JSON.stringify(edited)}`);
     const styledDownloads = path.join(base, 'styled-downloads');
     fs.mkdirSync(styledDownloads);
     await client.call('Browser.setDownloadBehavior', {behavior:'allow', downloadPath:styledDownloads});

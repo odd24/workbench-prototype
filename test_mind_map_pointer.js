@@ -353,9 +353,18 @@ async function main() {
         await persisted(map => map.nodes.find(item => item.id === 'left').children[0] === 'leaf');
       });
       await check('adding a child to a collapsed branch expands it and keeps earlier children', async () => {
-        await click('#mindMapOverlay [data-node="right"] [data-action="fold"]');
+        const fold = '#mindMapOverlay [data-node="right"] [data-action="fold"]';
+        await mouse('mouseMoved', await center(node('right')), 0);
+        assert.ok(await client.evaluate(`(() => {
+          const button = ${find(fold)}, mark = button.firstElementChild.getBoundingClientRect();
+          const hit = button.getBoundingClientRect(), label = ${find(node('right'))}.getBoundingClientRect();
+          return getComputedStyle(button).opacity === '1' && hit.left >= label.right - 1
+            && mark.height < hit.height && Math.abs((mark.top + mark.bottom - label.top - label.bottom) / 2) < 1;
+        })()`));
+        await click(fold);
         const before = await persisted(map => map.nodes.find(item => item.id === 'right').collapsed);
         const branch = before.nodes.find(item => item.id === 'right');
+        assert.ok(await client.evaluate(`Number(${find(fold)}.textContent) >= 1 && ${find(fold)}.getAttribute('aria-expanded') === 'false'`));
         await click(node('right'));
         await click('#mindMapOverlay [data-node="right"] [data-action="child"]');
         await waitForPage(client, inputFocused, 1500);

@@ -334,13 +334,20 @@
       if (children.length) {
         const count = box.node.collapsed ? children.reduce((sum, id) => sum + model.branch(nodes, id).length, 0) : 0;
         const text = box.node.collapsed ? `展开，含 ${count} 个隐藏主题` : '折叠分支';
-        const fold = button(box.node.collapsed ? `＋${count}` : '−', 'fold', text);
+        const fold = button('', 'fold', text);
         fold.className = 'mind-map-fold';
+        fold.dataset.direction = graph.layout === 'down' ? 'down'
+          : graph.layout === 'left' || box.side === 'left' ? 'left' : 'right';
+        const mark = document.createElement('span');
+        mark.className = 'mind-map-fold-mark';
+        mark.setAttribute('aria-hidden', 'true');
+        if (box.node.collapsed) mark.textContent = count;
+        fold.append(mark);
         fold.setAttribute('aria-label', text);
         fold.setAttribute('aria-expanded', String(!box.node.collapsed));
         element.append(fold);
       }
-      if (commandFocus && box.node.id === selected && !editor?.add) addTools(box, element, graph);
+      if (commandFocus && box.node.id === selected && !editor) addTools(box, element, graph);
     }
 
     function addTools(box, element, graph) {
@@ -354,6 +361,12 @@
       summary.textContent = '节点操作';
       const menu = document.createElement('div');
       menu.className = 'mind-map-tool-menu';
+      menu.addEventListener('wheel', event => {
+        event.preventDefault();
+        const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? menu.clientHeight
+          : event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+        menu.scrollTop += event.deltaY * unit;
+      }, {passive:false});
       more.append(summary, menu);
       const withShortcut = (item, shortcut) => {
         const key = document.createElement('kbd');
@@ -402,10 +415,12 @@
     }
 
     function render({anchor, focus = false} = {}) {
-      const graph = editor?.add && !preview ? model.copy(state.graph) : preview || state.graph;
-      if (editor?.add && !preview) {
-        const label = [...editor.input.value.trim()].slice(0, 500).join('');
-        insertTopic(graph, editor.id, editor.add, label || editor.input.placeholder);
+      const graph = preview || (editor ? model.copy(state.graph) : state.graph);
+      if (editor && !preview) {
+        const {id, add, input} = editor;
+        const label = [...input.value].slice(0, id === graph.root_id ? 120 : 500).join('');
+        if (add) insertTopic(graph, id, add, label || input.placeholder);
+        else model.byId(graph).get(id).text = label;
       }
       const activeId = editor?.id ?? selected;
       canvas.dataset.layout = graph.layout;
@@ -612,7 +627,7 @@
         editor.composing = false;
         editor.confirmAfterSpace = editor.spaceCandidate;
         if (!editor.observedCandidate && !editor.confirmAfterSpace) editor.unknownCandidateUntil = performance.now() + 40;
-        if (add) render();
+        render({anchor:id});
         persistDraft();
       });
       input.addEventListener('input', event => {
@@ -621,24 +636,18 @@
             !['insertCompositionText', 'insertFromComposition'].includes(event.inputType)) {
           editor.confirmAfterSpace = false;
         }
-        if (add) {
-          if (!editor.composing && !event.isComposing) render();
-        } else resizeInput(input);
+        if (!editor.composing && !event.isComposing) {
+          const box = geometry.boxes.get(id);
+          const fitsMinimum = box && box.width === box.style.minWidth && box.lines.length === 1 &&
+            input.scrollHeight <= input.clientHeight && input.scrollWidth <= input.clientWidth;
+          if (add || !fitsMinimum) render({anchor:id});
+        }
         persistDraft();
       });
       render({anchor:add ? selected : null, focus:true});
-      if (add) reveal(id);
-      else resizeInput(input);
+      reveal(id);
       input.select();
       persistDraft();
-    }
-
-    function resizeInput(input) {
-      const bounds = getComputedStyle(input);
-      const border = parseFloat(bounds.borderTopWidth) + parseFloat(bounds.borderBottomWidth);
-      const line = parseFloat(bounds.lineHeight) || 22;
-      input.style.height = '0px';
-      input.style.height = `${Math.max(30, line, input.scrollHeight + border)}px`;
     }
 
     function insertTopic(graph, id, add, text) {

@@ -16,6 +16,8 @@ from .configuration import ConfigurationRepository
 from .documents import DocumentRepository
 from .external_editor import open_file_external, open_markdown_external
 from .markdown_io import load_markdown, now_iso, slugify
+from .mind_map_categories import MindMapCategories
+from .mind_maps import MindMapRepository
 from .projects import ProjectRepository
 from .persistence import atomic_write_json
 from .write_coordinator import coordinated
@@ -42,10 +44,11 @@ class Repository:
         self.global_assets_dir = self.root / "assets"
         self.documents_dir = self.root / "documents"
         self.concept_maps_dir = self.root / "concept-maps"
+        self.mind_maps_dir = self.root / "mind-maps"
         self.trash_dir = self.root / ".trash"
         self.history_dir = self.root / "history"
         self.config_dir = self.root / "config"
-        for directory in (self.projects_dir, self.global_ideas_dir, self.global_assets_dir, self.documents_dir, self.concept_maps_dir, self.trash_dir, self.history_dir, self.config_dir):
+        for directory in (self.projects_dir, self.global_ideas_dir, self.global_assets_dir, self.documents_dir, self.concept_maps_dir, self.mind_maps_dir, self.trash_dir, self.history_dir, self.config_dir):
             directory.mkdir(parents=True, exist_ok=True)
         self._ensure_config()
         self._record_repository = RecordRepository(
@@ -94,6 +97,11 @@ class Repository:
             self._move_to_trash,
         )
         self._concept_map_repository = ConceptMapRepository(self.concept_maps_dir, self.config_dir, self._record_id_lock, self._move_to_trash)
+        self._mind_map_repository = MindMapRepository(
+            self.mind_maps_dir, self.history_dir, self.config_dir,
+            self.project, self._trash_index, self._move_to_trash,
+        )
+        self._mind_map_categories = MindMapCategories(self.config_dir / "mind-map-categories.json", self._mind_map_repository)
         from .agent_concept_authorization import restrict_graph_categories
         self._concept_map_repository.before_category_change = lambda names: restrict_graph_categories(self, names)
         self._attachment_repository = AttachmentRepository(
@@ -439,6 +447,10 @@ class Repository:
             from .agent_project_delete_execution import verify_restore_destination
             from .project_delete_tree import move_tree
             move_tree(self.root, source, destination, planned_paths[2], lambda _:verify_restore_destination(self, planned_paths))
+        elif item.get('kind') == 'mind-map':
+            if source != self.trash_dir / token or item.get('token') != token:
+                raise ValueError('思维导图回收站路径无效')
+            destination = self._mind_map_repository.trash_destination(item, source)
         elif destination.exists():
             if item.get('kind') == 'concept-map':
                 from .write_coordinator import RevisionConflict
@@ -536,6 +548,49 @@ class Repository:
 
     def _normalize_concept_map(self, payload: dict, current: dict | None = None) -> dict:
         return self._concept_map_repository.normalize(payload, current)
+
+    def list_mind_maps(self):
+        return self._mind_map_repository.list()
+
+    def get_mind_map(self, map_id):
+        return self._mind_map_repository.get(map_id)
+
+    @coordinated
+    def create_mind_map(self, payload):
+        return self._mind_map_repository.create(payload)
+
+    @coordinated
+    def update_mind_map(self, map_id, payload):
+        return self._mind_map_repository.update(map_id, payload)
+
+    @coordinated
+    def delete_mind_map(self, map_id, payload):
+        return self._mind_map_repository.delete(map_id, payload)
+
+    def list_mind_map_history(self, map_id):
+        return self._mind_map_repository.list_history(map_id)
+
+    def get_mind_map_history(self, map_id, version):
+        return self._mind_map_repository.get_history(map_id, version)
+
+    @coordinated
+    def restore_mind_map_history(self, map_id, version, payload):
+        return self._mind_map_repository.restore_history(map_id, version, payload)
+
+    def mind_map_categories(self):
+        return self._mind_map_categories.list()
+
+    @coordinated
+    def save_mind_map_categories(self, categories):
+        return self._mind_map_categories.save(categories)
+
+    @coordinated
+    def rename_mind_map_category(self, old_name, new_name):
+        return self._mind_map_categories.rename(old_name, new_name)
+
+    @coordinated
+    def delete_mind_map_category(self, name):
+        return self._mind_map_categories.delete(name)
 
     def list_concept_maps(self) -> list[dict]:
         return self._concept_map_repository.list()

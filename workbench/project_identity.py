@@ -83,7 +83,7 @@ def disk_occupied(root):
     if not isinstance(index, dict):
         raise ValueError('回收站占用格式不受支持')
     for token, entry in index.items():
-        if not isinstance(entry, dict) or entry.get('token') != token or entry.get('kind') not in {'project', 'record', 'document', 'concept-map'}:
+        if not isinstance(entry, dict) or entry.get('token') != token or entry.get('kind') not in {'project', 'record', 'document', 'concept-map', 'mind-map'}:
             raise ValueError('回收站占用格式不受支持')
         if entry['kind'] == 'project':
             used.add(identity_key(entry['id']))

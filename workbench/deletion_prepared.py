@@ -112,7 +112,7 @@ def read_trash_index(root):
         raise ValueError('回收索引不是对象')
     required = {'token', 'id', 'kind', 'title', 'deleted_at', 'original_path', 'trash_path'}
     for key, value in index.items():
-        if not isinstance(value, dict) or not required <= value.keys() or value['token'] != key or not isinstance(key, str) or '/' in key or '\\' in key or key in {'.', '..'} or value['kind'] not in {'project', 'record', 'document', 'concept-map'} or any(not isinstance(value[name], str) for name in required):
+        if not isinstance(value, dict) or not required <= value.keys() or value['token'] != key or not isinstance(key, str) or '/' in key or '\\' in key or key in {'.', '..'} or value['kind'] not in {'project', 'record', 'document', 'concept-map', 'mind-map'} or any(not isinstance(value[name], str) for name in required):
             raise ValueError('回收索引成员未知或损坏')
         datetime.fromisoformat(value['deleted_at'])
         if 'delete_schema_version' in value and (type(value['delete_schema_version']) is not int or value['delete_schema_version'] != (2 if value['kind'] == 'project' else 1) or set(value) != required | {'delete_schema_version', 'original_relative_path', 'agent_operation_id'}):

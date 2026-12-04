@@ -260,6 +260,25 @@ class WorkbenchHandler(SimpleHTTPRequestHandler):
         if not payload.get('expected_revision'):
             raise RevisionConflict('概念图保存协议已升级，请刷新页面后重新读取；未覆盖磁盘内容')
 
+    def _get_mind_map_resource(self, path: str) -> bool:
+        if path == "/api/mind-maps":
+            self._json(self.repository.list_mind_maps())
+        elif path == "/api/mind-map-categories":
+            self._json(self.repository.mind_map_categories())
+        elif path.startswith("/api/mind-maps/"):
+            parts = path.split('/')[3:]
+            if len(parts) == 1:
+                self._json(self.repository.get_mind_map(parts[0]))
+            elif len(parts) == 2 and parts[1] == 'history':
+                self._json(self.repository.list_mind_map_history(parts[0]))
+            elif len(parts) == 3 and parts[1] == 'history':
+                self._json(self.repository.get_mind_map_history(parts[0], parts[2]))
+            else:
+                raise FileNotFoundError(path)
+        else:
+            return False
+        return True
+
     def _get_concept_map_resource(self, path: str) -> bool:
         if path == "/api/concept-maps":
             self._json(self.repository.list_concept_maps())
@@ -362,7 +381,8 @@ class WorkbenchHandler(SimpleHTTPRequestHandler):
                 return self._json(self.repository.list_tags())
             if path == "/api/trash":
                 return self._json(self.repository.list_trash())
-            if self._get_document_resource(path) or self._get_concept_map_resource(path):
+            if (self._get_document_resource(path) or self._get_concept_map_resource(path)
+                    or self._get_mind_map_resource(path)):
                 return
             if path == "/api/export":
                 project_id = (query.get("project") or [None])[0]
@@ -422,6 +442,13 @@ class WorkbenchHandler(SimpleHTTPRequestHandler):
                 return self._json(self.repository.restore_document_history(path.split("/")[-2], payload.get("version", ""), payload.get("expected_revision")))
             if path == "/api/documents":
                 return self._json(self.repository.create_document(self._body()), HTTPStatus.CREATED)
+            if path == "/api/mind-maps":
+                return self._json(self.repository.create_mind_map(self._body()), HTTPStatus.CREATED)
+            if path.startswith('/api/mind-maps/') and path.endswith('/restore'):
+                parts = path.split('/')[3:]
+                if len(parts) != 4 or parts[1] != 'history':
+                    raise FileNotFoundError(path)
+                return self._json(self.repository.restore_mind_map_history(parts[0], parts[2], self._body()))
             if path.startswith('/api/concept-maps/') and path.endswith('/restore'):
                 parts = path.strip('/').split('/')
                 if len(parts) != 6 or parts[3] != 'history':
@@ -529,6 +556,8 @@ class WorkbenchHandler(SimpleHTTPRequestHandler):
                 return self._json(self.repository.save_document_sort(self._body()))
             if path == "/api/document-categories":
                 return self._json(self.repository.save_document_categories(self._body().get("categories", [])))
+            if path == "/api/mind-map-categories":
+                return self._json(self.repository.save_mind_map_categories(self._body().get("categories", [])))
             if path == "/api/concept-map-categories":
                 return self._json(self.repository.save_concept_map_categories(self._body().get("categories", [])))
             if path == "/api/status-templates":
@@ -563,6 +592,11 @@ class WorkbenchHandler(SimpleHTTPRequestHandler):
             if path == "/api/document-categories/rename":
                 payload = self._body()
                 return self._json(self.repository.rename_document_category(payload.get("old_name", ""), payload.get("new_name", "")))
+            if path == "/api/mind-map-categories/rename":
+                payload = self._body()
+                return self._json(self.repository.rename_mind_map_category(payload.get("old_name", ""), payload.get("new_name", "")))
+            if path.startswith("/api/mind-maps/"):
+                return self._json(self.repository.update_mind_map(path.removeprefix("/api/mind-maps/"), self._body()))
             if path == "/api/concept-map-categories/rename":
                 payload = self._body()
                 return self._json(self.repository.rename_concept_map_category(payload.get("old_name", ""), payload.get("new_name", "")))
@@ -606,6 +640,10 @@ class WorkbenchHandler(SimpleHTTPRequestHandler):
                 return self._json(self.repository.batch_delete_assets(str(payload.get("project_id", "")), payload.get("selections", [])))
             if path.startswith("/api/document-categories/"):
                 return self._json(self.repository.delete_document_category(path.rsplit("/", 1)[-1]))
+            if path.startswith("/api/mind-map-categories/"):
+                return self._json(self.repository.delete_mind_map_category(path.removeprefix("/api/mind-map-categories/")))
+            if path.startswith("/api/mind-maps/"):
+                return self._json(self.repository.delete_mind_map(path.removeprefix("/api/mind-maps/"), self._body()))
             if path.startswith("/api/concept-map-categories/"):
                 return self._json(self.repository.delete_concept_map_category(path.rsplit("/", 1)[-1]))
             if path.startswith("/api/documents/"):

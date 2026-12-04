@@ -60,7 +60,7 @@ def occupied_ids(repository):
         if not isinstance(index, dict):
             raise ValueError('回收站索引格式无效')
         for token, item in index.items():
-            if not isinstance(item, dict) or item.get('token') != token or not isinstance(item.get('id'), str) or item.get('kind') not in {'project', 'document', 'record', 'concept-map'}:
+            if not isinstance(item, dict) or item.get('token') != token or not isinstance(item.get('id'), str) or item.get('kind') not in {'project', 'document', 'record', 'concept-map', 'mind-map'}:
                 raise ValueError('回收站占用不受支持')
             if item['kind'] == 'concept-map':
                 key = graph_id(item['id'])

@@ -120,6 +120,67 @@ async function main() {
       await toolbar('undo');
     }
 
+    const spaceCases = [
+      {label:'observed Space confirmation, then delayed Enter and Enter repeats', action:'confirm', delay:1600},
+      {label:'later text input clears Space confirmation', action:'input'},
+      {label:'new composition clears Space confirmation', action:'composition'},
+      {label:'pointer reposition clears Space confirmation', action:'pointer'},
+      {label:'Tab still adds a child', action:'tab'},
+      {label:'Ctrl+Enter still commits to selection', action:'commit'},
+    ];
+    for (const scenario of spaceCases) {
+      await click(node('right'));
+      await key('F2', 113);
+      const result = await execute(`(async () => {
+        const {action, delay} = ${JSON.stringify(scenario)};
+        const input = document.activeElement;
+        function dispatch(type, properties) {
+          const event = new KeyboardEvent(type, {...properties, bubbles:true, cancelable:true});
+          input.dispatchEvent(event);
+          return event.defaultPrevented;
+        }
+        function composition(action) {
+          input.dispatchEvent(new CompositionEvent('composition' + action, {bubbles:true}));
+        }
+        composition('start');
+        const space = {key:'Process', code:'Space', keyCode:229};
+        const yielded = !dispatch('keydown', {...space, isComposing:true});
+        input.dispatchEvent(new InputEvent('beforeinput', {bubbles:true, isComposing:true, inputType:'insertCompositionText'}));
+        input.value = '空格选择候选';
+        input.dispatchEvent(new InputEvent('input', {bubbles:true, isComposing:true, inputType:'insertCompositionText'}));
+        composition('end');
+        dispatch('keyup', space);
+        if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+        const enter = {key:'Enter', code:'Enter', keyCode:13};
+        let held = true;
+        if (action === 'confirm') {
+          held = dispatch('keydown', enter) && document.activeElement === input && input.value === '空格选择候选';
+          held = dispatch('keydown', {...enter, repeat:true}) && document.activeElement === input && held;
+          dispatch('keyup', enter);
+        } else if (action === 'input') {
+          input.value += '!';
+          input.dispatchEvent(new InputEvent('input', {bubbles:true, inputType:'insertText'}));
+        } else if (action === 'composition') {
+          composition('start');
+          const digit = {key:'Process', code:'Digit2', keyCode:229};
+          dispatch('keydown', {...digit, isComposing:true});
+          composition('end');
+          dispatch('keyup', digit);
+        } else if (action === 'pointer') {
+          input.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true}));
+        }
+        const command = action === 'tab' ? {key:'Tab', code:'Tab'} : {...enter, ctrlKey:action === 'commit'};
+        const handled = dispatch('keydown', command);
+        const expectedFocus = action === 'commit' ? '.mind-map-label' : '.mind-map-input';
+        const advanced = document.activeElement !== input && document.activeElement.matches(expectedFocus);
+        return {yielded, held, handled, advanced};
+      })()`);
+      assert.deepEqual(result, {yielded:true, held:true, handled:true, advanced:true}, scenario.label);
+      if (scenario.action !== 'commit') await key('Escape', 27);
+      assert.equal(await count(), 10);
+      await toolbar('undo');
+    }
+
     const drag = async (source, target, cue) => {
       await click(node(source));
       const center = selector => execute(`(() => {const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:rect.left+rect.width/2,y:rect.top+rect.height/2};})()`);

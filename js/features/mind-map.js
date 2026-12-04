@@ -244,20 +244,30 @@
       input.setAttribute('aria-label', id === state.graph.root_id ? '中心主题' : '主题文字');
       input.placeholder = id === state.graph.root_id ? '输入中心主题' : '输入主题';
       input.value = value ?? model.byId(state.graph).get(id)?.text ?? '';
-      editor = {id, add, input, composing:false, composingKeys:new Set(), observedCandidate:false, unknownCandidateUntil:0};
+      editor = {
+        id, add, input, composing:false, composingKeys:new Set(), observedCandidate:false,
+        unknownCandidateUntil:0, spaceCandidate:false, confirmAfterSpace:false,
+      };
       input.addEventListener('compositionstart', () => {
         if (editor?.input !== input) return;
         editor.composing = true;
         editor.observedCandidate = false;
         editor.unknownCandidateUntil = 0;
+        editor.spaceCandidate = false;
+        editor.confirmAfterSpace = false;
       });
       input.addEventListener('compositionend', () => {
         if (editor?.input !== input) return;
         editor.composing = false;
-        if (!editor.observedCandidate) editor.unknownCandidateUntil = performance.now() + 40;
+        editor.confirmAfterSpace = editor.spaceCandidate;
+        if (!editor.observedCandidate && !editor.confirmAfterSpace) editor.unknownCandidateUntil = performance.now() + 40;
         persistDraft();
       });
-      input.addEventListener('input', () => {
+      input.addEventListener('input', event => {
+        if (editor?.input === input && !editor.composing && !event.isComposing &&
+            !['insertCompositionText', 'insertFromComposition'].includes(event.inputType)) {
+          editor.confirmAfterSpace = false;
+        }
         resizeInput(input);
         persistDraft();
       });
@@ -709,11 +719,22 @@
         if (event.isComposing || editor.composing || event.keyCode === 229) {
           if (entryKey) editor.composingKeys.add(entryKey);
           if (entryKey || isCandidateDigit(event)) editor.observedCandidate = true;
+          if (editor.composing || event.isComposing) {
+            editor.spaceCandidate = event.code === 'Space' || key === ' ';
+          }
           return;
         }
         // A candidate key may be reported again after compositionend while still held.
         // Release it on keyup so a deliberate next key has no timing dependency.
         if (entryKey && editor.composingKeys.has(entryKey)) {
+          event.preventDefault();
+          return;
+        }
+        // A Space-confirmed candidate leaves the first plain Enter with the current
+        // edit. Follow the key release so a held Enter cannot open a new topic.
+        if (key === 'Enter' && !mod && !event.shiftKey && !event.altKey && editor.confirmAfterSpace) {
+          editor.confirmAfterSpace = false;
+          editor.composingKeys.add(entryKey);
           event.preventDefault();
           return;
         }
@@ -814,6 +835,7 @@
       if (!editor) return;
       editor.observedCandidate = true;
       editor.unknownCandidateUntil = 0;
+      editor.confirmAfterSpace = false;
     }, true);
     global.addEventListener('blur', () => {
       editor?.composingKeys.clear();

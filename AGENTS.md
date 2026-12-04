@@ -390,3 +390,7 @@ AG-139 分类写入接点使用三类目录的领域原字节计划和唯一 Pro
 AG-140 工作流接点以现有模板/全局状态配置和项目、记录 Markdown 为事实源。`workflow_write_grants` schema1、registry9/auth10/日志10、`workflow_mutation@1`/execution8；授权按模板身份与操作，状态细分至记录类型。新建、复制和项目切换许可一次消费。活动影响必须完整预览且可读取，使用中状态必须映射。旧 HTTP 实质变更也经同一计划及本机批准。保持原记录 ID、正文、手动排序、历史，待办完成由目标状态派生。过期历史状态由本机明确选择，原历史与回收字节保留。实施状态见独立台账。
 
 AG-144使用proposal4/sha256-json-v4、manifest4/execution9与四家族@2，同一ProposalStore及原领域Prepared。正常prepare白名单默认direct，explicit review及旧schema1～3保留原确认；旧pending返回legacy_review不代提交。服务接受不构成人类预览/批准，禁止伪preview_digest/approval。recorded无manifest只读查询不执行；已受理未知/第三方状态保留，已发布仅补原回执。v4完整提案长期保留。附件首次accept短锁重读state/version和全格式，长copy/hash/socket锁外，发布再验workspace/授权世代。管理完整记录无业务批准控件，独立项目访问继续本机完整预览批准。状态/实际门禁以独立台账为准。
+
+## 思维导图维护
+
+树模型、画布和图库分别在 `js/features/mind-map-model.js`、`mind-map.js` 和 `mind-map-library.js`。修改树格式或交互时按 [MM 验收清单](docs/MIND_MAP_ACCEPTANCE.md) 核对完整树、原字节历史、创建重试和两类图的隔离。使用独立临时库与浏览器配置运行专项。

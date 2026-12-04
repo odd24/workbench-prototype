@@ -292,3 +292,7 @@ Windows 固定 NTFS 同卷目录句柄可验证原对象并执行不覆盖移动
 schema4提案完整候选、原内容、依赖、当前授权版本、服务接受依据、逻辑/具体计划及原回执长期保留，不参与旧30天正文清理。manifest4/execution9先原子保存完整原字节计划，再沿同域Prepared执行。recorded无manifest的GET/管理查看/启动不发布；同请求重试需当前授权与版本。已受理未知状态、缺history或物理身份证据保留，不重建、不自动清理。采用匹配版本的原report/abandon入口；显式接受盘态不代表回滚或业务完成。
 
 旧版本读到新schema应零写受阻；不能删.agent日志或降版本绕过。完整目录迁移/备份仍须匹配私人配置；可移植ZIP不含私人接受或执行记录。最低确认配置仍供review/旧提案；免业务确认不改变管理授权、逐文件、共同附件和独立项目访问批准。新默认接口/浏览器专项为`python -m unittest -v test_agent_direct_entry`、`node test_agent_direct_workflows.js`；旧试点提示及验收夹具明确execution_mode=review，禁止“只预览”提示省略mode后意外发布。
+
+## 思维导图验收与备份
+
+按[专项验收清单](MIND_MAP_ACCEPTANCE.md)在临时库绘制十主题样图。完整 ZIP 包含树、分类、历史和已删除身份的占用标记。恢复整个工作台时一并保留这些文件。若历史已写而正文保存报错，先重读正文及其 revision、历史列表，再决定是否按新版本保存。批量分类变更中断时，重读各图与分类后继续处理剩余成员。

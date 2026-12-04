@@ -315,3 +315,9 @@ B 阶段 Markdown manifest4 原子包含 UTF-8 before/after 原字节字符串�
 C 阶段四家族分别为 markdown@2/concept_map@2/attachment@2/project_create@2，旧@1及execution1～8不变。图identity/source_target/完整警告和项目完整排序原字节额外纳入audit_snapshot；图仍同域Prepared JSON历史/CAS及单调ID。附件@2保留ready绑定、策略/owner版本、原metadata、二进制copy_evidence、同句柄rename和持久消费；hash/copy锁外，首次manifest受理前同一短锁重读记录/state/版本及所有格式，history后metadata前复验。已有发布字节缺失不重建。项目@2在原stage/publish/sort函数消费manifest内README及排序原字节，原目录物理身份与完整树仍必需，发布中未知状态不重发。项目访问仍需独立完整本机预览批准，新增原接受证据和原回执核验不替代此批准。三个家族已发布证据只补原回执，不重新校验已完成业务的旧许可或改写后来的业务。
 
 D阶段响应保留proposal_id/version/state/receipt/result；HTTP/MCP的receipt与result同步添加当前打开URL，持久原回执不含动态URL。服务接受后可捕获失败附details.proposal_id/request_id/state；进程退出无响应时同request_id重试或列表查询。旧pending命中返回legacy_review与原对象，不自动提交；同request_id改变模式/原版本/内容不能误取原回执。直接recorded无manifest可取消，已受理须查询恢复，不能借revise/旧commit伪造确认。
+
+## 思维导图
+
+正式图位于 `mind-maps/MMAP-<32 位小写十六进制创建键>.json`。格式为 `version: 1`、`kind: "mind_map"`。根的文本投影为标题，`root_id` 和节点 ID 稳定，`children` 的数组顺序决定同级顺序。根限 120 个 Unicode 码点，其余主题限 500，全图至多 500 个主题。一级的 `side`、各节点的 `collapsed`、布局、视口、项目和分类均落盘。布局计算产生的坐标和连接线仅用于绘制。字段示例见[思维导图方案](MIND_MAP_PLAN.md)。
+
+创建键与根身份共同识别原创建；已回收图的占用标记位于 `config/mind-map-retired/`。更新、整图删除和历史恢复需要原始文件字节的 `expected_revision`。版本冲突返回 409。更新前的字节快照保存在 `history/MMAP-…/*.json`，分类配置位于 `config/mind-map-categories.json`。未知版本的图保留在原处。

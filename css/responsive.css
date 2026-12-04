@@ -56,6 +56,8 @@
   .mind-map-file { flex: 1 1 100%; }
   .mind-map-insert { margin-right: auto; }
   .mind-map-toolbar button:not(.mind-map-label), .mind-map-toolbar summary { min-height: 32px; padding-inline: 6px; font-size: 12px; }
+  .mind-map-node-tools { gap: 1px; }
+  .mind-map-node-tools > button:not(.mind-map-label) { padding-inline: 3px; }
   .mind-map-toolbar [role="status"] { margin-left: auto; }
   .mind-map-zoom { bottom: 8px; right: 8px; }
   .mind-map-format { top: 8px; right: 8px; width: min(234px, calc(100% - 16px)); max-height: calc(100% - 64px); }

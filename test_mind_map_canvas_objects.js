@@ -109,6 +109,18 @@ async function main() {
     await click('[data-page=concept_maps]');
     await open();
 
+    const nearRight = await client.evaluate(`(() => {
+      const rect = ${find(node('right'))}.getBoundingClientRect();
+      const x = rect.right + 7, y = rect.top + rect.height / 2;
+      if (document.elementFromPoint(x, y) !== document.querySelector('.mind-map-canvas'))
+        throw new Error('Expected blank canvas beside the right topic');
+      return {x, y};
+    })()`);
+    await drag(await center(node('left')), nearRight);
+    await saved('拖到目标边缘即归入分支', graph => graph.nodes.find(item => item.id === 'right').children.includes('left'));
+    await click(action('undo'));
+    await saved('撤销边缘拖放', graph => graph.nodes.find(item => item.id === 'root').children.includes('left'));
+
     const start = await blank(.63, .25);
     await click(start, 2);
     await waitForPage(client, "document.activeElement.matches('.mind-map-addition')");
@@ -176,13 +188,12 @@ async function main() {
 
     await click(node(floating.id));
     await click(`[data-node="${floating.id}"] details summary`);
-    const menu = find(`[data-node="${floating.id}"] details[open]`);
+    const menu = find(`[data-node="${floating.id}"] details[open] .mind-map-tool-menu`);
     await waitForPage(client, `(() => {
-      const details = ${menu};
-      const menu = details?.getBoundingClientRect();
+      const popup = ${menu};
+      const bounds = popup?.getBoundingClientRect();
       const canvas = document.querySelector('.mind-map-canvas').getBoundingClientRect();
-      return Boolean(menu && menu.top >= canvas.top && menu.bottom <= canvas.bottom &&
-        details.parentElement.style.getPropertyValue('--mind-tool-menu-height'));
+      return Boolean(bounds && bounds.height > 0 && bounds.top >= canvas.top && bounds.bottom <= canvas.bottom);
     })()`);
     const scroll = await client.evaluate(`(() => {
       const details = ${menu};

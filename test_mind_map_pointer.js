@@ -91,6 +91,8 @@ async function main() {
     }
     const node = id => `#mindMapOverlay .mind-map-node[data-node="${id}"] .mind-map-label`;
     const button = action => `#mindMapOverlay .mind-map-toolbar [data-action="${action}"]`;
+    const nodeTools = '#mindMapOverlay .mind-map-node-tools';
+    const more = '#mindMapOverlay .mind-map-toolbar details';
     const inputFocused = "document.activeElement.matches('.mind-map-input')";
     async function selectText() {
       await keyPress('a', 'KeyA', 65, 2);
@@ -203,7 +205,29 @@ async function main() {
       assert.ok(map.nodes.find(item => item.id === 'left').children.includes(map.nodes.find(item => item.text === '从节点旁添加').id));
     });
     if (!baseline) {
+      await check('blank click and Escape dismiss menus until the node is selected again', async () => {
+        await click(node('root'));
+        assert.ok(await client.evaluate(`Boolean(${find(nodeTools)})`));
+        await click(more + ' summary');
+        assert.ok(await client.evaluate(`${find(more)}.open`));
+        await commitAtBlank();
+        assert.equal(await client.evaluate(`${find(more)}.open`), false);
+        assert.equal(await client.evaluate(`Boolean(${find(nodeTools)})`), false);
+        await keyPress('Enter', 'Enter', 13);
+        assert.equal(await client.evaluate(inputFocused), false);
+        await click(node('root'));
+        await contextClick(node('root'));
+        assert.ok(await client.evaluate(`Boolean(${find(nodeTools + ' details[open]')})`));
+        await keyPress('Escape', 'Escape', 27);
+        assert.equal(await client.evaluate(`Boolean(${find(nodeTools)})`), false);
+        await click(node('root'));
+        assert.ok(await client.evaluate(`Boolean(${find(nodeTools)})`));
+        await keyPress('Escape', 'Escape', 27);
+        assert.equal(await client.evaluate(`Boolean(${find(nodeTools)})`), false);
+      });
       await check('blank canvas pans across the toolbar and saves on release', async () => {
+        await click(node('root'));
+        assert.ok(await client.evaluate(`Boolean(${find(nodeTools)})`));
         const canvasSelector = '#mindMapOverlay .mind-map-canvas';
         const worldSelector = '#mindMapOverlay .mind-map-world';
         const start = await client.evaluate(`(() => {
@@ -221,6 +245,7 @@ async function main() {
         const before = await position();
         await mouse('mouseMoved', start, 0);
         await mouse('mousePressed', start, 1);
+        assert.equal(await client.evaluate(`Boolean(${find(nodeTools)})`), false);
         await mouse('mouseMoved', finish, 1);
         assert.ok(await client.evaluate(`${find(canvasSelector)}.classList.contains('is-panning')`));
         const after = await position();
@@ -229,6 +254,7 @@ async function main() {
         await mouse('mouseReleased', finish, 0);
         assert.equal(await client.evaluate(`${find(canvasSelector)}.classList.contains('is-panning')`), false);
         await persisted(map => Math.abs(map.viewport.x - after.x) < 1 && Math.abs(map.viewport.y - after.y) < 1);
+        assert.equal(await client.evaluate(`Boolean(${find(nodeTools)})`), false);
         await mouse('mouseMoved', start, 0);
         await mouse('mousePressed', start, 1);
         await mouse('mouseMoved', finish, 1);
@@ -345,6 +371,15 @@ async function main() {
         await waitForPage(client, 'innerWidth === 390');
         await click('#mindMapOverlay [data-action="fit"]');
         await contextClick(node('root'));
+        const fits = await client.evaluate(`(() => {
+          const bar = document.querySelector('.mind-map-node-tools').getBoundingClientRect();
+          const menu = document.querySelector('.mind-map-tool-menu').getBoundingClientRect();
+          const canvas = document.querySelector('.mind-map-canvas').getBoundingClientRect();
+          return bar.height < 50 && (menu.top >= bar.bottom || menu.bottom <= bar.top)
+            && menu.left >= canvas.left && menu.right <= canvas.right
+            && menu.top >= canvas.top && menu.bottom <= canvas.bottom;
+        })()`);
+        assert.ok(fits, 'open menu fits the canvas and keeps the toolbar to one row');
         await click('#mindMapOverlay [data-node="root"] details[open] [data-action="rename"]');
         await waitForPage(client, inputFocused, 1500);
         assert.equal(await client.evaluate('document.activeElement.value'), original.title);

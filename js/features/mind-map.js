@@ -33,8 +33,12 @@
           <button data-action="relation" aria-pressed="false" title="将选中主题与另一个主题用联系线连接">联系</button>
           <button data-action="format" aria-expanded="false" aria-controls="mind-map-format">格式</button>
           <details><summary>更多</summary><div>
-            <button data-action="history">历史</button><button data-action="png">导出 PNG</button>
-            <button data-action="png-small">缩小导出 PNG</button><button data-action="json">导出 JSON</button>
+            <button data-action="history">版本历史</button>
+            <div class="mind-map-export-options" role="group" aria-label="导出">
+              <button data-action="png">导出 PNG</button>
+              <button data-action="png-small">缩小导出 PNG</button>
+              <button data-action="json">导出 JSON</button>
+            </div>
           </div></details>
         </div>
       </header>
@@ -136,7 +140,7 @@
     }
 
     function positionTools() {
-      if (!state) return;
+      if (!state || !commandFocus || drag?.marker) return;
       const tools = nodesHost.querySelector('.mind-map-node-tools');
       if (!tools) return;
       const zoom = state.graph.viewport.zoom;
@@ -144,27 +148,38 @@
       tools.classList.remove('above', 'beside');
       tools.style.setProperty('--mind-tool-scale', 1 / zoom);
       tools.style.setProperty('--mind-tool-offset', '0px');
-      tools.style.removeProperty('--mind-tool-menu-height');
       const bounds = tools.getBoundingClientRect();
-      const dx = Math.min(0, available.right - bounds.right - 4) + Math.max(0, available.left + 4 - bounds.left);
+      const formatLeft = format.hidden ? available.right : format.getBoundingClientRect().left;
+      const edge = formatLeft - available.left >= bounds.width + 8 ? formatLeft : available.right;
+      const clampedLeft = Math.max(available.left + 4, Math.min(bounds.left, edge - bounds.width - 4));
+      const dx = clampedLeft - bounds.left;
       const selectedBox = geometry.boxes.get(selected);
       const view = state.graph.viewport;
       const originX = available.left + view.x, originY = available.top + view.y;
-      const menuOpen = Boolean(tools.querySelector('details[open]'));
-      const topRoom = selectedBox ? originY + (selectedBox.y - 5) * zoom - available.top - 4 : 0;
-      const floor = menuOpen ? root.querySelector('.mind-map-zoom').getBoundingClientRect().top : available.bottom;
-      const bottomRoom = floor - bounds.top - 4;
-      const capMenu = room => tools.style.setProperty('--mind-tool-menu-height', `${Math.max(32, room - 6)}px`);
+      const positionMenu = () => {
+        const menu = tools.querySelector('details[open] .mind-map-tool-menu');
+        if (!menu) return;
+        const bar = tools.getBoundingClientRect();
+        const width = menu.getBoundingClientRect().width;
+        const menuEdge = formatLeft - available.left >= width + 8 ? formatLeft : available.right;
+        const left = Math.max(available.left + 4, Math.min(bar.right - width, menuEdge - width - 4));
+        const zoomBox = root.querySelector('.mind-map-zoom').getBoundingClientRect();
+        const floor = left + width > zoomBox.left && left < zoomBox.right ? zoomBox.top : available.bottom;
+        const below = floor - bar.bottom - 9;
+        const above = bar.top - available.top - 9;
+        const openAbove = below < Math.min(menu.scrollHeight, 360) && above > below;
+        menu.classList.toggle('above', openAbove);
+        tools.style.setProperty('--mind-tool-menu-offset', `${left - bar.left - tools.clientLeft}px`);
+        tools.style.setProperty('--mind-tool-menu-height', `${Math.max(0, openAbove ? above : below)}px`);
+      };
       if (state.graph.layout === 'down' && selectedBox) {
-        const edge = format.hidden ? available.right : available.left + format.offsetLeft;
         const right = originX + (selectedBox.x + selectedBox.width + 6) * zoom;
         const left = originX + (selectedBox.x - 6) * zoom - bounds.width;
         const sideX = right + bounds.width <= edge - 4 ? right : left >= available.left + 4 ? left : null;
-        const sideRoom = floor - originY - selectedBox.y * zoom - 4;
-        if (sideX !== null && (!menuOpen || sideRoom >= Math.min(bounds.height, Math.max(topRoom, bottomRoom)))) {
+        if (sideX !== null) {
           tools.classList.add('beside');
           tools.style.setProperty('--mind-tool-offset', `${(sideX - bounds.left) / zoom}px`);
-          if (menuOpen) capMenu(sideRoom);
+          positionMenu();
           return;
         }
       }
@@ -180,14 +195,12 @@
         }
         return covered;
       };
-      const above = menuOpen && Math.min(topRoom, bottomRoom) < bounds.height
-        ? topRoom > bottomRoom
-        : selectedBox && score(originY + (selectedBox.y - 5) * zoom - bounds.height) < score(bounds.top);
+      const above = selectedBox && score(originY + (selectedBox.y - 5) * zoom - bounds.height) < score(bounds.top);
       if (above) {
         tools.classList.add('above');
       }
-      if (menuOpen) capMenu(above ? topRoom : bottomRoom);
       tools.style.setProperty('--mind-tool-offset', `${dx / zoom}px`);
+      positionMenu();
     }
 
     function fit(mark = true) {
@@ -327,27 +340,62 @@
         fold.setAttribute('aria-expanded', String(!box.node.collapsed));
         element.append(fold);
       }
-      if (box.node.id === selected && !editor?.add) addTools(box, element, graph);
+      if (commandFocus && box.node.id === selected && !editor?.add) addTools(box, element, graph);
     }
 
     function addTools(box, element, graph) {
       const controls = document.createElement('div');
       controls.className = 'mind-map-node-tools';
-      controls.append(button('＋ 子主题', 'child'), button('改名', 'rename', '编辑主题（双击、空格或 F2）'));
+      controls.setAttribute('role', 'group');
+      controls.setAttribute('aria-label', '主题快捷操作');
+      controls.append(button('＋ 子主题', 'child', '添加子主题（Tab）'), button('改名', 'rename', '编辑主题（双击、空格或 F2）'));
       const more = document.createElement('details');
       const summary = document.createElement('summary');
       summary.textContent = '节点操作';
-      more.append(summary, button('编辑主题', 'rename'), button('添加子主题', 'child'));
+      const menu = document.createElement('div');
+      menu.className = 'mind-map-tool-menu';
+      more.append(summary, menu);
+      const withShortcut = (item, shortcut) => {
+        const key = document.createElement('kbd');
+        key.textContent = shortcut;
+        key.setAttribute('aria-hidden', 'true');
+        item.append(key);
+        return item;
+      };
+      const group = (label, ...items) => {
+        const section = document.createElement('div');
+        section.className = 'mind-map-tool-group';
+        section.setAttribute('role', 'group');
+        section.setAttribute('aria-label', label);
+        const heading = document.createElement('span');
+        heading.textContent = label;
+        heading.setAttribute('aria-hidden', 'true');
+        section.append(heading, ...items);
+        menu.append(section);
+      };
+      const edit = [withShortcut(button('编辑主题', 'rename'), 'F2'),
+        withShortcut(button('添加子主题', 'child'), 'Tab')];
       if (box.node.id !== graph.root_id) {
         const handle = button('拖动', 'drag', '拖动整枝');
-        more.append(button('添加同级主题', 'sibling'), button('在前面插入主题', 'insert-before', '在前面插入主题（Shift+Enter）'),
-          button('插入父主题', 'insert-parent', '插入父主题（Ctrl/Cmd+Enter）'), button('上移', 'up'), button('下移', 'down'),
-          button('选择新父主题', 'parent'), button('删除分支', 'delete'));
-        controls.append(button('＋ 同级', 'sibling'), handle);
+        edit.push(withShortcut(button('添加同级主题', 'sibling'), 'Enter'),
+          button('在前面插入主题', 'insert-before', '在前面插入主题（Shift+Enter）'),
+          button('插入父主题', 'insert-parent', '插入父主题（Ctrl/Cmd+Enter）'));
+        controls.append(button('＋ 同级', 'sibling', '添加同级主题（Enter）'), handle);
       }
-      more.append(button(box.node.boundary ? '移除分支外框' : '添加分支外框', 'toggle-boundary'),
-        button(box.node.summary ? '编辑概要' : '添加概要', 'edit-summary'));
-      if (box.node.summary) more.append(button('移除概要', 'remove-summary'));
+      group('主题', ...edit);
+      if (box.node.id !== graph.root_id) {
+        group('分支顺序', button('上移', 'up'), button('下移', 'down'), button('选择新父主题', 'parent'));
+      }
+      const decorations = [button(box.node.boundary ? '移除分支外框' : '添加分支外框', 'toggle-boundary'),
+        button(box.node.summary ? '编辑概要' : '添加概要', 'edit-summary')];
+      if (box.node.summary) decorations.push(button('移除概要', 'remove-summary'));
+      group('外框与概要', ...decorations);
+      if (box.node.id !== graph.root_id) {
+        const remove = document.createElement('div');
+        remove.className = 'mind-map-tool-group';
+        remove.append(withShortcut(button('删除分支', 'delete'), 'Delete'));
+        menu.append(remove);
+      }
       more.addEventListener('toggle', positionTools);
       controls.append(more);
       element.append(controls);
@@ -496,6 +544,7 @@
 
     function focusSelected() {
       if (editor) editor.input.focus({preventScroll:true});
+      else if (!commandFocus) canvas.focus({preventScroll:true});
       else {
         const node = [...nodesHost.children].find(element => element.dataset.node === selected);
         (node?.querySelector('.mind-map-label') || canvas).focus({preventScroll:true});
@@ -627,6 +676,7 @@
         return false;
       }
       editor = null;
+      commandFocus = true;
       const graph = state.graph, nodes = model.byId(graph);
       if (!add && nodes.get(id).text === text) {
         render({focus:true});
@@ -685,6 +735,8 @@
       if (!element.classList.contains('selected')) {
         element.classList.add('selected');
         element.querySelector('.mind-map-label').tabIndex = 0;
+      }
+      if (!element.querySelector('.mind-map-node-tools')) {
         addTools(geometry.boxes.get(id), element, state.graph);
       }
       focusSelected();
@@ -693,6 +745,13 @@
       outline?.update(state.graph, selected);
       if (revealNode) reveal();
       positionTools();
+    }
+
+    function dismissNodeTools() {
+      commandFocus = false;
+      nodesHost.querySelector('.mind-map-node-tools')?.remove();
+      root.querySelector('.mind-map-toolbar details[open]')?.removeAttribute('open');
+      canvas.focus({preventScroll:true});
     }
 
     function navigateOutline(id, edit = false) {
@@ -1348,8 +1407,7 @@
           event.target !== canvas && !event.target.matches('.mind-map-label')) return;
       if (key === 'Escape') {
         event.preventDefault();
-        commandFocus = false;
-        canvas.focus();
+        dismissNodeTools();
         return;
       }
       if (event.shiftKey && key === 'Tab') return;
@@ -1419,6 +1477,8 @@
 
     root.addEventListener('click', event => {
       if (!state) return;
+      const openCommands = root.querySelector('.mind-map-toolbar details[open]');
+      if (openCommands && !openCommands.contains(event.target)) openCommands.open = false;
       const name = event.target.closest('[data-action]')?.dataset.action;
       if (name === 'format-close') {
         showFormat(false);
@@ -1539,6 +1599,7 @@
       if (relationSource && event.key === 'Escape') {
         event.preventDefault();
         setRelationSource(null);
+        dismissNodeTools();
         status('已取消添加联系');
         return;
       }
@@ -1550,14 +1611,13 @@
       }
       if (drag && event.key === 'Escape') {
         event.preventDefault();
+        dismissNodeTools();
         endDrag();
         return;
       }
-      const menu = event.target.closest('.mind-map-node-tools details[open]');
-      if (menu && event.key === 'Escape') {
+      if (!editor && event.key === 'Escape' && event.target.closest('.mind-map-node-tools, .mind-map-toolbar details[open]')) {
         event.preventDefault();
-        menu.open = false;
-        focusSelected();
+        dismissNodeTools();
         return;
       }
       keyboard(event);
@@ -1592,26 +1652,41 @@
 
     function endDrag() {
       if (!drag) return;
+      const wasDragging = Boolean(drag.marker);
       clearDrop();
       drag.marker?.remove();
       drag.line?.parentNode.remove();
       canvas.classList.remove('is-dragging');
       drag = null;
+      if (wasDragging) positionTools();
     }
 
     function clearDrop() {
-      drag.element?.classList.remove('drop-child', 'drop-before', 'drop-after');
-      drag.parentElement?.classList.remove('drop-parent');
+      setDropCue(null, null, null);
       drag.line?.removeAttribute('d');
-      drag.element = null;
-      drag.parentElement = null;
       drag.target = null;
       drag.floating = null;
     }
 
-    function placeDragMarker(left, top, area) {
-      const width = drag.marker.offsetWidth;
-      const height = drag.marker.offsetHeight;
+    function setDropCue(element, cue, parentElement) {
+      if (element !== drag.element || cue !== drag.cue) {
+        drag.element?.classList.remove(drag.cue);
+        element?.classList.add(cue);
+        drag.element = element;
+        drag.cue = cue;
+      }
+      if (parentElement !== drag.parentElement) {
+        drag.parentElement?.classList.remove('drop-parent');
+        parentElement?.classList.add('drop-parent');
+        drag.parentElement = parentElement;
+      }
+    }
+
+    function setDragMessage(message) {
+      if (drag.marker.textContent !== message) drag.marker.textContent = message;
+    }
+
+    function placeDragMarker(left, top, area, width = drag.marker.offsetWidth, height = drag.marker.offsetHeight) {
       const x = Math.max(area.left + 6, Math.min(left, area.right - width - 6));
       const y = Math.max(area.top + 6, Math.min(top, area.bottom - height - 6));
       drag.marker.style.left = `${x}px`;
@@ -1655,7 +1730,7 @@
         markerTop = bounds.top - height - 16;
         if (!vertical && markerTop < origin.top + 6) markerTop = bounds.bottom + 16;
       }
-      const marker = placeDragMarker(markerLeft, markerTop, origin);
+      const marker = placeDragMarker(markerLeft, markerTop, origin, width, height);
       endX = marker.x - origin.left + (vertical ? width / 2 : left ? width : 0);
       endY = marker.y - origin.top + (vertical ? bottomClipped ? height : 0 : height / 2);
       const bendX = (startX + endX) / 2;
@@ -1680,8 +1755,7 @@
       }
       if (event.target.closest('[data-node],button,textarea,details') || !finishPointerEdit() || !state) return;
       event.preventDefault();
-      commandFocus = false;
-      canvas.focus({preventScroll:true});
+      dismissNodeTools();
       const {x, y} = state.graph.viewport;
       pan = {pointer:event.pointerId, x, y, initialX:event.clientX, initialY:event.clientY};
       canvas.setPointerCapture(event.pointerId);
@@ -1704,7 +1778,6 @@
       if (!drag.excluded) {
         if (Math.hypot(event.clientX - drag.initialX, event.clientY - drag.initialY) < 5) return;
         if (!finishPointerEdit()) return endDrag();
-        select(drag.id);
         drag.nodes = model.byId(state.graph);
         drag.parents = model.parents(state.graph);
         drag.excluded = new Set(model.branch(drag.nodes, drag.id));
@@ -1719,34 +1792,54 @@
         layer.append(drag.line);
         canvas.append(layer);
         canvas.classList.add('is-dragging');
+        select(drag.id);
       }
       updateDrop(event);
     });
 
+    function dropNodeAt(hit, event) {
+      if (hit !== canvas) return hit?.closest('.mind-map-label')?.closest('.mind-map-node');
+      const point = canvasPoint(event.clientX, event.clientY);
+      // Keep the catch area the same size on screen at every zoom level.
+      let nearest = null, distanceSquared = (10 / state.graph.viewport.zoom) ** 2;
+      for (const box of geometry.boxes.values()) {
+        const dx = Math.max(box.x - point.x, 0, point.x - box.x - box.width);
+        const dy = Math.max(box.y - point.y, 0, point.y - box.y - box.height);
+        const distance = dx * dx + dy * dy;
+        if (distance < distanceSquared) {
+          distanceSquared = distance;
+          nearest = box.node.id;
+        }
+      }
+      return nearest && nodesHost.querySelector(`[data-node="${CSS.escape(nearest)}"]`);
+    }
+
     function updateDrop(event) {
-      clearDrop();
-      drag.marker.textContent = '无法放置';
       const hit = document.elementFromPoint(event.clientX, event.clientY);
       if (hit === canvas &&
           (drag.nodes.get(drag.id).floating || event.altKey)) {
+        clearDrop();
         const box = geometry.boxes.get(drag.id), zoom = state.graph.viewport.zoom;
         const x = box.x + (event.clientX - drag.initialX) / zoom;
         const y = box.y + (event.clientY - drag.initialY) / zoom;
         if (Math.max(Math.abs(x), Math.abs(y)) <= 1000000) {
           drag.floating = {x, y};
-          drag.marker.textContent = '自由移动';
         }
+        setDragMessage(drag.floating ? '自由移动' : '无法放置');
         placeDragMarker(event.clientX + 12, event.clientY + 12, canvas.getBoundingClientRect());
         return;
       }
-      const element = hit?.closest('.mind-map-label')?.closest('.mind-map-node');
+      const element = dropNodeAt(hit, event);
       if (!element || !nodesHost.contains(element) || drag.excluded.has(element.dataset.node)) {
+        clearDrop();
+        setDragMessage('无法放置');
         placeDragMarker(event.clientX + 12, event.clientY + 12, canvas.getBoundingClientRect());
         return;
       }
       const target = element.dataset.node, graph = state.graph, nodes = drag.nodes;
       const bounds = element.getBoundingClientRect();
       const vertical = graph.layout === 'down';
+      drag.floating = null;
       const portion = vertical ? (event.clientX - bounds.left) / bounds.width : (event.clientY - bounds.top) / bounds.height;
       const parentId = drag.parents.get(target);
       let cue = 'drop-child';
@@ -1760,15 +1853,13 @@
         const side = target === graph.root_id && graph.layout === 'balanced' ? (event.clientX < bounds.left + bounds.width / 2 ? 'left' : 'right') : undefined;
         drag.target = {parentId:target, side, anchor:target};
       }
-      drag.element = element;
-      element.classList.add(cue);
       if (cue !== 'drop-child') {
-        drag.parentElement = [...nodesHost.children].find(node => node.dataset.node === drag.target.parentId);
-        drag.parentElement?.classList.add('drop-parent');
+        setDropCue(element, cue, nodesHost.querySelector(`[data-node="${CSS.escape(parentId)}"]`));
         const position = cue === 'drop-before' ? '之前' : '之后';
-        drag.marker.textContent = `排在「${nodes.get(target).text}」${position} · 父主题：${nodes.get(parentId).text}`;
+        setDragMessage(`排在「${nodes.get(target).text}」${position} · 父主题：${nodes.get(parentId).text}`);
       } else {
-        drag.marker.textContent = `移入：${nodes.get(target).text}`;
+        setDropCue(element, cue, null);
+        setDragMessage(`移入：${nodes.get(target).text}`);
       }
       drawDropLine(event, cue);
     }

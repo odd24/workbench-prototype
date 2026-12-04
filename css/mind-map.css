@@ -135,6 +135,17 @@ body:has(.mind-map-overlay:not([hidden])) { overflow: hidden; scrollbar-gutter: 
 .mind-map-overlay button:disabled:not(.mind-map-label) { opacity: .45; cursor: default; }
 .mind-map-overlay :is(button, summary, textarea, input, select):focus-visible { outline: 2px solid var(--mind-selection); outline-offset: 2px; }
 .mind-map-toolbar details { position: relative; }
+.mind-map-toolbar details > summary::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  margin: -3px 2px 0 1px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.mind-map-toolbar details[open] > summary { background: var(--mind-hover); }
+.mind-map-toolbar details[open] > summary::after { margin-top: 3px; transform: rotate(225deg); }
 .mind-map-overlay summary { list-style: none; }
 .mind-map-overlay summary::-webkit-details-marker { display: none; }
 .mind-map-toolbar details > div {
@@ -142,14 +153,15 @@ body:has(.mind-map-overlay:not([hidden])) { overflow: hidden; scrollbar-gutter: 
   top: calc(100% + 6px);
   right: 0;
   display: grid;
-  min-width: 148px;
+  min-width: 162px;
   padding: 5px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--surface);
   box-shadow: var(--shadow);
 }
-.mind-map-toolbar details > div > button { justify-content: flex-start; }
+.mind-map-toolbar details > div button { justify-content: flex-start; padding-inline: 12px; }
+.mind-map-export-options { display: grid; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
 .mind-map-canvas {
   position: relative;
   overflow: hidden;
@@ -281,8 +293,9 @@ body:has(.mind-map-overlay:not([hidden])) { overflow: hidden; scrollbar-gutter: 
 }
 .mind-map-node:not(:hover):not(:focus-within):not(.selected) .mind-map-fold[aria-expanded="true"] { opacity: 0; }
 .mind-map-node-tools button:not(.mind-map-label), .mind-map-node-tools summary {
-  min-height: 24px;
-  padding: 2px 4px;
+  min-height: 28px;
+  padding: 3px 5px;
+  color: var(--text);
   font-size: 12px;
 }
 
@@ -293,11 +306,12 @@ body:has(.mind-map-overlay:not([hidden])) { overflow: hidden; scrollbar-gutter: 
   display: flex;
   align-items: flex-start;
   width: max-content;
-  gap: 1px;
-  padding: 2px;
+  gap: 2px;
+  padding: 3px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 8px;
+  box-shadow: var(--shadow);
   white-space: nowrap;
   transform: translateX(var(--mind-tool-offset, 0px)) scale(var(--mind-tool-scale, 1));
   transform-origin: top left;
@@ -305,21 +319,86 @@ body:has(.mind-map-overlay:not([hidden])) { overflow: hidden; scrollbar-gutter: 
 
 .mind-map-node-tools.above { top: auto; bottom: calc(100% + 5px); transform-origin: bottom left; }
 .mind-map-node-tools.beside { top: 0; }
-.mind-map-node-tools details[open] {
-  width: 122px;
-  max-height: var(--mind-tool-menu-height, none);
+.mind-map-node-tools details > summary {
+  border-left-color: var(--line);
+  border-radius: 0 6px 6px 0;
+}
+.mind-map-node-tools summary::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  margin: -3px 2px 0;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: rotate(45deg);
+}
+.mind-map-node-tools details[open] > summary {
+  background: var(--accent-soft);
+  border-radius: 5px;
+}
+.mind-map-node-tools details[open] summary::after {
+  margin-top: 3px;
+  transform: rotate(225deg);
+}
+.mind-map-tool-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: var(--mind-tool-menu-offset, 0px);
+  width: 188px;
+  max-height: min(360px, var(--mind-tool-menu-height, 360px));
   overflow: hidden auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
+  scrollbar-color: var(--muted) var(--surface);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
 }
-.mind-map-overlay .mind-map-node-tools details > button:not(.mind-map-label) {
+.mind-map-tool-menu.above { top: auto; bottom: calc(100% + 6px); }
+.mind-map-tool-group {
+  display: grid;
+  padding: 4px;
+}
+.mind-map-tool-group + .mind-map-tool-group { border-top: 1px solid var(--line); }
+.mind-map-tool-group > span {
+  padding: 3px 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.mind-map-node-tools .mind-map-tool-group > button:not(.mind-map-label) {
   display: flex;
-  width: 100%;
   min-width: 0;
-  margin-top: 2px;
   justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  font-size: 13px;
 }
-.mind-map-node-tools [data-action="drag"] { cursor: grab; touch-action: none; }
+.mind-map-tool-group kbd {
+  margin-left: auto;
+  padding: 1px 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 400;
+}
+.mind-map-tool-group button:has(kbd) {
+  font-weight: 600;
+}
+.mind-map-node-tools :is(button, summary):focus-visible { outline-offset: -2px; }
+.mind-map-node-tools button[data-action="delete"]:not(:disabled) {
+  color: color-mix(in srgb, var(--danger) 70%, var(--text));
+}
+.mind-map-node-tools button[data-action="drag"]:not(:disabled) { cursor: grab; touch-action: none; }
+.mind-map-node-tools [data-action="drag"]::before {
+  content: "";
+  width: 5px;
+  height: 9px;
+  background: radial-gradient(circle, currentColor 1px, transparent 1.2px) 0 0 / 3px 3px;
+}
 
 .mind-map-input {
   z-index: 3;

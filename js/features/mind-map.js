@@ -244,12 +244,17 @@
       input.setAttribute('aria-label', id === state.graph.root_id ? '中心主题' : '主题文字');
       input.placeholder = id === state.graph.root_id ? '输入中心主题' : '输入主题';
       input.value = value ?? model.byId(state.graph).get(id)?.text ?? '';
-      editor = {id, add, input, composing:false, compositionEnd:-Infinity};
-      input.addEventListener('compositionstart', () => { if (editor?.input === input) editor.composing = true; });
+      editor = {id, add, input, composing:false, composingKeys:new Set(), observedCandidate:false, unknownCandidateUntil:0};
+      input.addEventListener('compositionstart', () => {
+        if (editor?.input !== input) return;
+        editor.composing = true;
+        editor.observedCandidate = false;
+        editor.unknownCandidateUntil = 0;
+      });
       input.addEventListener('compositionend', () => {
         if (editor?.input !== input) return;
         editor.composing = false;
-        editor.compositionEnd = performance.now();
+        if (!editor.observedCandidate) editor.unknownCandidateUntil = performance.now() + 40;
         persistDraft();
       });
       input.addEventListener('input', () => {
@@ -686,12 +691,37 @@
       if (state.graph.title && !preview) changed();
     }
 
+    function themeEntryKey(event) {
+      if (event.code === 'Enter' || event.code === 'NumpadEnter' || event.code === 'Tab') return event.code;
+      if (event.key === 'Enter' || event.key === 'Tab') return event.key;
+      return null;
+    }
+
+    function isCandidateDigit(event) {
+      return /^[0-9]$/.test(event.key) || /^(Digit|Numpad)[0-9]$/.test(event.code);
+    }
+
     function keyboard(event) {
       if (!state || preview || event.defaultPrevented) return;
       const {key} = event, mod = event.ctrlKey || event.metaKey;
       if (editor && event.target === editor.input) {
-        if (event.isComposing || editor.composing || event.keyCode === 229) return;
-        if (key === 'Enter' && performance.now() - editor.compositionEnd < 40) {
+        const entryKey = themeEntryKey(event);
+        if (event.isComposing || editor.composing || event.keyCode === 229) {
+          if (entryKey) editor.composingKeys.add(entryKey);
+          if (entryKey || isCandidateDigit(event)) editor.observedCandidate = true;
+          return;
+        }
+        // A candidate key may be reported again after compositionend while still held.
+        // Release it on keyup so a deliberate next key has no timing dependency.
+        if (entryKey && editor.composingKeys.has(entryKey)) {
+          event.preventDefault();
+          return;
+        }
+        // Some IMEs only expose compositionend and a standard Enter keydown.
+        // Keep the short fallback for sequences with no observable candidate action.
+        if (key === 'Enter' && !mod && performance.now() < editor.unknownCandidateUntil) {
+          editor.unknownCandidateUntil = 0;
+          editor.composingKeys.add(entryKey);
           event.preventDefault();
           return;
         }
@@ -770,6 +800,24 @@
         event.preventDefault();
         endDrag();
       } else keyboard(event);
+    });
+    global.addEventListener('keyup', event => {
+      if (!editor) return;
+      const entryKey = themeEntryKey(event);
+      editor.composingKeys.delete(entryKey);
+      if (entryKey || isCandidateDigit(event)) {
+        editor.observedCandidate = true;
+        editor.unknownCandidateUntil = 0;
+      }
+    }, true);
+    global.addEventListener('pointerdown', () => {
+      if (!editor) return;
+      editor.observedCandidate = true;
+      editor.unknownCandidateUntil = 0;
+    }, true);
+    global.addEventListener('blur', () => {
+      editor?.composingKeys.clear();
+      if (editor) editor.unknownCandidateUntil = 0;
     });
     canvas.addEventListener('wheel', event => {
       if (!state || event.target === editor?.input) return;

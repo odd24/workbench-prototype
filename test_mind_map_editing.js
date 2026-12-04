@@ -75,23 +75,50 @@ async function main() {
     await execute(`(async () => { await applicationFeature.start(); await setPage('concept_maps'); await mindMapFeature.open(${JSON.stringify(id)}); })()`);
     assert.equal(await count(), 10);
 
-    await click(node('right'));
-    await key('F2', 113);
-    const composing = await execute(`(() => {
-      const input = document.activeElement;
-      input.value = '中文候选';
-      input.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true}));
-      const candidate = new KeyboardEvent('keydown', {key:'Enter', isComposing:true,bubbles:true,cancelable:true});
-      input.dispatchEvent(candidate);
-      const unchanged = document.activeElement === input && !candidate.defaultPrevented;
-      input.dispatchEvent(new CompositionEvent('compositionend', {bubbles:true,data:input.value}));
-      const duplicate = new KeyboardEvent('keydown', {key:'Enter', bubbles:true,cancelable:true});
-      input.dispatchEvent(duplicate);
-      return [unchanged, duplicate.defaultPrevented, document.activeElement === input];
-    })()`);
-    assert.deepEqual(composing, [true,true,true]);
-    await key('Escape', 27);
-    assert.equal(await count(), 10);
+    const compositionCases = [
+      {label:'Enter candidate held past compositionend', key:'Enter', candidate:{key:'Enter', code:'Enter', isComposing:true}},
+      {label:'Process/229 and physical Enter, release reported as Process', key:'Enter', candidate:{key:'Process', code:'Enter', keyCode:229}},
+      {label:'Tab candidate released before compositionend', key:'Tab', candidate:{key:'Process', code:'Tab', keyCode:229}, releaseFirst:true},
+      {label:'mouse confirms candidate', key:'Enter', pointer:true},
+      {label:'digit confirms candidate', key:'Enter', candidate:{key:'2', code:'Digit2', isComposing:true}, releaseFirst:true},
+      {label:'IME hides confirmation keydown', key:'Enter', invisibleCandidate:true},
+    ];
+    for (const scenario of compositionCases) {
+      await click(node('right'));
+      await key('F2', 113);
+      const result = await execute(`(async () => {
+        const {key, candidate, releaseFirst, pointer, invisibleCandidate} = ${JSON.stringify(scenario)};
+        const input = document.activeElement;
+        function dispatch(type, properties) {
+          const event = new KeyboardEvent(type, {...properties, bubbles:true, cancelable:true});
+          input.dispatchEvent(event);
+          return event.defaultPrevented;
+        }
+        input.value = '中文候选';
+        input.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true}));
+        const yielded = !candidate || !dispatch('keydown', candidate);
+        if (candidate && releaseFirst) dispatch('keyup', candidate);
+        if (pointer) input.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true}));
+        input.dispatchEvent(new CompositionEvent('compositionend', {bubbles:true,data:input.value}));
+        let held = true;
+        if (candidate && !releaseFirst) {
+          await new Promise(resolve => setTimeout(resolve, 80));
+          held = dispatch('keydown', {key, code:key, repeat:false}) && document.activeElement === input;
+          dispatch('keyup', {key:candidate.key, code:candidate.code});
+        }
+        if (invisibleCandidate) {
+          held = dispatch('keydown', {key, code:key}) && document.activeElement === input;
+          dispatch('keyup', {key, code:key});
+        }
+        const handled = dispatch('keydown', {key, code:key});
+        const advanced = document.activeElement !== input && document.activeElement.matches('.mind-map-input');
+        return {yielded, held, handled, advanced};
+      })()`);
+      assert.deepEqual(result, {yielded:true, held:true, handled:true, advanced:true}, scenario.label);
+      await key('Escape', 27);
+      assert.equal(await count(), 10);
+      await toolbar('undo');
+    }
 
     const drag = async (source, target, cue) => {
       await click(node(source));

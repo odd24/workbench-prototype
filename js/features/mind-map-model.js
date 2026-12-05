@@ -55,6 +55,37 @@
     return sides.filter(side => side === 'right').length > sides.filter(side => side === 'left').length ? 'left' : 'right';
   }
 
+  function orderedBoundaryTopics(ids, layout, nodes, parentById) {
+    const members = new Set(ids);
+    const parent = nodes.get(parentById.get(ids[0]));
+    if (members.size < 2 || members.size !== ids.length || !parent) return null;
+    const side = nodes.get(ids[0]).side;
+    const siblings = parent.children.filter(id => !nodes.get(id).floating &&
+      (layout !== 'balanced' || nodes.get(id).side === side));
+    const start = siblings.findIndex(id => members.has(id));
+    const topics = siblings.slice(start, start + members.size);
+    return start >= 0 && topics.length === members.size && topics.every(id => members.has(id)) ? topics : null;
+  }
+
+  function boundaryTopics(graph, ids) {
+    return orderedBoundaryTopics(ids, graph.layout, byId(graph), parents(graph));
+  }
+
+  function pruneBoundaries(graph) {
+    if (!graph.boundaries?.length) return;
+    const nodes = byId(graph), parentById = parents(graph), groups = new Set();
+    graph.boundaries = graph.boundaries.flatMap(boundary => {
+      const surviving = boundary.topics.filter(id => nodes.has(id) && !nodes.get(id).floating);
+      const topics = orderedBoundaryTopics(surviving, 'balanced', nodes, parentById) ||
+        orderedBoundaryTopics(surviving, 'right', nodes, parentById);
+      if (!topics) return [];
+      const key = topics.join(',');
+      if (groups.has(key)) return [];
+      groups.add(key);
+      return [{...boundary, topics}];
+    });
+  }
+
   function move(graph, id, parentId, before, side) {
     const nodes = byId(graph), parentById = parents(graph), target = nodes.get(parentId), parent = nodes.get(parentById.get(id));
     if (!target || !parent || branch(nodes, id).includes(parentId) || before === id || (before && !target.children.includes(before))) return false;
@@ -185,7 +216,8 @@
     return {boxes, links, underlines, strokeWidth, minX:Math.min(...visible.map(b => b.x)), minY:Math.min(...visible.map(b => b.y)), maxX:Math.max(...visible.map(b => b.x + b.width)), maxY:Math.max(...visible.map(b => b.y + b.height))};
   }
 
-  const model = {copy, byId, parents, branch, sideFor, move, layout, appearance, nodeAppearance, themes, fonts};
+  const model = {copy, byId, parents, branch, sideFor, boundaryTopics, pruneBoundaries,
+    move, layout, appearance, nodeAppearance, themes, fonts};
   global.Workbench ||= {};
   global.Workbench.mindMapModel = model;
   if (typeof module !== 'undefined') module.exports = model;

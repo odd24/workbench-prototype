@@ -271,8 +271,40 @@ async function main() {
     const editingSummary = "document.activeElement.matches('.mind-map-summary-input')";
     await click(summaryBox);
     await waitForPage(client, find('[data-summary="right"][aria-pressed="true"]'));
+    assert.equal(await client.evaluate(`getComputedStyle(${find('[data-summary="right"]')}).outlineStyle`), 'none');
     await key(' ', 32);
     await waitForPage(client, editingSummary);
+    assert.deepEqual(await client.evaluate(`(() => {
+      const input = document.activeElement;
+      const box = ${find(summaryBox)}.getBoundingClientRect();
+      const field = input.getBoundingClientRect();
+      const style = getComputedStyle(input);
+      return {
+        offsets:['x', 'y', 'width', 'height'].map(key => Math.round(field[key] - box[key]) || 0),
+        outline:style.outlineStyle,
+        left:parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth),
+        top:parseFloat(style.paddingTop) + parseFloat(style.borderTopWidth),
+      };
+    })()`), {offsets:[0, 0, 0, 0], outline:'none', left:8, top:5});
+    await client.evaluate('document.activeElement.select()');
+    await client.call('Input.insertText', {text:'已有概要加字'});
+    const grown = await client.evaluate(`(() => {
+      const input = document.activeElement;
+      const width = ${find(summaryBox)}.width.baseVal.value;
+      return {width, clientWidth:input.clientWidth, clientHeight:input.clientHeight, value:input.value};
+    })()`);
+    assert.ok(grown.value === '已有概要加字' && grown.clientWidth > grown.width
+      && grown.clientWidth < grown.width + 40 && grown.clientHeight <= 28,
+      JSON.stringify(grown));
+    await client.evaluate('document.activeElement.select()');
+    const longSummary = '这是一段用于检查概要原位编辑尺寸的中文。'.repeat(5);
+    await client.call('Input.insertText', {text:longSummary});
+    assert.equal(await client.evaluate(`(() => {
+      const input = document.activeElement;
+      return input.matches('.mind-map-summary-input') && input.value === ${JSON.stringify(longSummary)}
+        && input.clientHeight > 28 && input.scrollHeight <= input.clientHeight + 1;
+    })()`), true);
+    await client.evaluate('document.activeElement.select()');
     await client.call('Input.insertText', {text:'取消的输入'});
     await key('Escape', 27);
     assert.equal(await client.evaluate(`${find('[data-summary="right"] text')}.textContent`), '已有概要');
@@ -297,9 +329,11 @@ async function main() {
     await waitForPage(client, "document.querySelector('#mindMapOverlay').hidden");
     await open();
     assert.equal(await client.evaluate(`${find('[data-summary="right"] text')}.textContent`), '选中后编辑的概要');
+    await client.evaluate("document.body.classList.add('dark')");
     await client.call('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:1,mobile:false});
     await click(action('fit'));
     await click(summaryBox);
+    assert.equal(await client.evaluate(`getComputedStyle(${find('[data-summary="right"]')}).outlineStyle`), 'none');
     await key('x', 88);
     await waitForPage(client, editingSummary + " && document.activeElement.value === 'x'");
     await key('Escape', 27);

@@ -31,6 +31,7 @@
           <button data-action="layout" title="切换左右展开或向右展开"></button>
           <button data-action="outline" aria-expanded="false">大纲</button>
           <button data-action="relation" aria-pressed="false" title="将选中主题与另一个主题用联系线连接">联系</button>
+          <button data-action="group-boundary" hidden>添加共有外框</button>
           <button data-action="format" aria-expanded="false" aria-controls="mind-map-format">格式</button>
           <details><summary>更多</summary><div>
             <button data-action="history">版本历史</button>
@@ -339,6 +340,15 @@
       action('toolbar-child').disabled = !canAdd;
       action('toolbar-sibling').disabled = !canAdd || (editor?.id ?? selected) === graph.root_id;
       action('relation').disabled = !canActOnTopic;
+      const boundary = action('group-boundary');
+      const existing = !preview && selectedBoundary(graph);
+      boundary.hidden = !existing && (preview || selection.size < 2 || !model.boundaryTopics(graph, [...selection]));
+      boundary.textContent = existing ? '移除共有外框' : '添加共有外框';
+    }
+
+    function selectedBoundary(graph) {
+      return graph.boundaries?.find(item => item.topics.length === selection.size &&
+        item.topics.every(id => selection.has(id)));
     }
 
     function addControls(box, element, graph) {
@@ -413,8 +423,11 @@
       if (box.node.id !== graph.root_id) {
         group('分支顺序', button('上移', 'up'), button('下移', 'down'), button('选择新父主题', 'parent'));
       }
-      const decorations = [button(box.node.boundary ? '移除分支外框' : '添加分支外框', 'toggle-boundary'),
-        button(box.node.summary ? '编辑概要' : '添加概要', 'edit-summary')];
+      const decorations = [];
+      if (box.node.boundary || box.node.children.length) {
+        decorations.push(button(box.node.boundary ? '移除分支外框' : '添加分支外框', 'toggle-boundary'));
+      }
+      decorations.push(button(box.node.summary ? '编辑概要' : '添加概要', 'edit-summary'));
       if (box.node.summary) decorations.push(button('移除概要', 'remove-summary'));
       group('外框与概要', ...decorations);
       if (box.node.id !== graph.root_id) {
@@ -479,15 +492,17 @@
         return measure.measureText(text).width;
       }, strokeWidth);
       const groupModule = global.Workbench.mindMapGroup;
-      geometry.groups = groupModule.layout(graph, geometry, (value, font) => {
-        measuredFont = measure.font = font;
+      const measureGroupText = (value, font) => {
+        if (measuredFont !== font) measuredFont = measure.font = font;
         return measure.measureText(value).width;
-      });
+      };
+      geometry.groups = groupModule.layout(graph, geometry, measureGroupText);
       if (!preview && selectedSummary && !geometry.groups.summaries.some(item => item.id === selectedSummary)) {
         clearSummarySelection();
       }
       const groups = groupModule.elements(geometry.groups, getComputedStyle(canvas).color, paper, {
         interactive:!preview, selected:selectedSummary, editor:!preview && editor?.summary ? editor : null,
+        measure:measureGroupText,
       });
       const after = anchor && geometry.boxes.get(anchor);
       if (before && after) {
@@ -600,7 +615,9 @@
     function mutation(update, next = selected, dropAnchor = null, focus = true) {
       const previous = model.copy(state.graph);
       const previousSelection = selected;
-      if (update() === false || JSON.stringify(previous) === JSON.stringify(state.graph)) return;
+      if (update() === false) return;
+      model.pruneBoundaries(state.graph);
+      if (JSON.stringify(previous) === JSON.stringify(state.graph)) return;
       if (previous.title) state.undo.push({graph:previous, selected:previousSelection});
       state.redo = [];
       if (next !== selected) {
@@ -623,6 +640,7 @@
       const {id, created, updated, revision, version, viewport:currentView} = state.graph;
       state.graph = {...entry.graph, id, created, updated, revision,
         version:Math.max(version, entry.graph.version), viewport:currentView};
+      if (state.graph.version === 3) state.graph.boundaries ||= [];
       selection.clear();
       selectionCleared = false;
       selected = entry.selected;
@@ -688,7 +706,7 @@
         const floating = add.floating || (add.wrap && nodes.get(add.wrap).floating);
         if (floating) {
           node.floating = floating;
-          graph.version = 2;
+          graph.version = Math.max(graph.version, 2);
         }
       }
       const index = relative ? parent.children.indexOf(relative) : add.after ? parent.children.indexOf(add.after) + 1 : parent.children.length;
@@ -913,6 +931,7 @@
           ...['text_color', 'fill_color', 'font_size', 'shape', 'bold', 'italic'].map(field => node.style?.[field]),
         ]).sort((a, b) => a[0].localeCompare(b[0])),
         (graph.relationships || []).map(rel => [rel.id, rel.from, rel.to, rel.label]),
+        (graph.boundaries || []).map(item => [item.id, item.topics]),
       ]);
       return fields(left) === fields(right);
     }
@@ -1061,6 +1080,7 @@
         } else {
           s.graph.revision = disk.revision;
           s.graph.version = Math.max(s.graph.version, disk.version);
+          if (s.graph.version === 3) s.graph.boundaries ||= [];
           if (s.seq === s.saved) s.seq += 1;
           if (commitEdit()) await save();
         }
@@ -1259,7 +1279,7 @@
       const graph = state.graph, nodes = model.byId(graph);
       const node = nodes.get(selected), parents = model.parents(graph);
       if (event.type === 'paste') {
-        let raw, text, items, relationships = [];
+        let raw, text, items, relationships = [], boundaries = [];
         try {
           raw = event.clipboardData.getData(branchMime);
           if (!raw) text = event.clipboardData.getData('text/plain');
@@ -1269,7 +1289,7 @@
         if (raw) {
           try {
             if (raw.length > 2000000) return status('剪贴板分支太大');
-            ({topics:items, relationships = []} = JSON.parse(raw));
+            ({topics:items, relationships = [], boundaries = []} = JSON.parse(raw));
           } catch { return status('剪贴板中的分支格式无效'); }
         } else {
           try { items = topicsFromText(text); }
@@ -1294,6 +1314,13 @@
         }
         const linkPairs = relationships.map(({from, to}) => Math.min(from, to) + ':' + Math.max(from, to));
         if (new Set(linkPairs).size !== relationships.length) return status('剪贴板中的分支关系重复');
+        if (!Array.isArray(boundaries) || boundaries.length + (graph.boundaries?.length || 0) > 500 ||
+            !boundaries.every(topics => Array.isArray(topics) && topics.length >= 2 && topics.length <= items.length &&
+              new Set(topics).size === topics.length &&
+              topics.every(index => Number.isInteger(index) && index > 0 && index < items.length) &&
+              topics.every(index => items[index].parent === items[topics[0]].parent))) {
+          return status('剪贴板中的分支外框格式无效');
+        }
         const sameCutMap = cutBranch?.space === state.space && cutBranch.rootId === graph.root_id &&
           (cutBranch.creationKey && cutBranch.creationKey === state.creationKey || cutBranch.mapId && cutBranch.mapId === graph.id);
         const restoreIds = sameCutMap && cutBranch.raw === raw && cutBranch.ids.every(id => !nodes.has(id));
@@ -1316,6 +1343,10 @@
           else copies[parent].children.push(ids[index]);
         }
         if (node.id === graph.root_id && restoreIds && cutBranch.floating) top[0].floating = cutBranch.floating;
+        const copiedBoundaries = boundaries.map((topics, index) => ({
+          id:restoreIds ? cutBranch.boundaryIds[index] : uuid(),
+          topics:topics.map(topic => ids[topic]),
+        }));
         mutation(() => {
           for (const topic of top) {
             if (node.id === graph.root_id) topic.side = model.sideFor(nodes, node);
@@ -1323,10 +1354,17 @@
             nodes.set(topic.id, topic);
           }
           node.collapsed = false;
-          if (copies[0].floating || copies.some(item => item.style || item.boundary || item.summary) || copiedLinks.length) graph.version = 2;
+          if (copies[0].floating || copies.some(item => item.style || item.boundary || item.summary) || copiedLinks.length) graph.version = Math.max(graph.version, 2);
           if (copiedLinks.length) graph.relationships = links.concat(copiedLinks);
+          if (copiedBoundaries.length) {
+            graph.version = 3;
+            graph.boundaries = [...(graph.boundaries || []), ...copiedBoundaries];
+          }
           graph.nodes.push(...copies);
         }, ids[0]);
+        if (copiedBoundaries.some(item => !graph.boundaries.some(kept => kept.id === item.id))) {
+          status('已粘贴分支；不再相邻的主题已移出共有外框');
+        }
         if (restoreIds) cutBranch = null;
         return;
       }
@@ -1345,7 +1383,9 @@
       const links = graph.relationships || [];
       const internal = links.filter(({from, to}) => indexes.has(from) && indexes.has(to))
         .map(({from, to, label}) => ({from:indexes.get(from), to:indexes.get(to), label}));
-      const raw = JSON.stringify({topics, relationships:internal, token:uuid()});
+      const internalBoundaries = (graph.boundaries || []).filter(item => item.topics.every(id => indexes.has(id)));
+      const boundaries = internalBoundaries.map(item => item.topics.map(id => indexes.get(id)));
+      const raw = JSON.stringify({topics, relationships:internal, boundaries, token:uuid()});
       try {
         event.clipboardData.setData(branchMime, raw);
         event.clipboardData.setData('text/plain', topics.map(({text}, index) =>
@@ -1360,7 +1400,7 @@
       const removedLinks = links.filter(({from, to}) => indexes.has(from) || indexes.has(to));
       cutBranch = {
         raw, ids, space:state.space, mapId:graph.id, rootId:graph.root_id, creationKey:state.creationKey,
-        floating:node.floating, links:removedLinks,
+        floating:node.floating, links:removedLinks, boundaryIds:internalBoundaries.map(item => item.id),
       };
       const index = parent.children.indexOf(selected);
       const next = parent.children[index + 1] || parent.children[index - 1] || parent.id;
@@ -1381,6 +1421,7 @@
     async function editGroup(id, command) {
       const s = state, seq = s.seq, node = model.byId(s.graph).get(id);
       if (preview || !node) return;
+      if (command === 'toggle-boundary' && !node.boundary && !node.children.length) return;
       let summary;
       if (command === 'edit-summary') {
         if (node.summary && summaryElement(id)) {
@@ -1399,7 +1440,7 @@
           else node.boundary = true;
         } else if (command === 'remove-summary') delete node.summary;
         else node.summary = summary;
-        if (node.boundary || node.summary) s.graph.version = 2;
+        if (node.boundary || node.summary) s.graph.version = Math.max(s.graph.version, 2);
       }, id);
     }
 
@@ -1596,7 +1637,7 @@
       const {value} = event.target;
       if (!field && color === undefined) return;
       mutation(() => {
-        if (field !== 'layout' || value === 'left' || value === 'down') state.graph.version = 2;
+        if (field !== 'layout' || value === 'left' || value === 'down') state.graph.version = Math.max(state.graph.version, 2);
         if (color !== undefined) {
           const palette = currentPalette();
           if (color === 'background') palette.background = value;
@@ -1645,8 +1686,22 @@
       if (!finishPointerEdit()) return;
       const toolbarMenu = event.target.closest('.mind-map-toolbar details[open]');
       if (name && toolbarMenu) toolbarMenu.open = false;
+      if (name === 'group-boundary') {
+        const graph = state.graph;
+        const existing = selectedBoundary(graph);
+        const topics = existing?.topics || model.boundaryTopics(graph, [...selection]);
+        if (!topics) return;
+        if (!existing && graph.boundaries?.length >= 500) return status('每张思维导图最多 500 个共有外框');
+        return mutation(() => {
+          if (existing) graph.boundaries = graph.boundaries.filter(item => item !== existing);
+          else {
+            graph.version = 3;
+            graph.boundaries = [...(graph.boundaries || []), {id:uuid(), topics}];
+          }
+        }, selected, null, false);
+      }
       if (name === 'format-theme') return mutation(() => {
-        state.graph.version = 2;
+        state.graph.version = Math.max(state.graph.version, 2);
         state.graph.theme = event.target.closest('[data-theme]').dataset.theme;
         delete state.graph.palette;
       }, selected, null, false);
@@ -1662,7 +1717,7 @@
       if (name === 'format-paste' && copiedStyle) return mutation(() => {
         for (const node of styleTargets()) {
           if (Object.keys(copiedStyle).length) {
-            state.graph.version = 2;
+            state.graph.version = Math.max(state.graph.version, 2);
             node.style = {...copiedStyle};
           } else delete node.style;
         }
@@ -1688,7 +1743,7 @@
         if (from === node || existing.some(rel => [rel.from, rel.to].includes(from) && [rel.from, rel.to].includes(node))) return status('请选择两个尚未建立联系的不同主题');
         if (existing.length >= 500) return status('每张导图最多 500 条联系线');
         return mutation(() => {
-          state.graph.version = 2;
+          state.graph.version = Math.max(state.graph.version, 2);
           state.graph.relationships = [...existing, {id:uuid(), from, to:node, label:''}];
         }, node);
       }
@@ -2044,7 +2099,7 @@
           mutation(() => {
             const graph = state.graph, node = model.byId(graph).get(id);
             if (!node.floating && !model.move(graph, id, graph.root_id)) return false;
-            graph.version = 2;
+            graph.version = Math.max(graph.version, 2);
             node.floating = floating;
           }, id, state.graph.root_id);
         } else if (target) relocate(id, target.parentId, target.before, target.side, target.anchor);

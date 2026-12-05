@@ -149,6 +149,46 @@ class MindMapTests(unittest.TestCase):
                 self.assertEqual(self.repo.get_mind_map(map_id), made)
                 self.assertEqual(self.repo.list_mind_map_history(map_id), [])
 
+    def test_multi_topic_boundary_round_trip_and_history(self):
+        data = candidate() | {'version': 2, 'theme': 'forest'}
+        data['nodes'][0]['children'] = ['a', 'b', 'c', 'd']
+        for node_id in ('c', 'd'):
+            data['nodes'].append({'id': node_id, 'side': 'left', 'text': node_id,
+                                  'children': [], 'collapsed': False})
+        original = self.repo.create_mind_map(data)
+        map_id = original['id']
+        path = f'/api/mind-maps/{map_id}'
+        group = {'id': 'boundary-a', 'topics': ['a', 'c']}
+        mixed = {'id': 'boundary-b', 'topics': ['a', 'b']}
+        draft = original | {'version': 3, 'expected_revision': original['revision']}
+        valid = draft | {'boundaries': [group, mixed], 'layout': 'right'}
+        invalid = [draft, valid | {'version': 2}, valid | {'boundaries': [group] * 501},
+                   valid | {'boundaries': [group, group | {'id': 'boundary-b'}]},
+                   valid | {'boundaries': [group, group | {'topics': ['c', 'd']}]},
+                   valid | {'boundaries': [group | {'extra': True}]}]
+        for topics in (['a'], ['b', 'd'], ['a', 'leaf'], ['a', 'd'], ['c', 'a'],
+                       ['a', 'a'], ['a', 'missing'], [original['root_id'], 'a']):
+            invalid.append(valid | {'boundaries': [group | {'topics': topics}]})
+        floating = copy.deepcopy(valid)
+        floating['nodes'][1]['floating'] = {'x': 10, 'y': 20}
+        invalid.append(floating)
+        for payload in invalid:
+            self.checked_request('PATCH', path, payload, 400)
+            self.assertEqual(self.repo.get_mind_map(map_id), original)
+            self.assertEqual(self.repo.list_mind_map_history(map_id), [])
+        saved = self.checked_request('PATCH', path, valid, 200)
+        self.assertEqual(saved['boundaries'], [group, mixed])
+        self.assertEqual(saved['theme'], 'forest')
+        self.assertEqual(Repository(self.repo.root).get_mind_map(map_id), saved)
+        self.checked_request('PATCH', path, original | {'expected_revision': saved['revision']}, 409)
+        saved = self.checked_request('PATCH', path, saved | {'layout': 'balanced', 'expected_revision': saved['revision']}, 200)
+        self.assertEqual(saved['boundaries'], [group, mixed])
+        empty = self.checked_request('PATCH', path, saved | {'boundaries': [], 'expected_revision': saved['revision']}, 200)
+        snapshot = next(entry for entry in self.repo.list_mind_map_history(map_id) if entry['revision'] == saved['revision'])
+        restored = self.checked_request('POST', path + '/history/' + snapshot['version'] + '/restore',
+                                        {'expected_revision': empty['revision']}, 200)
+        self.assertEqual(restored['boundaries'], [group, mixed])
+
     def test_invalid_tree_and_versions_leave_files_untouched(self):
         made = self.repo.create_mind_map(candidate())
         path = f"/api/mind-maps/{made['id']}"
@@ -189,7 +229,7 @@ class MindMapTests(unittest.TestCase):
             lambda p: p.update(version=2) or p['nodes'][1].update(boundary=1),
             lambda p: p.update(version=2) or p['nodes'][1].update(summary='  '),
             lambda p: p.update(version=2) or p['nodes'][1].update(summary='字' * 121),
-            lambda p: p.update(version=3),
+            lambda p: p.update(version=4),
         )
         for corrupt in variants:
             with self.subTest(corrupt=corrupt):
@@ -202,7 +242,7 @@ class MindMapTests(unittest.TestCase):
         valid['title'] = valid['nodes'][0]['text'] = '🧭' * 120
         accepted = self.checked_request('PATCH', path, valid, 200)
         history, = self.repo.list_mind_map_history(made['id'])
-        unknown = json.loads(before) | {'version': 3}
+        unknown = json.loads(before) | {'version': 4}
         snapshot = self.repo.history_dir / made['id'] / (history['version'] + '.json')
         snapshot.write_text(json.dumps(unknown), encoding='utf-8')
         self.checked_request('POST', path + '/history/' + history['version'] + '/restore',

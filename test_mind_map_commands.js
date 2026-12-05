@@ -219,6 +219,72 @@ async function main() {
     await key('v', 86, 2);
     assert.match(await execute("document.querySelector('#mindMapOverlay [data-role=status]').textContent"), /500/);
     assert.equal((await fetch(origin + '/api/mind-maps/' + fullId).then(response => response.json())).nodes.length, 500);
+
+    const boundaryFixture = {...baseFixture, creation_key:'50000000000000000000000000000000', layout:'right',
+      nodes:[
+        {id:'root', text:fixture.title, collapsed:false, children:['a','b','c']},
+        {id:'a', text:'第一项', side:'right', collapsed:false, children:['detail']},
+        {id:'detail', text:'第一项的子主题', collapsed:false, children:[]},
+        {id:'b', text:'第二项', side:'right', collapsed:false, children:[]},
+        {id:'c', text:'第三项', side:'right', collapsed:false, children:[]},
+      ]};
+    const grouped = await fetch(origin + '/api/mind-maps', {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(boundaryFixture)});
+    assert.equal(grouped.status, 201);
+    const groupId = (await grouped.json()).id;
+    const openGroup = () => execute(`mindMapFeature.open(${JSON.stringify(groupId)})`);
+    const readGroup = async () => {
+      assert.equal(await execute('mindMapFeature.flush()'), true);
+      return fetch(origin + '/api/mind-maps/' + groupId).then(response => response.json());
+    };
+    const pointerClick = async (selector, modifiers = 0) => {
+      const point = await execute(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        const rect = el.getBoundingClientRect();
+        const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+        if (!el.contains(document.elementFromPoint(x, y))) throw new Error('Control is obscured: ' + ${JSON.stringify(selector)});
+        return {x,y};
+      })()`);
+      for (const type of ['mousePressed','mouseReleased']) await client.call('Input.dispatchMouseEvent', {
+        type, ...point, button:'left', buttons:type === 'mousePressed' ? 1 : 0, clickCount:1, modifiers,
+      });
+    };
+    const pick = (id, modifiers = 0) => pointerClick(`[data-node="${id}"] .mind-map-label`, modifiers);
+    const boundaryButton = '[data-action="group-boundary"]';
+    await openGroup();
+    await pick('b');
+    assert.equal(await execute("Boolean(document.querySelector('[data-node=b] [data-action=toggle-boundary]'))"), false);
+    await pick('a');
+    await pick('b', 2);
+    await pointerClick(boundaryButton);
+    const stored = (await readGroup()).boundaries;
+    assert.equal(stored.length, 1);
+    assert.deepEqual(stored[0].topics, ['a','b']);
+    await openGroup();
+    const border = `[data-boundary="${stored[0].id}"]`;
+    assert.equal(await execute(`(() => {
+      const box = document.querySelector(${JSON.stringify(border)}).getBoundingClientRect();
+      const included = id => {
+        const r = document.querySelector('[data-node="' + id + '"]').getBoundingClientRect();
+        return box.left <= r.left && box.right >= r.right && box.top <= r.top && box.bottom >= r.bottom;
+      };
+      return ['a','b','detail'].every(included) && !included('root') && !included('c');
+    })()`), true);
+    await pick('a');
+    await pick('b', 2);
+    await pointerClick(boundaryButton);
+    assert.equal((await readGroup()).boundaries?.length || 0, 0);
+    await pointerClick('#mindMapOverlay [data-action="undo"]');
+    assert.deepEqual((await readGroup()).boundaries, stored);
+    await pick('root');
+    await key('c', 67, 2);
+    await pick('c');
+    await key('v', 86, 2);
+    const copiedGraph = await readGroup();
+    const copiedRoot = find(copiedGraph, find(copiedGraph, 'c').children[0]);
+    assert.equal(copiedGraph.boundaries.length, 2);
+    assert.deepEqual(copiedGraph.boundaries[1].topics, copiedRoot.children.slice(0, 2));
+    assert.notEqual(copiedGraph.boundaries[1].id, stored[0].id);
     console.log('Mind-map keyboard structure, clipboard, branch groups and PNG export passed.');
   } finally {
     client?.close();

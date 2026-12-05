@@ -2,6 +2,7 @@
   'use strict';
   const font = '13px "Microsoft YaHei UI", sans-serif';
   const lineHeight = 18;
+  const maximumLineWidth = 240;
   const svg = type => document.createElementNS('http://www.w3.org/2000/svg', type);
 
   function include(bounds, x, y, right, bottom) {
@@ -15,7 +16,7 @@
     const lines = [''];
     for (const character of value) {
       const current = lines.at(-1);
-      if (character === '\n' || current && measure(current + character, font) > 240) {
+      if (character === '\n' || current && measure(current + character, font) > maximumLineWidth) {
         lines.push(character === '\n' ? '' : character);
       } else lines[lines.length - 1] += character;
     }
@@ -24,18 +25,55 @@
 
   function layout(graph, geometry, measure) {
     const boundaries = [], summaries = [];
+    const parents = new Map(graph.nodes.flatMap(node => node.children.map(id => [id, node.id])));
+    const shared = new Map();
+    for (const item of graph.boundaries || []) {
+      const parent = parents.get(item.topics[0]);
+      if (!shared.has(parent)) shared.set(parent, []);
+      shared.get(parent).push(item);
+    }
+    function addBoundary(id, bounds) {
+      include(bounds, bounds.minX - 8, bounds.minY - 8, bounds.maxX + 8, bounds.maxY + 8);
+      boundaries.unshift({id, x:bounds.minX, y:bounds.minY, width:bounds.maxX - bounds.minX, height:bounds.maxY - bounds.minY});
+    }
     function branch(id) {
       const box = geometry.boxes.get(id);
       if (!box) return null;
       const bounds = {minX:box.x, minY:box.y, maxX:box.x + box.width, maxY:box.y + box.height};
+      const childBranches = new Map();
       for (const child of box.node.children) {
         const childBounds = branch(child);
-        if (childBounds) include(bounds, childBounds.minX, childBounds.minY, childBounds.maxX, childBounds.maxY);
+        if (!childBounds) continue;
+        childBranches.set(child, childBounds);
+        include(bounds, childBounds.minX, childBounds.minY, childBounds.maxX, childBounds.maxY);
       }
-      if (box.node.boundary) {
-        include(bounds, bounds.minX - 8, bounds.minY - 8, bounds.maxX + 8, bounds.maxY + 8);
-        boundaries.unshift({id, x:bounds.minX, y:bounds.minY, width:bounds.maxX - bounds.minX, height:bounds.maxY - bounds.minY});
+      if (shared.has(id)) {
+        const sides = new Map();
+        for (const child of childBranches.keys()) {
+          const childBox = geometry.boxes.get(child);
+          if (childBox.node.floating) continue;
+          if (!sides.has(childBox.side)) sides.set(childBox.side, []);
+          sides.get(childBox.side).push(child);
+        }
+        for (const item of shared.get(id)) {
+          const members = new Set(item.topics);
+          for (const siblings of sides.values()) {
+            let combined;
+            for (const child of [...siblings, null]) {
+              if (members.has(child)) {
+                const member = childBranches.get(child);
+                if (combined) include(combined, member.minX, member.minY, member.maxX, member.maxY);
+                else combined = {...member};
+              } else if (combined) {
+                addBoundary(item.id, combined);
+                include(bounds, combined.minX, combined.minY, combined.maxX, combined.maxY);
+                combined = null;
+              }
+            }
+          }
+        }
       }
+      if (box.node.boundary) addBoundary(id, bounds);
       if (box.node.summary) {
         const lines = summaryLines(box.node.summary, measure);
         const width = Math.max(48, ...lines.map(line => measure(line, font) + 16));
@@ -68,7 +106,7 @@
     return shape;
   }
 
-  function elements(groups, ink, paper, {interactive, selected, editor} = {}) {
+  function elements(groups, ink, paper, {interactive, selected, editor, measure} = {}) {
     const boundaries = groups.boundaries.map(item => {
       const shape = rectangle(item, 12);
       shape.dataset.boundary = item.id;
@@ -107,13 +145,25 @@
       group.append(shape);
       if (editor?.id === item.id) {
         const field = svg('foreignObject');
-        const width = Math.max(item.width, 160);
-        const dimensions = {
-          x:item.left ? item.x + item.width - width : item.x,
-          y:item.y, width, height:Math.max(item.height, 56),
+        const {input} = editor;
+        for (const attribute of ['x', 'y', 'width', 'height']) field.setAttribute(attribute, item[attribute]);
+        input.oninput = () => {
+          let textWidth = 0;
+          for (const line of input.value.split('\n')) {
+            textWidth = Math.max(textWidth, measure(line, font));
+            if (textWidth >= maximumLineWidth) break;
+          }
+          const width = Math.max(item.width, Math.ceil(Math.min(textWidth, maximumLineWidth)) + 17);
+          const maximumHeight = Math.max(item.height, 12 * lineHeight + 10);
+          field.setAttribute('width', width);
+          if (item.left) field.setAttribute('x', item.x + item.width - width);
+          field.setAttribute('height', item.height);
+          input.style.overflowY = 'hidden';
+          const contentHeight = input.scrollHeight + 2;
+          field.setAttribute('height', Math.min(maximumHeight, contentHeight));
+          input.style.overflowY = contentHeight > maximumHeight ? 'auto' : 'hidden';
         };
-        for (const [attribute, value] of Object.entries(dimensions)) field.setAttribute(attribute, value);
-        field.append(editor.input);
+        field.append(input);
         group.append(field);
         return group;
       }

@@ -1,6 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
 const model = require('./js/features/mind-map-model');
 
 const node = (id, children = [], side) => ({id, text:id, children, side, collapsed:false});
@@ -11,6 +13,34 @@ const tree = {
 };
 const geometry = graph => model.layout(graph, text => [...text].length * 15);
 const initial = geometry(tree);
+const boundaryTree = structuredClone(tree);
+assert.deepEqual(model.boundaryTopics(boundaryTree, ['last', 'right']), ['right', 'last']);
+assert.equal(model.boundaryTopics(boundaryTree, ['left', 'right']), null);
+for (const layout of ['left', 'right', 'down']) {
+  assert.deepEqual(model.boundaryTopics({...boundaryTree, layout}, ['left', 'right']), ['right', 'left']);
+  assert.equal(model.boundaryTopics({...boundaryTree, layout}, ['right', 'last']), null);
+}
+assert.equal(model.boundaryTopics(boundaryTree, ['one', 'six']), null);
+boundaryTree.nodes[0].children.push('extra');
+boundaryTree.nodes.push(node('extra', [], 'right'));
+boundaryTree.boundaries = [{id:'group', topics:['right', 'last', 'extra']}, {id:'second', topics:['right', 'last']}];
+assert.equal(model.boundaryTopics(boundaryTree, ['right', 'extra']), null);
+boundaryTree.layout = 'right';
+model.pruneBoundaries(boundaryTree);
+assert.equal(boundaryTree.boundaries.length, 2);
+boundaryTree.layout = 'balanced';
+const mixedSides = {...boundaryTree, boundaries:[{id:'mixed', topics:['right', 'left']}]};
+model.pruneBoundaries(mixedSides);
+assert.deepEqual(mixedSides.boundaries, [{id:'mixed', topics:['right', 'left']}]);
+model.byId(boundaryTree).get('extra').floating = {x:0, y:0};
+model.pruneBoundaries(boundaryTree);
+assert.deepEqual(boundaryTree.boundaries, [{id:'group', topics:['right', 'last']}]);
+boundaryTree.nodes[0].children.reverse();
+model.pruneBoundaries(boundaryTree);
+assert.deepEqual(boundaryTree.boundaries, [{id:'group', topics:['last', 'right']}]);
+model.byId(boundaryTree).get('last').side = 'left';
+model.pruneBoundaries(boundaryTree);
+assert.deepEqual(boundaryTree.boundaries, []);
 assert.equal(initial.boxes.size, 10);
 assert.equal(initial.links.length, 9);
 assert.ok(initial.boxes.get('left').x < initial.boxes.get('root').x);
@@ -66,6 +96,31 @@ const first = vertical.boxes.get('right');
 const second = vertical.boxes.get('left');
 assert.ok(first.x + first.width < second.x && first.y === second.y);
 assert.ok(vertical.boxes.get('two').y > first.y + first.height);
+
+const window = {Workbench:{}};
+vm.runInNewContext(fs.readFileSync(require.resolve('./js/features/mind-map-group'), 'utf8'), {window});
+const groupLayout = window.Workbench.mindMapGroup.layout;
+const encloses = (frame, box) => frame.x <= box.x && frame.y <= box.y &&
+  frame.x + frame.width >= box.x + box.width && frame.y + frame.height >= box.y + box.height;
+for (const {topics, together, split, excluded} of [
+  {topics:['right', 'last'], together:'balanced', split:'right', excluded:'left'},
+  {topics:['right', 'left'], together:'down', split:'balanced', excluded:'last'},
+]) {
+  for (const layout of [together, split, together]) {
+    const graph = {...tree, layout, boundaries:[{id:'shared', topics}]};
+    const result = geometry(graph);
+    const {boundaries} = groupLayout(graph, result, text => text.length * 15);
+    assert.equal(boundaries.length, layout === together ? 1 : 2);
+    assert.ok(boundaries.every(frame => frame.id === 'shared' && !encloses(frame, result.boxes.get(excluded))));
+    for (const id of topics) {
+      const frame = boundaries.find(item => encloses(item, result.boxes.get(id)));
+      assert.ok(frame, layout + ' encloses ' + id);
+      for (const descendant of model.byId(graph).get(id).children) {
+        assert.ok(encloses(frame, result.boxes.get(descendant)), layout + ' encloses ' + descendant);
+      }
+    }
+  }
+}
 tree.layout = 'balanced';
 assert.equal(geometry(tree).boxes.get('left').x, initial.boxes.get('left').x);
 tree.nodes[2].collapsed = true;

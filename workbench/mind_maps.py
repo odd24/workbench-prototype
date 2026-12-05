@@ -36,7 +36,7 @@ def _checked_path(path):
 def _check_version(item):
     if not isinstance(item, dict) or item.get('kind') != 'mind_map':
         raise ValueError('思维导图数据类型无效')
-    if type(item.get('version')) is not int or item['version'] not in (1, 2):
+    if type(item.get('version')) is not int or item['version'] not in (1, 2, 3):
         raise ValueError('思维导图版本尚不支持，请保留原文件')
 
 
@@ -51,7 +51,7 @@ def _text(value, limit, *, minimum=1):
 
 def _relationships(item, by_id):
     raw = item['relationships']
-    if item['version'] != 2 or not isinstance(raw, list) or len(raw) > 500:
+    if item['version'] < 2 or not isinstance(raw, list) or len(raw) > 500:
         raise ValueError('思维导图关系线需要新版文件，且不能超过 500 条')
     result, ids, pairs = [], set(), set()
     for relation in raw:
@@ -71,13 +71,47 @@ def _relationships(item, by_id):
     return result
 
 
+def _boundaries(item, by_id, parents):
+    raw = item.get('boundaries')
+    if item['version'] < 3 or not isinstance(raw, list) or len(raw) > 500:
+        raise ValueError('思维导图多主题边界需要新版文件，且不能超过 500 个')
+    ids, groups = set(), set()
+    for boundary in raw:
+        if not isinstance(boundary, dict) or set(boundary) != {'id', 'topics'}:
+            raise ValueError('思维导图多主题边界格式无效')
+        key, topics = boundary['id'], boundary['topics']
+        if not _matches(NODE_ID, key) or key in ids:
+            raise ValueError('思维导图多主题边界标识无效或重复')
+        ids.add(key)
+        if (not isinstance(topics, list) or not 2 <= len(topics) < 500
+                or not all(_matches(NODE_ID, node) and node in parents for node in topics)):
+            raise ValueError('多主题边界需包含至少两个已有子主题')
+        parent = parents[topics[0]]
+        side = by_id[topics[0]].get('side')
+        siblings = [node for node in by_id[parent]['children']
+                    if 'floating' not in by_id[node]]
+        same_side = [node for node in siblings if by_id[node].get('side') == side]
+        for run in (siblings, same_side):
+            if topics[0] in run:
+                start = run.index(topics[0])
+                if topics == run[start:start + len(topics)]:
+                    break
+        else:
+            raise ValueError('多主题边界需按同一父主题的同侧相邻顺序填写，且不能包含自由主题')
+        group = tuple(topics)
+        if group in groups:
+            raise ValueError('思维导图多主题边界的成员不能完全相同')
+        groups.add(group)
+    return raw
+
+
 def _normalize(item):
     _check_version(item)
     version = item['version']
     formatting = {}
     if version == 1 and {'theme', 'font', 'palette'}.intersection(item):
         raise ValueError('思维导图格式需要新版文件')
-    if version == 2:
+    if version >= 2:
         for field, choices in (('theme', THEMES), ('font', FONTS)):
             if field in item:
                 if item[field] not in choices:
@@ -116,16 +150,16 @@ def _normalize(item):
         if 'side' in node:
             normalized['side'] = node['side']
         if 'boundary' in node:
-            if version != 2 or node['boundary'] is not True:
+            if version < 2 or node['boundary'] is not True:
                 raise ValueError('思维导图分支边界须为新版文件中的 true')
             normalized['boundary'] = True
         if 'summary' in node:
-            if version != 2:
+            if version < 2:
                 raise ValueError('思维导图分支概要需要新版文件')
             normalized['summary'] = _text(node['summary'], 120)
         if 'floating' in node:
             floating = node['floating']
-            if (version != 2 or not isinstance(floating, dict) or set(floating) != {'x', 'y'}
+            if (version < 2 or not isinstance(floating, dict) or set(floating) != {'x', 'y'}
                     or any(type(value) not in (int, float) or not -1_000_000 <= value <= 1_000_000
                            for value in floating.values())):
                 raise ValueError('思维导图自由主题坐标无效')
@@ -193,6 +227,8 @@ def _normalize(item):
     category.encode('utf-8')
     if 'relationships' in item:
         formatting['relationships'] = _relationships(item, by_id)
+    if version >= 3 or 'boundaries' in item:
+        formatting['boundaries'] = _boundaries(item, by_id, parents)
     return {'version': version, 'kind': 'mind_map', 'title': title, 'root_id': root_id,
             'layout': item['layout'], 'viewport': viewport, 'nodes': list(by_id.values()),
             'category': category, 'project_id': project_id, **formatting}

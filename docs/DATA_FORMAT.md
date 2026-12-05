@@ -324,6 +324,8 @@ v2 图可保存最多 500 条 `relationships`。每条关系线含唯一 `id`、
 
 v2 的任意节点可保存 `boundary: true` 和 `summary`。概要去除首尾空白后须有 1～120 个 Unicode 码点。移除边界或概要时省略对应字段。
 
+v3 保留 v2 字段，并要求 `boundaries` 数组，最多 500 项，可为空。每个多主题边界形如 `{"id": "boundary-1", "topics": ["branch-a", "branch-b"]}`。边界 ID 在图中唯一，`topics` 按 `children` 顺序包含至少两个同一父主题的节点，并须能在平衡布局或单向布局的同一侧连续排列。两类布局均排除自由主题，平衡布局还按一级主题各自保存的 `side` 分组。新建边界依据当前布局判断，切换布局保留已有成员。允许部分重叠，禁止多个边界的成员完全相同。首次创建多主题边界时升级到 v3，普通更新保持 v3，显式历史恢复可恢复旧版本快照。
+
 正式图位于 `mind-maps/MMAP-<32 位小写十六进制创建键>.json`，`kind` 为 `"mind_map"`。根的文本投影为标题，`root_id` 和节点 ID 稳定，`children` 的数组顺序决定同级顺序。根限 120 个 Unicode 码点，其余主题限 500，全图至多 500 个主题。一级的 `side`、各节点的 `collapsed`、布局、视口、项目和分类均落盘。布局计算产生的坐标和连接线仅用于绘制。字段示例见[思维导图方案](MIND_MAP_PLAN.md)。
 
 `version: 1` 保持可读写，布局为 `balanced`、`right`。使用格式设置或新布局的候选须为 `version: 2`，新增布局为 `left`、`down`，一级节点的 `side` 仍为 `left` 或 `right`。可选 `theme` 为 `classic`、`ocean`、`forest`、`ink` 或 `sunset`，可选 `font` 为 `sans`、`serif` 或 `mono`。可选 `palette` 保存六项 `colors` 和 `background`，省略或传入 `null` 使用主题配色。节点可选 `style` 独立覆盖文字色 `text_color`、填充色 `fill_color` 及 12～36 的正整数字号 `font_size`、形状 `shape`（`rounded`、`pill`、`box`、`underline`，缺省时由主题样式决定）、粗体 `bold` 和斜体 `italic`（布尔值），可只指定其中需要覆盖的项。颜色使用六位十六进制，写入时统一为小写。普通更新拒绝把 v2 图保存为 v1，显式历史恢复可写回 v1 快照。旧图无需批量迁移。

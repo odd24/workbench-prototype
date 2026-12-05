@@ -41,6 +41,39 @@ assert.deepEqual(boundaryTree.boundaries, [{id:'group', topics:['last', 'right']
 model.byId(boundaryTree).get('last').side = 'left';
 model.pruneBoundaries(boundaryTree);
 assert.deepEqual(boundaryTree.boundaries, []);
+
+const groupMove = structuredClone(tree);
+const groupNodes = model.byId(groupMove);
+groupMove.boundaries = [{id:'pair', topics:['one', 'two'], title:'Pair'}];
+groupNodes.get('last').collapsed = true;
+assert.deepEqual(model.moveRoots(groupMove, ['two', 'six', 'right', 'three']), ['right', 'three', 'six']);
+for (const [ids, parentId, before] of [
+  [['right', 'three'], 'one'], [['root', 'three'], 'last'],
+  [['one', 'two'], 'right', 'two'], [['one', 'two'], 'last', 'three'],
+  [['one', 'missing'], 'last'],
+]) {
+  const unchanged = structuredClone(groupMove);
+  assert.equal(model.moveMany(groupMove, ids, parentId, before), false);
+  assert.deepEqual(groupMove, unchanged);
+}
+assert.equal(model.moveMany(groupMove, ['two', 'one'], 'last', 'six'), true);
+assert.deepEqual(groupNodes.get('right').children, []);
+assert.deepEqual(groupNodes.get('last').children, ['five', 'one', 'two', 'six']);
+assert.equal(groupNodes.get('last').collapsed, false);
+model.pruneBoundaries(groupMove);
+assert.deepEqual(groupMove.boundaries, [{id:'pair', topics:['one', 'two'], title:'Pair'}]);
+const inferredSideMove = structuredClone(tree);
+assert.equal(model.moveMany(inferredSideMove, ['two', 'one'], 'root'), true);
+assert.deepEqual(inferredSideMove.nodes[0].children, ['right', 'left', 'last', 'one', 'two']);
+assert.deepEqual(inferredSideMove.nodes.filter(item => ['one', 'two'].includes(item.id)).map(item => item.side), ['left', 'left']);
+assert.equal(model.moveMany(groupMove, ['two', 'one'], 'root', 'left', 'left'), true);
+assert.deepEqual(groupNodes.get('root').children, ['right', 'one', 'two', 'left', 'last']);
+assert.deepEqual(['one', 'two'].map(id => groupNodes.get(id).side), ['left', 'left']);
+assert.equal(model.moveMany(groupMove, ['one', 'last', 'two'], 'right'), true);
+assert.deepEqual(groupNodes.get('right').children, ['one', 'two', 'last']);
+assert.deepEqual(groupNodes.get('last').children, ['five', 'six']);
+model.pruneBoundaries(groupMove);
+assert.deepEqual(groupMove.boundaries, [{id:'pair', topics:['one', 'two'], title:'Pair'}]);
 assert.equal(initial.boxes.size, 10);
 assert.equal(initial.links.length, 9);
 assert.ok(initial.boxes.get('left').x < initial.boxes.get('root').x);

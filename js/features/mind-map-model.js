@@ -86,19 +86,56 @@
     });
   }
 
-  function move(graph, id, parentId, before, side) {
-    const nodes = byId(graph), parentById = parents(graph), target = nodes.get(parentId), parent = nodes.get(parentById.get(id));
-    if (!target || !parent || branch(nodes, id).includes(parentId) || before === id || (before && !target.children.includes(before))) return false;
-    const node = nodes.get(id);
-    delete node.floating;
-    parent.children.splice(parent.children.indexOf(id), 1);
-    if (parentId === graph.root_id) node.side = side || node.side || sideFor(nodes, target, id);
-    else delete node.side;
-    target.children.splice(before ? target.children.indexOf(before) : target.children.length, 0, id);
+  function moveRoots(graph, ids, nodes = byId(graph)) {
+    const selected = new Set(ids);
+    if (selected.has(graph.root_id) || [...selected].some(id => !nodes.has(id))) return [];
+    const roots = [], pending = [graph.root_id];
+    while (pending.length) {
+      const id = pending.pop();
+      if (selected.has(id)) {
+        roots.push(id);
+        continue;
+      }
+      const children = nodes.get(id).children;
+      for (let i = children.length - 1; i >= 0; i -= 1) pending.push(children[i]);
+    }
+    return roots;
+  }
+
+  function moveMany(graph, ids, parentId, before, side) {
+    const nodes = byId(graph), parentById = parents(graph), target = nodes.get(parentId);
+    const roots = moveRoots(graph, ids, nodes), moving = new Set(roots);
+    if (!target || !roots.length || (before && (moving.has(before) || !target.children.includes(before)))) return false;
+    for (let ancestorId = parentId; ancestorId; ancestorId = parentById.get(ancestorId)) {
+      if (moving.has(ancestorId)) return false;
+    }
+    const previousParents = new Set(roots.map(id => parentById.get(id)));
+    for (const previousId of previousParents) {
+      const previous = nodes.get(previousId);
+      previous.children = previous.children.filter(id => !moving.has(id));
+    }
+    const insertAt = before ? target.children.indexOf(before) : target.children.length;
+    let targetSide;
+    if (parentId === graph.root_id) {
+      const originalSide = nodes.get(roots[0]).side;
+      const sharedSide = roots.every(id => nodes.get(id).side === originalSide) ? originalSide : undefined;
+      targetSide = side || sharedSide || sideFor(nodes, target);
+    }
+    target.children.splice(insertAt, 0, ...roots);
+    for (const id of roots) {
+      const node = nodes.get(id);
+      delete node.floating;
+      if (targetSide) node.side = targetSide;
+      else delete node.side;
+    }
     for (let ancestorId = parentId; ancestorId; ancestorId = parentById.get(ancestorId)) {
       nodes.get(ancestorId).collapsed = false;
     }
     return true;
+  }
+
+  function move(graph, id, parentId, before, side) {
+    return moveMany(graph, [id], parentId, before, side);
   }
 
   function layout(graph, measure, strokeWidth = 2) {
@@ -217,7 +254,7 @@
   }
 
   const model = {copy, byId, parents, branch, sideFor, boundaryTopics, pruneBoundaries,
-    move, layout, appearance, nodeAppearance, themes, fonts};
+    move, moveRoots, moveMany, layout, appearance, nodeAppearance, themes, fonts};
   global.Workbench ||= {};
   global.Workbench.mindMapModel = model;
   if (typeof module !== 'undefined') module.exports = model;

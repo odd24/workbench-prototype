@@ -63,8 +63,8 @@ async function main() {
         return {x,y};
       })()`);
     }
-    const mouse = (type, point, buttons, clickCount = 1) => client.call('Input.dispatchMouseEvent', {
-      type, ...point, button:type === 'mouseMoved' ? 'none' : 'left', buttons, clickCount,
+    const mouse = (type, point, buttons, clickCount = 1, modifiers = 0) => client.call('Input.dispatchMouseEvent', {
+      type, ...point, button:type === 'mouseMoved' ? 'none' : 'left', buttons, clickCount, modifiers,
     });
     async function click(point, count = 1) {
       if (typeof point === 'string') point = await center(point);
@@ -97,7 +97,7 @@ async function main() {
     async function selectText() {
       await keyPress('a', 'KeyA', 65, 2);
     }
-    async function drag(fromId, toId, portion = .5) {
+    async function drag(fromId, toId, portion = .5, modifiers = 0) {
       const from = await center(node(fromId));
       const to = await center(node(toId));
       const bounds = await client.evaluate(`${find(node(toId))}.getBoundingClientRect().toJSON()`);
@@ -112,9 +112,9 @@ async function main() {
         return true;
       })()`);
       await mouse('mouseMoved', from, 0);
-      await mouse('mousePressed', from, 1);
+      await mouse('mousePressed', from, 1, 1, modifiers);
       for (const fraction of [.04,.2,.55,.85,1]) {
-        await mouse('mouseMoved', {x:from.x + (to.x-from.x)*fraction, y:from.y + (to.y-from.y)*fraction}, 1);
+        await mouse('mouseMoved', {x:from.x + (to.x-from.x)*fraction, y:from.y + (to.y-from.y)*fraction}, 1, 1, modifiers);
       }
       const observed = await client.evaluate(`(() => ({
         cue:document.querySelector('#mindMapOverlay .drop-child')?.dataset.node,
@@ -128,7 +128,7 @@ async function main() {
         origin:document.querySelector('#mindMapOverlay .mind-map-canvas').getBoundingClientRect().toJSON(),
         trace:window.mouseTrace,
       }))()`);
-      await mouse('mouseReleased', to, 0);
+      await mouse('mouseReleased', to, 0, 1, modifiers);
       await client.evaluate('window.stopMouseTrace()');
       assert.equal(await client.evaluate("Boolean(document.querySelector('#mindMapOverlay .drop-child'))"), false);
       assert.equal(await client.evaluate("Boolean(document.querySelector('#mindMapOverlay .mind-map-drop-line'))"), false);
@@ -411,6 +411,98 @@ async function main() {
         assert.ok(map.nodes.some(item => item.text === label));
         assert.ok((await client.evaluate("document.querySelector('#mindMapOverlay').innerText")).includes(label));
       }
+    });
+    await check('move a multi-selection as ordered branches, including descendants and shared boundary', async () => {
+      await click(button('back'));
+      const grouped = {...fixture, creation_key:randomUUID().replaceAll('-', ''), version:3,
+        boundaries:[{id:'pair', topics:['alpha','beta']}],
+        nodes:[
+          {...fixture.nodes[0], children:['source','destination']},
+          {id:'source', text:'来源', children:['alpha','beta','gamma'], collapsed:false, side:'right'},
+          {id:'destination', text:'目标', children:[], collapsed:false, side:'left'},
+          {id:'alpha', text:'甲', children:['detail'], collapsed:false},
+          {id:'detail', text:'明细', children:[], collapsed:false},
+          {id:'beta', text:'乙', children:[], collapsed:false},
+          {id:'gamma', text:'丙', children:[], collapsed:false},
+        ]};
+      const response = await fetch(origin + '/api/mind-maps', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(grouped)});
+      assert.equal(response.status, 201);
+      const {id} = await response.json();
+      const open = () => client.evaluate(`mindMapFeature.open(${JSON.stringify(id)})`);
+      const disk = async () => {
+        assert.equal(await client.evaluate('mindMapFeature.flush()'), true);
+        return fetch(origin + '/api/mind-maps/' + id).then(result => result.json());
+      };
+      const children = (graph, id) => graph.nodes.find(item => item.id === id).children;
+      const toggle = async id => {
+        const point = await center(node(id));
+        for (const type of ['mousePressed','mouseReleased']) await client.call('Input.dispatchMouseEvent', {
+          ...point, type, button:'left', buttons:type === 'mousePressed' ? 1 : 0, clickCount:1, modifiers:2,
+        });
+      };
+      const selected = () => client.evaluate("Array.from(document.querySelectorAll('.mind-map-node.selected'), el => el.dataset.node).sort()");
+      await open();
+      await click(node('beta'));
+      await toggle('alpha');
+      assert.deepEqual(await selected(), ['alpha','beta']);
+      const blocked = await drag('beta', 'detail');
+      assert.ok(!blocked.cue && !blocked.line);
+      assert.deepEqual(children(await disk(), 'source'), ['alpha','beta','gamma']);
+      const reorder = await drag('alpha', 'gamma', .85, 2);
+      assert.equal(reorder.parent, 'source');
+      assert.ok(reorder.line);
+      assert.deepEqual(children(await disk(), 'source'), ['gamma','alpha','beta']);
+      await click(button('undo'));
+      assert.deepEqual(children(await disk(), 'source'), ['alpha','beta','gamma']);
+      await click(node('beta'));
+      await toggle('alpha');
+      const move = await drag('beta', 'destination');
+      assert.equal(move.cue, 'destination');
+      assert.ok(move.line);
+      assert.match(move.status, /2/);
+      const after = await disk();
+      assert.deepEqual(children(after, 'destination'), ['alpha','beta']);
+      assert.deepEqual(children(after, 'source'), ['gamma']);
+      assert.deepEqual(children(after, 'alpha'), ['detail']);
+      assert.deepEqual(after.boundaries, grouped.boundaries);
+      assert.deepEqual(await selected(), ['alpha','beta']);
+      await click(button('undo'));
+      assert.deepEqual((await disk()).nodes, grouped.nodes);
+      await click(button('redo'));
+      await disk();
+      await open();
+      assert.deepEqual(children(await disk(), 'destination'), ['alpha','beta']);
+      await client.call('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:1,mobile:false});
+      await client.evaluate("document.body.classList.add('dark')");
+      await click('#mindMapOverlay [data-action="fit"]');
+      await click(node('alpha'));
+      await toggle('beta');
+      async function dragIntoBlank(modifiers = 0) {
+        const from = await center(node('beta'));
+        const to = await client.evaluate(`(() => {
+          const canvas = document.querySelector('.mind-map-canvas');
+          const rect = canvas.getBoundingClientRect();
+          for (const dx of [90,-90,140,-140]) {
+            const point = {x:${from.x} + dx,y:${from.y} + 40};
+            if (point.x > rect.left && point.x < rect.right && point.y < rect.bottom &&
+                document.elementFromPoint(point.x, point.y) === canvas) return point;
+          }
+          throw new Error('No blank drop point');
+        })()`);
+        for (const [type, point, buttons] of [['mousePressed',from,1],['mouseMoved',to,1],['mouseReleased',to,0]]) {
+          await client.call('Input.dispatchMouseEvent', {type, ...point, button:type === 'mouseMoved' ? 'none' : 'left',
+            buttons, modifiers, clickCount:1});
+        }
+      }
+      await dragIntoBlank(1);
+      const positions = graph => ['alpha','beta'].map(id => graph.nodes.find(item => item.id === id).floating);
+      const first = positions(await disk());
+      assert.ok(first.every(Boolean));
+      await dragIntoBlank();
+      const second = positions(await disk());
+      assert.ok(Math.abs(second[0].x - first[0].x) > 10);
+      assert.ok(Math.abs((second[0].x - first[0].x) - (second[1].x - first[1].x)) < .01);
+      assert.ok(Math.abs((second[0].y - first[0].y) - (second[1].y - first[1].y)) < .01);
     });
     for (const [label, result] of outcomes) console.log(`${label}: ${result}`);
   } catch (error) {

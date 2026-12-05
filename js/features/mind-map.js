@@ -95,6 +95,7 @@
     const measure = document.createElement('canvas').getContext('2d');
     let measuredFont;
     let state, selected, editor, geometry, drag, pan, preview;
+    let suppressDragClick = false;
     let selectedSummary;
     const selection = new Set();
     let selectionCleared = false;
@@ -1862,7 +1863,10 @@
       drag.line?.parentNode.remove();
       canvas.classList.remove('is-dragging');
       drag = null;
-      if (wasDragging) positionTools();
+      if (wasDragging) {
+        suppressDragClick = true;
+        positionTools();
+      }
     }
 
     function clearDrop() {
@@ -1887,6 +1891,7 @@
     }
 
     function setDragMessage(message) {
+      if (drag.selectionCount > 1) message = `${drag.selectionCount} 个选中主题 · ${message}`;
       if (drag.marker.textContent !== message) drag.marker.textContent = message;
     }
 
@@ -1948,11 +1953,19 @@
       if (event.target.closest('.mind-map-label, [data-action="drag"]')) event.preventDefault();
     });
 
+    canvas.addEventListener('click', event => {
+      if (!suppressDragClick || !event.detail) return;
+      suppressDragClick = false;
+      event.stopPropagation();
+    }, true);
+
     canvas.addEventListener('pointerdown', event => {
+      suppressDragClick = false;
       if (!state || event.button !== 0 || drag || pan || marquee || event.target.closest('.mind-map-zoom, .mind-map-format, [data-relation], [data-summary]')) return;
       const grip = event.target.closest('.mind-map-label, [data-action="drag"]');
       const id = grip?.closest('[data-node]')?.dataset.node;
-      if (id && !preview && !selection.size && !event.ctrlKey && !event.metaKey && id !== state.graph.root_id) {
+      const inSelection = selection.has(id);
+      if (id && !preview && (inSelection || (!event.ctrlKey && !event.metaKey && id !== state.graph.root_id))) {
         event.preventDefault();
         drag = {id, pointer:event.pointerId, initialX:event.clientX, initialY:event.clientY};
         return;
@@ -2004,9 +2017,12 @@
       if (!drag.excluded) {
         if (Math.hypot(event.clientX - drag.initialX, event.clientY - drag.initialY) < 5) return;
         if (!finishPointerEdit()) return endDrag();
+        const ids = selection.has(drag.id) ? [...selection] : [drag.id];
+        drag.selectionCount = ids.length;
+        drag.roots = model.moveRoots(state.graph, ids);
         drag.nodes = model.byId(state.graph);
         drag.parents = model.parents(state.graph);
-        drag.excluded = new Set(model.branch(drag.nodes, drag.id));
+        drag.excluded = new Set(drag.roots.flatMap(id => model.branch(drag.nodes, id)));
         drag.marker = document.createElement('div');
         drag.marker.className = 'mind-map-drag-preview';
         drag.marker.setAttribute('aria-hidden', 'true');
@@ -2018,7 +2034,7 @@
         layer.append(drag.line);
         canvas.append(layer);
         canvas.classList.add('is-dragging');
-        select(drag.id);
+        if (!selection.has(drag.id)) select(drag.id);
       }
       updateDrop(event);
     });
@@ -2042,14 +2058,23 @@
 
     function updateDrop(event) {
       const hit = document.elementFromPoint(event.clientX, event.clientY);
-      if (hit === canvas &&
-          (drag.nodes.get(drag.id).floating || event.altKey)) {
+      if (!drag.roots.length) {
         clearDrop();
-        const box = geometry.boxes.get(drag.id), zoom = state.graph.viewport.zoom;
-        const x = box.x + (event.clientX - drag.initialX) / zoom;
-        const y = box.y + (event.clientY - drag.initialY) / zoom;
-        if (Math.max(Math.abs(x), Math.abs(y)) <= 1000000) {
-          drag.floating = {x, y};
+        setDragMessage('中心主题固定，请取消选择中心主题后再拖动');
+        placeDragMarker(event.clientX + 12, event.clientY + 12, canvas.getBoundingClientRect());
+        return;
+      }
+      if (hit === canvas && (event.altKey || drag.roots.every(id => drag.nodes.get(id).floating))) {
+        clearDrop();
+        const zoom = state.graph.viewport.zoom;
+        const dx = (event.clientX - drag.initialX) / zoom;
+        const dy = (event.clientY - drag.initialY) / zoom;
+        const positions = drag.roots.map(id => {
+          const box = geometry.boxes.get(id);
+          return [id, {x:box.x + dx, y:box.y + dy}];
+        });
+        if (positions.every(([, {x, y}]) => Math.max(Math.abs(x), Math.abs(y)) <= 1000000)) {
+          drag.floating = positions;
         }
         setDragMessage(drag.floating ? '自由移动' : '无法放置');
         placeDragMarker(event.clientX + 12, event.clientY + 12, canvas.getBoundingClientRect());
@@ -2070,7 +2095,7 @@
       const parentId = drag.parents.get(target);
       let cue = 'drop-child';
       if (parentId && !nodes.get(target).floating && (portion < .23 || portion > .77)) {
-        const siblings = nodes.get(parentId).children.filter(id => id !== drag.id);
+        const siblings = nodes.get(parentId).children.filter(id => !drag.excluded.has(id));
         const before = siblings[siblings.indexOf(target) + (portion > .77 ? 1 : 0)];
         const side = parentId === graph.root_id && graph.layout === 'balanced' ? nodes.get(target).side : undefined;
         drag.target = {parentId, before, side, anchor:target};
@@ -2093,16 +2118,20 @@
     global.addEventListener('pointerup', event => {
       if (drag?.pointer === event.pointerId) {
         if (drag.marker) updateDrop(event);
-        const {id, target, floating} = drag;
+        const {roots, target, floating} = drag;
         endDrag();
         if (floating) {
           mutation(() => {
-            const graph = state.graph, node = model.byId(graph).get(id);
-            if (!node.floating && !model.move(graph, id, graph.root_id)) return false;
+            const graph = state.graph, nodes = model.byId(graph);
+            const attached = roots.filter(id => !nodes.get(id).floating);
+            if (attached.length && !model.moveMany(graph, attached, graph.root_id)) return false;
             graph.version = Math.max(graph.version, 2);
-            node.floating = floating;
-          }, id, state.graph.root_id);
-        } else if (target) relocate(id, target.parentId, target.before, target.side, target.anchor);
+            for (const [id, position] of floating) nodes.get(id).floating = position;
+          }, selected, state.graph.root_id);
+        } else if (target) {
+          mutation(() => model.moveMany(state.graph, roots, target.parentId, target.before, target.side),
+            selected, target.anchor);
+        }
       }
     });
 

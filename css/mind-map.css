@@ -159,6 +159,58 @@ body:has(.mind-map-overlay:not([hidden])) { overflow: hidden; scrollbar-gutter: 
 }
 .mind-map-file [data-action="back"] { border-right-color: var(--line); border-radius: 0; margin-right: 5px; }
 .mind-map-insert [data-action] { font-weight: 600; }
+.mind-map-insert kbd, .mind-map-keyboard-guide kbd {
+  display: inline-block;
+  padding: 1px 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--mind-hover);
+  color: var(--mind-toolbar-text);
+  font: inherit;
+  font-size: .92em;
+  font-weight: 600;
+}
+.mind-map-keyboard-guide {
+  box-sizing: border-box;
+  width: min(420px, calc(100% - 32px));
+  max-height: min(600px, calc(100% - 32px));
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--mind-toolbar-text);
+  box-shadow: var(--shadow);
+}
+.mind-map-keyboard-guide[open] { display: flex; flex-direction: column; overflow: hidden; }
+.mind-map-keyboard-guide::backdrop { background: rgb(0 0 0 / .25); }
+.mind-map-keyboard-guide > header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px 8px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.mind-map-keyboard-list {
+  min-height: 0;
+  padding: 4px 16px 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.mind-map-keyboard-list:focus-visible { outline: 2px solid var(--mind-selection); outline-offset: -2px; }
+.mind-map-keyboard-list h3 { margin: 12px 0 4px; font-size: 13px; }
+.mind-map-keyboard-list dl { margin: 0; }
+.mind-map-keyboard-list dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 45%) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 0;
+}
+.mind-map-keyboard-list dd { margin: 0; overflow-wrap: anywhere; }
+.mind-map-keyboard-list p { margin: 12px 0 0; color: var(--muted); }
 .mind-map-commands [data-action="layout"] { border-left-color: var(--line); border-radius: 0; }
 .mind-map-insert button:not(:disabled):hover { border-color: var(--line); }
 .mind-map-overlay button:disabled:not(.mind-map-label) { opacity: .45; cursor: default; }

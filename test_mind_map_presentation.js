@@ -42,6 +42,8 @@ async function main() {
       for (const type of ['keyDown', 'keyUp']) await client.call('Input.dispatchKeyEvent', {type, key:name, code:name, windowsVirtualKeyCode:code, modifiers});
     };
     const enter = () => key('Enter', 13, 2);
+    const guide = '#mindMapOverlay .mind-map-keyboard-guide';
+    const guideVisible = `${select(guide)}.getBoundingClientRect().width > 0`;
     await click('[data-page=concept_maps]');
     await waitForPage(client, select('#newMindMap'));
     assert.deepEqual(await fetch(origin + '/api/mind-maps').then(response => response.json()), []);
@@ -49,6 +51,16 @@ async function main() {
     await waitForPage(client, "document.activeElement.matches('.mind-map-input')");
     assert.ok(await client.evaluate(`${select(button('toolbar-sibling'))}.disabled`), 'root cannot have a sibling');
     await text('产品发布计划');
+    await client.evaluate('document.activeElement.setSelectionRange(1, 3)');
+    await pointerClick(button('keyboard-guide'));
+    await waitForPage(client, guideVisible);
+    const guideText = await client.evaluate(`${select(guide)}.innerText`);
+    for (const term of ['Tab','Enter','Shift','Esc','概要','多选']) assert.ok(guideText.includes(term), term);
+    await key('Escape', 27);
+    assert.deepEqual(await client.evaluate(`(() => {
+      const el = document.activeElement;
+      return [el.matches('.mind-map-input'), el.value, el.selectionStart, el.selectionEnd];
+    })()`), [true,'产品发布计划',1,3], 'consulting shortcuts preserves the draft and text selection');
     await pointerClick(button('toolbar-child'));
     await waitForPage(client, "document.activeElement.matches('.mind-map-input') && document.querySelector('#mindMapOverlay [data-role=title]').textContent === '产品发布计划'");
     for (const [index, [branch, first, second]] of [
@@ -158,6 +170,19 @@ async function main() {
         assert.ok(await client.evaluate("document.querySelector('.mind-map-zoom').getBoundingClientRect().width > 0"), 'zoom controls are visible');
         assert.ok(await client.evaluate("document.querySelector('.mind-map-canvas').clientHeight > 350"), 'canvas remains usable under toolbar');
         assert.ok(await client.evaluate("document.querySelector('#mindMapOverlay').getBoundingClientRect().right === innerWidth"), 'overlay fills viewport width');
+        await pointerClick(button('keyboard-guide'));
+        await waitForPage(client, guideVisible);
+        assert.ok(await client.evaluate(`(() => {
+          const panel = ${select(guide)};
+          const rect = panel.getBoundingClientRect();
+          return rect.left >= 0 && rect.right <= innerWidth + 1 && rect.top >= 0 && rect.bottom <= innerHeight + 1;
+        })()`), `shortcut guide fits ${width}px dark=${dark}`);
+        const guideList = select(guide + ' .mind-map-keyboard-list');
+        await client.evaluate(`${guideList}.focus()`);
+        await key('End', 35);
+        await waitForPage(client, `${guideList}.scrollTop + ${guideList}.clientHeight >= ${guideList}.scrollHeight - 2`);
+        await pointerClick(button('close-keyboard-guide'));
+        await waitForPage(client, `!(${guideVisible})`);
         if (shots) {
           const screenshot = await client.call('Page.captureScreenshot', {format:'png'});
           fs.writeFileSync(path.join(shots, `mind-map-${width}-${dark ? 'dark' : 'light'}.png`), Buffer.from(screenshot.data, 'base64'));

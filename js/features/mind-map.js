@@ -8,6 +8,54 @@
   const path = id => '/mind-maps/' + encodeURIComponent(id);
   const request = (method, value) => ({method, body:JSON.stringify(value)});
   const layoutLabels = {balanced:'左右展开', right:'向右展开', left:'向左展开', down:'向下展开'};
+  const commandKey = /Mac|iPhone|iPad/.test(global.navigator.userAgentData?.platform || global.navigator.platform) ? '⌘' : 'Ctrl+';
+  const keyboardGuide = [
+    ['选中单个主题', [
+      ['Tab / Insert', '添加子主题'],
+      ['Enter', '添加同级主题，中心主题则添加分支'],
+      ['Shift+Enter', '在当前分支前插入主题'],
+      [commandKey + 'Enter', '为当前分支插入父主题'],
+      ['F2 / 空格', '编辑主题'],
+      ['Delete', '删除分支'],
+      ['Alt+↑ / ↓', '上移或下移分支'],
+      ['方向键', '在父主题、子主题和同级主题间移动，方向随结构变化'],
+      [commandKey + 'C', '复制整个分支'],
+      [commandKey + 'X', '剪切整个分支'],
+      [commandKey + 'V', '将分支粘贴到当前主题下，也可粘贴多行文本'],
+      ['Esc', '收起主题工具或取消添加联系'],
+    ]],
+    ['编辑主题文字', [
+      ['Enter', '保存并添加同级主题，中心主题则添加分支'],
+      ['Tab / Insert', '保存并添加子主题'],
+      ['Shift+Enter', '换行'],
+      [commandKey + 'Enter', '保存文字'],
+      ['Esc', '取消本次编辑'],
+    ]],
+    ['概要和联系线', [
+      ['直接键入文字', '替换已选概要的文字'],
+      ['Enter / 空格', '聚焦概要或联系线后，打开编辑'],
+      ['Delete', '删除选中的概要或聚焦的联系线'],
+      ['Enter / Tab / Insert', '编辑概要时保存文字，也可用 ' + commandKey + 'Enter'],
+      ['Shift+Enter', '编辑概要时换行'],
+      ['Esc', '取消编辑概要，或退出概要选择'],
+    ]],
+    ['撤销和重做', [
+      [commandKey + 'Z', '撤销图上操作'],
+      [commandKey + 'Shift+Z / ' + commandKey + 'Y', '重做图上操作'],
+    ]],
+    ['查找和定位', [
+      [commandKey + 'F', '打开大纲并查找主题（焦点在画布或按钮时）'],
+      ['↑ / ↓', '在大纲搜索框与列表内定位匹配项'],
+      ['Enter', '从搜索框跳到首个匹配主题，从列表跳到当前项'],
+      ['Esc', '关闭大纲'],
+    ]],
+    ['拖动和多选', [
+      [commandKey + '点击主题', '逐个选中或取消选中主题'],
+      ['Shift+拖动画布空白处', '框选主题'],
+      ['Alt+拖动到画布空白处', '转为自由主题'],
+      ['Esc', '取消拖动'],
+    ]],
+  ];
   const curve = ({x1, x2, y1, y2, vertical}) => vertical
     ? [x1, (y1 + y2) / 2, x2, (y1 + y2) / 2]
     : [(x1 + x2) / 2, y1, (x1 + x2) / 2, y2];
@@ -22,17 +70,18 @@
           <button data-action="retry" hidden>重试保存</button><button data-action="conflict" hidden>处理冲突</button>
         </div>
         <div class="mind-map-insert" role="group" aria-label="添加主题">
-          <button data-action="toolbar-child" title="添加子主题（Tab）" aria-keyshortcuts="Tab">＋ 子主题</button>
-          <button data-action="toolbar-sibling" title="添加同级主题（Enter）" aria-keyshortcuts="Enter">＋ 同级主题</button>
+          <button data-action="toolbar-child" title="添加子主题（Tab / Insert）" aria-keyshortcuts="Tab Insert">＋ 子主题 <kbd aria-hidden="true">Tab</kbd></button>
+          <button data-action="toolbar-sibling" title="添加同级主题（Enter）" aria-keyshortcuts="Enter">＋ 同级主题 <kbd aria-hidden="true">Enter</kbd></button>
         </div>
         <div class="mind-map-commands" role="group" aria-label="画布操作">
-          <button data-action="undo" title="撤销（Ctrl/Cmd+Z）">撤销</button>
-          <button data-action="redo" title="重做（Ctrl/Cmd+Shift+Z）">重做</button>
+          <button data-action="undo" title="撤销（${commandKey}Z）">撤销</button>
+          <button data-action="redo" title="重做（${commandKey}Shift+Z）">重做</button>
           <button data-action="layout" title="切换左右展开或向右展开"></button>
           <button data-action="outline" aria-expanded="false">大纲</button>
           <button data-action="relation" aria-pressed="false" title="将选中主题与另一个主题用联系线连接">联系</button>
           <button data-action="group-boundary" hidden>添加共有外框</button>
           <button data-action="format" aria-expanded="false" aria-controls="mind-map-format">格式</button>
+          <button data-action="keyboard-guide" aria-haspopup="dialog" aria-expanded="false" aria-controls="mind-map-keyboard-guide">快捷键</button>
           <details><summary>更多</summary><div>
             <button data-action="history">版本历史</button>
             <div class="mind-map-export-options" role="group" aria-label="导出">
@@ -83,7 +132,16 @@
           <button data-action="zoom-out" title="缩小" aria-label="缩小">−</button><button data-role="zoom" data-action="actual-size" title="恢复实际大小（100%）并居中选中主题" aria-label="当前缩放比例 100%，恢复实际大小">100%</button><button data-action="zoom-in" title="放大" aria-label="放大">＋</button>
           <button data-action="fit" title="适应画布">适应画布</button>
         </div>
-      </div>`;
+      </div>
+      <dialog id="mind-map-keyboard-guide" class="mind-map-keyboard-guide" aria-labelledby="mind-map-keyboard-title">
+        <header><strong id="mind-map-keyboard-title">快捷键</strong><button data-action="close-keyboard-guide" aria-label="关闭快捷键" autofocus>×</button></header>
+        <div class="mind-map-keyboard-list" tabindex="0" role="region" aria-label="快捷键列表">
+          ${keyboardGuide.map(([label, rows]) => `<section><h3>${label}</h3><dl>
+            ${rows.map(([key, meaning]) => `<div><dt><kbd>${key}</kbd></dt><dd>${meaning}</dd></div>`).join('')}
+          </dl></section>`).join('')}
+          <p>中心主题固定，支持编辑、复制和添加分支。多选时可撤销、重做、拖动和批量调整格式。</p>
+        </div>
+      </dialog>`;
     const role = name => root.querySelector(`[data-role="${name}"]`);
     const action = name => root.querySelector(`[data-action="${name}"]`);
     const canvas = root.querySelector('.mind-map-canvas');
@@ -91,10 +149,13 @@
     const connections = world.querySelector('svg');
     const nodesHost = role('nodes');
     const format = root.querySelector('.mind-map-format');
+    const guide = root.querySelector('.mind-map-keyboard-guide');
+    const guideButton = action('keyboard-guide');
     const outline = global.Workbench.mindMapOutline?.create(root, {navigate:navigateOutline});
     const measure = document.createElement('canvas').getContext('2d');
     let measuredFont;
     let state, selected, editor, geometry, drag, pan, preview;
+    let focusBeforeGuide;
     let suppressDragClick = false;
     let selectedSummary;
     const selection = new Set();
@@ -393,10 +454,11 @@
         menu.scrollTop += event.deltaY * unit;
       }, {passive:false});
       more.append(summary, menu);
-      const withShortcut = (item, shortcut) => {
+      const withShortcut = (item, shortcut, keys = shortcut) => {
         const key = document.createElement('kbd');
         key.textContent = shortcut;
         key.setAttribute('aria-hidden', 'true');
+        item.setAttribute('aria-keyshortcuts', keys);
         item.append(key);
         return item;
       };
@@ -411,18 +473,19 @@
         section.append(heading, ...items);
         menu.append(section);
       };
-      const edit = [withShortcut(button('编辑主题', 'rename'), 'F2'),
-        withShortcut(button('添加子主题', 'child'), 'Tab')];
+      const edit = [withShortcut(button('编辑主题', 'rename'), 'F2 / 空格', 'F2 Space'),
+        withShortcut(button('添加子主题', 'child'), 'Tab / Insert', 'Tab Insert')];
       if (box.node.id !== graph.root_id) {
         const handle = button('拖动', 'drag', '拖动整枝');
         edit.push(withShortcut(button('添加同级主题', 'sibling'), 'Enter'),
-          button('在前面插入主题', 'insert-before', '在前面插入主题（Shift+Enter）'),
-          button('插入父主题', 'insert-parent', '插入父主题（Ctrl/Cmd+Enter）'));
+          withShortcut(button('在前面插入主题', 'insert-before'), 'Shift+Enter'),
+          withShortcut(button('插入父主题', 'insert-parent'), commandKey + 'Enter', 'Control+Enter Meta+Enter'));
         controls.append(button('＋ 同级', 'sibling', '添加同级主题（Enter）'), handle);
       }
       group('主题', ...edit);
       if (box.node.id !== graph.root_id) {
-        group('分支顺序', button('上移', 'up'), button('下移', 'down'), button('选择新父主题', 'parent'));
+        group('分支顺序', withShortcut(button('上移', 'up'), 'Alt+↑', 'Alt+ArrowUp'),
+          withShortcut(button('下移', 'down'), 'Alt+↓', 'Alt+ArrowDown'), button('选择新父主题', 'parent'));
       }
       const decorations = [];
       if (box.node.boundary || box.node.children.length) {
@@ -555,7 +618,7 @@
           const label = node.querySelector('.mind-map-label') || button('', 'select');
           const text = box.lines.join('\n');
           if (label.textContent !== text) label.textContent = text;
-          label.title = `${box.node.text}\n双击或按空格编辑 · Ctrl/⌘ 点击多选 · Shift 拖动空白处框选`;
+          label.title = `${box.node.text}\n双击或按空格编辑 · ${commandKey}点击多选 · Shift 拖动空白处框选`;
           const decoration = [box.node.boundary && '带分支外框', box.node.summary && '概要：' + box.node.summary].filter(Boolean).join('。');
           if (decoration) label.setAttribute('aria-description', decoration);
           else label.removeAttribute('aria-description');
@@ -1045,6 +1108,7 @@
       endMarquee();
       endPan();
       if (!await flush()) return false;
+      closeKeyboardGuide();
       openGeneration += 1;
       endDrag();
       outline?.close();
@@ -1673,11 +1737,42 @@
       }, selected, null, false);
     });
 
+    function closeKeyboardGuide() {
+      if (!guide.open) return;
+      guide.close();
+      guideButton.setAttribute('aria-expanded', 'false');
+      const focus = focusBeforeGuide?.isConnected ? focusBeforeGuide : guideButton;
+      focusBeforeGuide = null;
+      focus.focus({preventScroll:true});
+    }
+
+    guideButton.addEventListener('pointerdown', event => {
+      if (event.button === 0) event.preventDefault();
+    });
+    guide.addEventListener('cancel', event => {
+      event.preventDefault();
+      closeKeyboardGuide();
+    });
+    guide.addEventListener('keydown', event => {
+      event.stopPropagation();
+    });
     root.addEventListener('click', event => {
       if (!state) return;
       const openCommands = root.querySelector('.mind-map-toolbar details[open]');
       if (openCommands && !openCommands.contains(event.target)) openCommands.open = false;
       const name = event.target.closest('[data-action]')?.dataset.action;
+      if (guide.contains(event.target)) {
+        if (name === 'close-keyboard-guide') closeKeyboardGuide();
+        return;
+      }
+      if (name === 'keyboard-guide') {
+        if (guide.open || editor?.composing) return;
+        focusBeforeGuide = editor?.input || (root.contains(document.activeElement) ? document.activeElement : guideButton);
+        guide.showModal();
+        guideButton.setAttribute('aria-expanded', 'true');
+        guide.querySelector('.mind-map-keyboard-list').scrollTop = 0;
+        return;
+      }
       if (name === 'format-close') {
         showFormat(false);
         action('format').focus({preventScroll:true});
@@ -1853,8 +1948,8 @@
         editor.unknownCandidateUntil = 0;
       }
     }, true);
-    global.addEventListener('pointerdown', () => {
-      if (!editor) return;
+    global.addEventListener('pointerdown', event => {
+      if (!editor || guide.contains(event.target) || guideButton.contains(event.target)) return;
       editor.observedCandidate = true;
       editor.unknownCandidateUntil = 0;
       editor.confirmAfterSpace = false;
@@ -2213,6 +2308,7 @@
     new ResizeObserver(positionTools).observe(canvas);
 
     function show(graph, creationKey) {
+      closeKeyboardGuide();
       setRelationSource(null);
       outline?.close();
       showFormat(false);

@@ -32,6 +32,7 @@
 
 /* max-width 900px */
 @media (max-width:900px) {
+  .mind-map-insert kbd { display: none; }
 .page-heading{align-items:flex-start}
 .info-field-row{grid-template-columns:28px minmax(100px,.4fr) minmax(160px,1fr) 28px}.info-field-row [data-info-field-note]{grid-column:2/4}.insert-info-field{grid-column:2/4;width:100%}.info-field-row>button[data-remove-info-field]{grid-column:4;grid-row:1}
 .project-assets-summary{align-items:flex-start;flex-direction:column}.project-assets-stats{width:100%;overflow-x:auto}.project-assets-stats>span{flex:1}.project-assets-toolbar{align-items:stretch;flex-wrap:wrap}.asset-search{max-width:none;min-width:calc(65% - 8px)}.project-assets-toolbar .toolbar-spacer{display:none}.asset-upload-category{margin-left:auto}.project-assets-list{grid-template-columns:1fr}

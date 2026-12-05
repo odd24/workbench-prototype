@@ -52,6 +52,8 @@ python server.py
 
 ## 网页内思维导图
 
+在「绘图图库」切换「思维导图」或「概念图」，即可在当前类型中搜索、排序、管理分类和新建图。思维导图还支持按所属项目筛选。
+
 从「绘图图库」打开导图后，双击主题改字，按 Tab 加子主题。新主题会先排好位置并显示与父主题的连线，按 Esc 可取消。选中状态下，Enter 添加同级，Shift+Enter 在前面插入同级，Ctrl+Enter 插入上级。编辑文字时 Shift+Enter 换行，Ctrl+Enter 完成编辑。选中分支后可用 Ctrl+C、Ctrl+X、Ctrl+V 复制或移动整枝。用「大纲」或 Ctrl+F 输入关键词，可以直接定位到深层主题。选中主题时还可以粘贴多行文本，每行生成一个主题，Tab 缩进表示父子层级。
 
 豆包输入法空格选词后，第一次 Enter 留在原主题，第二次 Enter 新增。完整流程见[思维导图方案](docs/MIND_MAP_PLAN.md)和[验收记录](docs/MIND_MAP_ACCEPTANCE.md)。

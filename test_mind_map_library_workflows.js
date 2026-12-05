@@ -35,6 +35,7 @@ async function main() {
     const firstProject = await request('projects', 'POST', {name:'项目甲'});
     const secondProject = await request('projects', 'POST', {name:'项目乙'});
     await request('concept-map-categories', 'PUT', {categories:['归档']});
+    const concept = await request('concept-maps', 'POST', {title:'产品架构', focus_question:'如何安排模块？', category:'归档'});
     const first = await createTree('B 同名', firstProject.id);
     const second = await createTree('B 同名', secondProject.id);
     const alpha = await createTree('A 搜索定位', firstProject.id);
@@ -69,6 +70,35 @@ async function main() {
     const gallery = '[data-page=concept_maps]';
     await click(gallery);
     await displayed(card(first.id));
+    await client.call('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:1,mobile:true});
+    await waitForPage(client, 'innerWidth === 390');
+    assert.equal(await client.evaluate("document.querySelector('#conceptMapWorkspace').getClientRects().length"), 0);
+    const switchKind = async kind => {
+      const control = `#conceptMapLibrary [data-gallery-kind="${kind}"]`;
+      const point = await client.evaluate(`(() => {
+        const el = ${selector(control)}, r = el.getBoundingClientRect();
+        const x = r.left + r.width / 2, y = r.top + r.height / 2;
+        if (!el.contains(document.elementFromPoint(x,y))) throw Error('图库切换按钮被遮挡');
+        return {x,y};
+      })()`);
+      for (const [type,buttons] of [['mousePressed',1],['mouseReleased',0]])
+        await client.call('Input.dispatchMouseEvent', {type,...point,button:'left',buttons,clickCount:1});
+    };
+    await switchKind('concept');
+    await displayed(`[data-open-concept-map="${concept.id}"]`);
+    await absent(card(first.id));
+    await displayed('#newConceptMapCategory');
+    await click(`[data-open-concept-map="${concept.id}"]`);
+    await waitForPage(client, "document.querySelector('#conceptMapTitle').value === '产品架构'");
+    assert.equal(await client.evaluate("document.querySelector('#conceptMapLibrary').getClientRects().length"), 0);
+    await click('#closeConceptMap');
+    await waitForPage(client, "document.querySelector('#conceptMapWorkspace').getClientRects().length === 0 && !!document.querySelector('#newConceptMap')");
+    await change('#conceptMapSearch', '不存在的焦点问题', 'input');
+    await absent(`[data-open-concept-map="${concept.id}"]`);
+    await switchKind('mind');
+    await displayed(card(first.id));
+    await absent(`[data-open-concept-map="${concept.id}"]`);
+    await client.call('Emulation.setDeviceMetricsOverride', {width:1440,height:900,deviceScaleFactor:1,mobile:false});
     await change('#conceptMapSortMode', 'title');
     await waitForPage(client, `document.querySelector('[data-tree]').dataset.tree === ${JSON.stringify(alpha.id)}`);
     await change('#conceptMapSearch', '搜索定位', 'input');
@@ -88,6 +118,11 @@ async function main() {
     await click('[data-action=create]');
     await confirm('归档');
     await displayed(group('归档'));
+    await change('[data-filter]', '归档');
+    await displayed(`${group('归档')} [data-action=rename]`);
+    await absent(card(first.id));
+    await change('[data-filter]', '');
+    await displayed(card(first.id));
     await click(`${card(first.id)} details summary`);
     await change(`${card(first.id)} [data-move]`, '归档');
     await displayed(`${group('归档')} ${card(first.id)}`);

@@ -5695,7 +5695,10 @@ async function openItemLink(link = navigationFeature.readItemLink()) {
       if (item.id !== link.itemId) throw new Error('思维导图编号与链接不符');
       if (await setPage('concept_maps', {preserveItemLink:true}) === false || !requestRegistry.isCurrent(request)) return false;
       const opened = await mindMapFeature.open(item.id);
-      if (opened && requestRegistry.isCurrent(request)) $('#conceptMapLibrary').hidden = true;
+      if (opened && requestRegistry.isCurrent(request)) {
+        conceptMapFeature.selectLibraryKind('mind');
+        $('#conceptMapLibrary').hidden = true;
+      }
       return opened && requestRegistry.isCurrent(request);
     }
     if (link.kind === 'project') {

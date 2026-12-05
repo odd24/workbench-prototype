@@ -122,6 +122,8 @@ async function main() {
     await confirm();
     await waitForPage(client, `window.__categoryReceipt?.kind === 'category' && !!${element(`[data-document-category="${ordinaryName}"]`)}`);
     await client.evaluate("setPage('concept_maps').then(() => true)");
+    await waitElement('[data-gallery-kind="concept"]');
+    await click('[data-gallery-kind="concept"]');
     await waitElement('#newConceptMapCategory');
     await click('#newConceptMapCategory');
     const graphName = '空概念图分类 # & +';

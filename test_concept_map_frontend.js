@@ -16,9 +16,16 @@ assert.throws(() => conceptMap.create({}), /DOM, API, dialogs, and app state/);
 
 const library = {hidden:true, innerHTML:''};
 const workspace = {hidden:false};
+const results = {innerHTML:''};
 const nodes = new Map([
   ['#conceptMapLibrary', library],
   ['#conceptMapWorkspace', workspace],
+  ['[data-gallery-results]', results],
+  ['.concept-map-filter-panel', {}],
+  ['[data-gallery-sort]', {insertAdjacentHTML() {}}],
+  ['#conceptMapCategoryFilter', {}],
+  ['#conceptMapSortMode', {}],
+  ['#conceptMapSearch', {addEventListener() {}}],
 ]);
 const appState = {
   serverData:{conceptMaps:[{id:'stale'}]},
@@ -37,20 +44,23 @@ const feature = conceptMap.create({
     requests.push(path);
     if (path === '/concept-maps') return [{id:'CMAP-1', title:'显式依赖', focus_question:'', category:'未分类', updated:'2026-09-17', node_count:1, edge_count:0}];
     if (path === '/concept-map-categories') return ['未分类'];
+    if (path === '/mind-maps') return [];
+    if (path === '/mind-map-categories') return ['未分类'];
     throw new Error(`Unexpected request: ${path}`);
   }},
   dialogs:{notify:() => {}, confirm:async () => true, prompt:async () => ''},
   appState,
 });
 
-assert.deepEqual(Object.keys(feature).sort(), ['flushSave', 'leave', 'open', 'renderLibrary']);
+assert.deepEqual(Object.keys(feature).sort(), ['flushSave', 'leave', 'open', 'renderLibrary', 'selectLibraryKind']);
 
 (async () => {
   await feature.renderLibrary();
-  assert.deepEqual(requests, ['/concept-maps', '/concept-map-categories']);
+  assert.deepEqual(requests, ['/concept-maps', '/concept-map-categories', '/mind-maps', '/mind-map-categories']);
   assert.equal(workspace.hidden, true);
   assert.equal(library.hidden, false);
-  assert.match(library.innerHTML, /显式依赖/);
+  assert.match(library.innerHTML, /新建概念图/);
+  assert.match(results.innerHTML, /显式依赖/);
   assert.deepEqual(appState.serverData.conceptMaps.map(item => item.id), ['CMAP-1']);
   assert.equal(appState.editorState.currentConceptMap, null);
   assert.equal(appState.editorState.conceptMapSelection, null);

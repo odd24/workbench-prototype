@@ -155,6 +155,15 @@ let conceptMapEdgeToolbarAnchor = null;
 let conceptMapCategories = [];
 let conceptMapCategoryFilter = '';
 let libraryGeneration = 0;
+let libraryKind;
+let libraryData;
+let librarySpace;
+let mindMapSearch = '';
+let mindMapSortMode = 'updated';
+
+function selectLibraryKind(kind) {
+  if (kind === 'mind' || kind === 'concept') libraryKind = kind;
+}
 const conceptMapCollapsedCategories = new Set((() => {
   try { const value = JSON.parse(localStorage.getItem('workbench-concept-map-collapsed-categories') || '[]'); return Array.isArray(value) ? value : []; }
   catch { return []; }
@@ -179,11 +188,11 @@ function conceptMapCardHtml(item) {
   return `<article class="concept-map-card" data-concept-map-card="${escapeHtml(item.id)}"><button type="button" class="concept-map-card-open" data-open-concept-map="${escapeHtml(item.id)}"><div class="concept-map-card-copy"><h3>${escapeHtml(item.title)}</h3><p>${escapeHtml(item.focus_question || '尚未填写焦点问题')}</p><footer><span>${item.node_count || 0} 个概念 · ${item.relation_count ?? item.edge_count ?? 0} 个连词</span><time>${new Date(item.updated).toLocaleDateString('zh-CN')}</time></footer><small>${escapeHtml(category)}</small></div></button><button type="button" class="concept-map-card-more" data-concept-map-card-more="${escapeHtml(item.id)}" title="更多操作" aria-label="${escapeHtml(item.title)}的更多操作">•••</button></article>`;
 }
 
-function sortConceptMapItems(items) {
+function sortConceptMapItems(items, mode = conceptMapSortMode) {
   const sorted = [...items];
-  if (conceptMapSortMode === 'title') sorted.sort((a, b) => a.title.localeCompare(b.title, 'zh-CN'));
-  else if (conceptMapSortMode === 'created') sorted.sort((a, b) => String(b.created).localeCompare(String(a.created)));
-  else if (conceptMapSortMode === 'nodes') sorted.sort((a, b) => (b.node_count || 0) - (a.node_count || 0) || String(b.updated).localeCompare(String(a.updated)));
+  if (mode === 'title') sorted.sort((a, b) => a.title.localeCompare(b.title, 'zh-CN'));
+  else if (mode === 'created') sorted.sort((a, b) => String(b.created).localeCompare(String(a.created)));
+  else if (mode === 'nodes') sorted.sort((a, b) => (b.node_count || 0) - (a.node_count || 0) || String(b.updated).localeCompare(String(a.updated)));
   else sorted.sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
   return sorted;
 }
@@ -198,51 +207,139 @@ async function renderConceptMapLibrary() {
   conceptMapMultiSelection.clear();
   $('#conceptMapWorkspace').hidden = true;
   $('#conceptMapLibrary').hidden = false;
-  const generation = ++libraryGeneration;
+  const generation = ++libraryGeneration, space = window.workbenchDataDir;
   const [concepts, categories, trees, treeCategories] = await Promise.all([
     api('/concept-maps'), api('/concept-map-categories'), api('/mind-maps'), api('/mind-map-categories'),
   ]);
-  if (generation !== libraryGeneration || options.mindMapFeature?.isOpen()) return;
+  if (generation !== libraryGeneration || space !== window.workbenchDataDir || options.mindMapFeature?.isOpen()) return;
+  if (libraryData && librarySpace !== space) {
+    libraryKind = undefined;
+    mindMapSearch = '';
+    mindMapSortMode = 'updated';
+    window.Workbench.mindMapLibrary.clearFilters();
+    conceptState.search = '';
+    conceptMapCategoryFilter = '';
+    conceptMapSortMode = 'updated';
+  }
+  librarySpace = space;
   conceptState.maps = concepts;
   conceptMapCategories = categories;
   conceptMapCategories = conceptMapCategoriesUncategorizedLast([...conceptMapCategories, ...conceptState.maps.map(item => item.category || '未分类')]);
-  const query = conceptState.search.trim().toLocaleLowerCase('zh-CN');
+  libraryData = {trees, treeCategories};
+  if (!libraryKind) selectLibraryKind(!trees.length && concepts.length ? 'concept' : 'mind');
+  renderLibraryContents();
+}
+
+function renderLibraryContents(focusSelector) {
+  const root = $('#conceptMapLibrary');
+  if (!libraryData || librarySpace !== window.workbenchDataDir || root.hidden) return;
+  const mind = libraryKind === 'mind';
+  const label = mind ? '思维导图' : '概念图';
+  const search = mind ? mindMapSearch : conceptState.search;
+  const mode = mind ? mindMapSortMode : conceptMapSortMode;
+  const query = search.trim().toLocaleLowerCase('zh-CN');
+  const mindLibrary = window.Workbench.mindMapLibrary;
+  const actions = mind
+    ? '<button type="button" class="primary-button" id="newMindMap">＋ 新建思维导图</button>'
+    : '<button type="button" class="secondary-button" id="newConceptMapCategory">＋ 新建分类</button><button type="button" class="primary-button" id="newConceptMap">＋ 新建概念图</button>';
+  const kindButton = (kind, title, count) => `<button type="button" class="secondary-button" data-gallery-kind="${kind}" aria-label="${title}，共 ${count} 张" aria-pressed="${libraryKind === kind}">${title} <span>${count}</span></button>`;
+  const sortOptions = [['updated', '最近更新'], ['created', '最近创建'], ['title', '标题名称'], ['nodes', mind ? '主题数量' : '概念数量']];
+  root.innerHTML = `<header class="concept-map-library-header"><h1>绘图图库</h1><div class="concept-map-library-actions">${actions}</div></header>
+    <div class="concept-map-kind-switch" role="group" aria-label="图类型">${kindButton('mind', '思维导图', libraryData.trees.length)}${kindButton('concept', '概念图', conceptState.maps.length)}</div>
+    <div class="concept-map-filter-panel">
+      <label class="concept-map-search"><span aria-hidden="true">⌕</span><input id="conceptMapSearch" aria-label="搜索${label}" value="${escapeHtml(search)}" placeholder="${mind ? '搜索标题或分类' : '搜索标题、焦点问题或分类'}"></label>
+      <label data-gallery-sort><span>排序</span><select id="conceptMapSortMode">${sortOptions.map(([value, text]) => `<option value="${value}" ${value === mode ? 'selected' : ''}>${text}</option>`).join('')}</select></label>
+    </div>
+    <section aria-label="${label}列表" data-gallery-results></section>`;
+  const filters = $('.concept-map-filter-panel', root);
+  const results = $('[data-gallery-results]', root);
+  if (mind) {
+    const {trees, treeCategories} = libraryData;
+    mindLibrary.render({
+      root:results, filters, actions:$('.concept-map-library-actions', root),
+      trees:sortConceptMapItems(trees, mode), categories:treeCategories, projects:appState.serverData.projects || [], query,
+      api, dialogs, escapeHtml, refresh:renderConceptMapLibrary, redraw:renderLibraryContents, open:openTree,
+    });
+    $('#newMindMap').onclick = () => openTree(null, $('#conceptMapCategoryFilter')?.value)
+      .catch(error => notify('创建思维导图失败', error.message, true));
+  } else {
+    renderConceptGroups(results, filters, query);
+  }
+  if (search || (mind ? mindLibrary.hasFilters() : conceptMapCategoryFilter)) {
+    filters.insertAdjacentHTML('beforeend', '<button type="button" class="knowledge-filter-clear" id="clearConceptMapFilters">清除筛选</button>');
+    $('#clearConceptMapFilters').onclick = () => {
+      if (mind) {
+        mindMapSearch = '';
+        mindLibrary.clearFilters();
+      } else {
+        conceptState.search = '';
+        conceptMapCategoryFilter = '';
+      }
+      renderLibraryContents('#conceptMapSearch');
+    };
+  }
+  $$('[data-gallery-kind]', root).forEach(button => button.onclick = () => {
+    if (button.dataset.galleryKind === libraryKind) return;
+    closeConceptMapMenus();
+    selectLibraryKind(button.dataset.galleryKind);
+    renderLibraryContents(`[data-gallery-kind="${libraryKind}"]`);
+  });
+  const input = $('#conceptMapSearch');
+  function updateSearch() {
+    if (mind) mindMapSearch = input.value;
+    else conceptState.search = input.value;
+    const start = input.selectionStart, end = input.selectionEnd, direction = input.selectionDirection;
+    renderLibraryContents('#conceptMapSearch');
+    $('#conceptMapSearch').setSelectionRange(start, end, direction);
+  }
+  input.addEventListener('input', event => { if (!event.isComposing) updateSearch(); });
+  input.addEventListener('compositionend', updateSearch);
+  $('#conceptMapSortMode').onchange = event => {
+    if (mind) mindMapSortMode = event.target.value;
+    else conceptMapSortMode = event.target.value;
+    renderLibraryContents('#conceptMapSortMode');
+  };
+  if (focusSelector) $(focusSelector, root)?.focus();
+}
+
+async function openTree(id, category) {
+  libraryGeneration++;
+  if (id) await options.mindMapFeature.open(id);
+  else await options.mindMapFeature.newMap({category:category || '未分类', project_id:$('[data-project-filter]')?.value || null});
+  if (options.mindMapFeature.isOpen()) {
+    selectLibraryKind('mind');
+    $('#conceptMapLibrary').hidden = true;
+  }
+}
+
+function renderConceptGroups(results, filters, query) {
+  if (!conceptMapCategories.includes(conceptMapCategoryFilter)) conceptMapCategoryFilter = '';
   const visible = sortConceptMapItems(conceptState.maps.filter(item => (!conceptMapCategoryFilter || (item.category || '未分类') === conceptMapCategoryFilter) && (!query || `${item.title} ${item.focus_question || ''} ${item.category || '未分类'}`.toLocaleLowerCase('zh-CN').includes(query))));
-  const shownCategories = conceptMapCategories.filter(category => !conceptMapCategoryFilter || category === conceptMapCategoryFilter);
+  const byCategory = new Map();
+  for (const item of visible) {
+    const category = item.category || '未分类';
+    if (!byCategory.has(category)) byCategory.set(category, []);
+    byCategory.get(category).push(item);
+  }
+  const shownCategories = conceptMapCategories.filter(category => (!conceptMapCategoryFilter || category === conceptMapCategoryFilter) && (!query || byCategory.has(category)));
   const categoryDrag = !query && !conceptMapCategoryFilter;
   const groups = shownCategories.map(category => {
-    const items = visible.filter(item => (item.category || '未分类') === category);
-    if (query && !items.length) return '';
+    const items = byCategory.get(category) || [];
     const actions = category === '未分类' ? '' : `<span class="category-entry-actions concept-map-category-actions"><button type="button" data-rename-concept-map-category="${escapeHtml(category)}">重命名</button><button type="button" class="danger" data-delete-concept-map-category="${escapeHtml(category)}">删除</button></span>`;
     const draggable = categoryDrag && category !== '未分类';
-    return `<details class="category-entry concept-map-category-group" data-concept-map-category="${escapeHtml(category)}" ${conceptMapCollapsedCategories.has(category) ? '' : 'open'}><summary class="category-entry-summary"><span class="concept-map-category-drag" draggable="${draggable}" title="${draggable ? '拖动调整分类顺序' : category === '未分类' ? '未分类固定在最后' : '清除筛选后可拖动'}">⠿</span><span class="category-entry-chevron">›</span><span class="category-entry-icon concept-map-category-icon">▤</span><strong>${escapeHtml(category)}</strong><em>${items.length} 张</em>${actions}</summary><div class="concept-map-grid">${items.map(conceptMapCardHtml).join('') || '<div class="concept-map-category-empty">此分类还没有概念图</div>'}</div></details>`;
+    return `<details class="category-entry concept-map-category-group" data-concept-map-category="${escapeHtml(category)}" ${!query && conceptMapCollapsedCategories.has(category) ? '' : 'open'}><summary class="category-entry-summary"><span class="concept-map-category-drag" draggable="${draggable}" title="${draggable ? '拖动调整分类顺序' : category === '未分类' ? '未分类固定在最后' : '清除筛选后可拖动'}">⠿</span><span class="category-entry-chevron">›</span><span class="category-entry-icon">▤</span><strong>${escapeHtml(category)}</strong><em>${items.length} 张</em>${actions}</summary><div class="concept-map-grid">${items.map(conceptMapCardHtml).join('') || '<div class="concept-map-category-empty">此分类还没有概念图</div>'}</div></details>`;
   }).join('');
   const categoryOptions = conceptMapCategories.map(name => `<option value="${escapeHtml(name)}" ${name === conceptMapCategoryFilter ? 'selected' : ''}>${escapeHtml(name)}</option>`).join('');
-  $('#conceptMapLibrary').innerHTML = `<header class="concept-map-library-header"><div><p class="eyebrow">思维可视化</p><h1>绘图图库</h1></div><div class="concept-map-library-actions"><button type="button" class="secondary-button" id="newConceptMapCategory">＋ 概念图分类</button><button type="button" class="primary-button" id="newMindMap">＋ 新建思维导图</button><button type="button" class="secondary-button" id="newConceptMap">＋ 新建概念图</button></div></header><div class="concept-map-filter-panel"><label class="concept-map-search"><span>⌕</span><input id="conceptMapSearch" value="${escapeHtml(conceptState.search)}" placeholder="搜索标题、焦点问题或分类"></label><label><span>概念图分类</span><select id="conceptMapCategoryFilter"><option value="">全部分类</option>${categoryOptions}</select></label><label><span>排序</span><select id="conceptMapSortMode"><option value="updated" ${conceptMapSortMode === 'updated' ? 'selected' : ''}>最近更新</option><option value="created" ${conceptMapSortMode === 'created' ? 'selected' : ''}>最近创建</option><option value="title" ${conceptMapSortMode === 'title' ? 'selected' : ''}>标题名称</option><option value="nodes" ${conceptMapSortMode === 'nodes' ? 'selected' : ''}>概念数量</option></select></label>${query || conceptMapCategoryFilter ? '<button type="button" class="knowledge-filter-clear" id="clearConceptMapFilters">清除筛选</button>' : ''}</div><div class="concept-map-result-count">显示 ${visible.length} / ${conceptState.maps.length} 张概念图 · ${shownCategories.length} 个分类</div><div class="concept-map-category-list">${groups || `<div class="concept-map-empty"><div><span>◇</span><h2>${conceptState.maps.length ? '没有符合条件的概念图' : '从一个焦点问题开始'}</h2><p>${conceptState.maps.length ? '调整搜索、分类或排序条件后再试。' : '先创建分类或直接新建一张概念图。'}</p>${conceptState.maps.length ? '' : '<button type="button" class="primary-button" id="newConceptMapEmpty">创建第一张图</button>'}</div></div>`}</div>`;
-  const treeLibrary = document.createElement('section');
-  $('#conceptMapLibrary .concept-map-filter-panel').after(treeLibrary);
-  window.Workbench.mindMapLibrary.render({
-    root:treeLibrary, trees:sortConceptMapItems(trees), categories:treeCategories, projects:appState.serverData.projects || [], query,
-    api, dialogs, escapeHtml, refresh:renderConceptMapLibrary, open:openTree,
-  });
-  async function openTree(id, category) {
-    libraryGeneration++;
-    if (id) await options.mindMapFeature.open(id);
-    else await options.mindMapFeature.newMap({category:category || '未分类', project_id:treeLibrary.querySelector('[data-project-filter]').value || null});
-    if (options.mindMapFeature.isOpen()) $('#conceptMapLibrary').hidden = true;
-  }
-  $('#newMindMap').onclick = () => openTree(null, treeLibrary.querySelector('select').value).catch(error => notify('创建思维导图失败', error.message, true));
-  $('#conceptMapSearch')?.addEventListener('input', event => {
-    conceptState.search = event.target.value;
-    clearTimeout(renderConceptMapLibrary.searchTimer);
-    renderConceptMapLibrary.searchTimer = setTimeout(async () => {
-      await renderConceptMapLibrary();
-      const input = $('#conceptMapSearch'); input?.focus(); input?.setSelectionRange(input.value.length, input.value.length);
-    }, 180);
-  });
-  $('#conceptMapCategoryFilter')?.addEventListener('change', event => { conceptMapCategoryFilter = event.target.value; renderConceptMapLibrary(); });
-  $('#conceptMapSortMode')?.addEventListener('change', event => { conceptMapSortMode = event.target.value; renderConceptMapLibrary(); });
-  $$('.concept-map-category-group').forEach(group => group.addEventListener('toggle', () => {
+  $('[data-gallery-sort]', filters).insertAdjacentHTML('beforebegin', `<label><span>分类</span><select id="conceptMapCategoryFilter"><option value="">全部分类</option>${categoryOptions}</select></label>`);
+  const filtering = Boolean(query || conceptMapCategoryFilter);
+  results.innerHTML = `<div class="concept-map-result-count">显示 ${visible.length} / ${conceptState.maps.length} 张概念图 · ${shownCategories.length} 个分类</div>
+    <div class="concept-map-category-list">${groups || `<div class="concept-map-empty"><div><h2>${filtering ? '没有符合条件的概念图' : '还没有概念图'}</h2><p>${filtering ? '调整或清除筛选条件后再试。' : '先创建分类或直接新建一张概念图。'}</p>${filtering ? '' : '<button type="button" class="primary-button" id="newConceptMapEmpty">创建第一张图</button>'}</div></div>`}</div>`;
+  $('#conceptMapCategoryFilter').onchange = event => {
+    conceptMapCategoryFilter = event.target.value;
+    renderLibraryContents('#conceptMapCategoryFilter');
+  };
+  $$('[data-concept-map-category]', results).forEach(group => group.addEventListener('toggle', () => {
+    if (query || !group.isConnected) return;
     if (group.open) conceptMapCollapsedCategories.delete(group.dataset.conceptMapCategory);
     else conceptMapCollapsedCategories.add(group.dataset.conceptMapCategory);
     persistConceptMapCollapsedCategories();
@@ -336,6 +433,8 @@ async function openConceptMap(mapId, {centerInitial = false} = {}) {
     notify('当前画布仍有未保存内容', '请先保存或处理冲突，再打开其他概念图', true);
     return false;
   }
+  selectLibraryKind('concept');
+  libraryGeneration++;
   conceptState.current = loaded;
   conceptMapConflict = false;
   $('#conceptMapResolveConflict').hidden = true;
@@ -1224,7 +1323,6 @@ document.addEventListener('click', async event => {
   if (renameCategory) { event.preventDefault(); await renameConceptMapCategory(renameCategory.dataset.renameConceptMapCategory); return; }
   const deleteCategory = event.target.closest('[data-delete-concept-map-category]');
   if (deleteCategory) { event.preventDefault(); await deleteConceptMapCategory(deleteCategory.dataset.deleteConceptMapCategory); return; }
-  if (event.target.closest('#clearConceptMapFilters')) { conceptState.search = ''; conceptMapCategoryFilter = ''; await renderConceptMapLibrary(); return; }
   if (event.target.closest('#newConceptMap,#newConceptMapEmpty')) { await createConceptMap(); return; }
   const cardMore = event.target.closest('[data-concept-map-card-more]');
   if (cardMore) { showConceptMapCardMenu(cardMore, cardMore.dataset.conceptMapCardMore); return; }
@@ -1307,6 +1405,7 @@ window.addEventListener('pagehide', persistConceptMapDraft);
   async function leaveConceptMap() {
     if (!await flushConceptMapSave()) return false;
     conceptMapOpenRequest += 1;
+    libraryGeneration++;
     return true;
   }
 
@@ -1315,6 +1414,7 @@ window.addEventListener('pagehide', persistConceptMapDraft);
     flushSave:flushConceptMapSave,
     open:openConceptMap,
     renderLibrary:renderConceptMapLibrary,
+    selectLibraryKind,
   });
 }
 

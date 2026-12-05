@@ -1,22 +1,51 @@
 /* MM-03: mind-map canvas, themes and interaction states. */
-.concept-map-card[data-tree] .concept-map-card-open {
-  height: auto;
-  min-height: 0;
+.mind-map-card-warning {
+  color: var(--danger);
+  font-size: var(--type-meta);
+  overflow-wrap: anywhere;
 }
 
-.concept-map-card[data-tree] > details {
+.mind-map-card-management > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.mind-map-card-management > summary::-webkit-details-marker { display: none; }
+
+.mind-map-card-management-fields {
+  display: grid;
+  gap: 6px;
   padding: 8px 12px;
   border-top: 1px solid var(--line);
 }
 
-.concept-map-card[data-tree] > details > summary { cursor: pointer; }
-.concept-map-card[data-tree] > details > label {
-  display: flex;
+.mind-map-card-management-fields label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 6px;
   align-items: center;
-  margin: 4px 0;
+  color: var(--muted);
+  font-size: var(--type-meta);
 }
-.concept-map-card[data-tree] > details select { min-width: 0; max-width: 100%; }
+
+.mind-map-card-management-fields select,
+.mind-map-card-management-fields button {
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.mind-map-card-management-fields button {
+  justify-self: start;
+  color: var(--danger);
+}
+
+.mind-map-card-management-fields button:hover {
+  border-color: var(--danger);
+}
 
 .mind-map-overlay {
   --mind-paper: #fff;

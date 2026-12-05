@@ -1,9 +1,8 @@
 (function (global) {
   let categoryFilter = '';
   let projectFilter = '';
-  const collapsedCategories = new Set();
 
-  function render({root, filters, actions, trees, categories, projects, query, api, dialogs, escapeHtml: esc, refresh, redraw, open}) {
+  function render({root, filters, actions, trees, categories, projects, query, api, dialogs, escapeHtml: esc, refresh, redraw, open, rows, sort, sortOptions, mode}) {
     if (!categories.includes(categoryFilter)) categoryFilter = '';
     const projectNames = new Map(projects.map(project => [project.id, project.name]));
     for (const tree of trees) {
@@ -37,21 +36,27 @@
     const filtering = Boolean(query || categoryFilter || projectFilter);
     const matchingCategories = new Set(visible.map(item => item.category));
     const shownCategories = categories.filter(name => (!categoryFilter || name === categoryFilter) &&
-      ((!query && !projectFilter) || matchingCategories.has(name)));
+      (matchingCategories.has(name) || (!projectFilter && name.toLocaleLowerCase('zh-CN').includes(query))));
+    const byCategory = new Map(shownCategories.map(name => [name, []]));
+    for (const item of visible) byCategory.get(item.category)?.push(item);
+    const firstPopulated = shownCategories.find(name => byCategory.get(name).length) || shownCategories[0];
     root.innerHTML = `<div class="concept-map-result-count">显示 ${visible.length} / ${trees.length} 张思维导图 · ${shownCategories.length} 个分类</div>
       <div class="concept-map-category-list">${shownCategories.map(name => {
-        const members = visible.filter(item => item.category === name);
-        return `<details class="category-entry concept-map-category-group" data-group="${esc(name)}" ${!filtering && collapsedCategories.has(name) ? '' : 'open'}>
+        const members = byCategory.get(name);
+        return `<details class="category-entry concept-map-category-group" data-group="${esc(name)}" ${filtering || rows.isOpen(name, name === firstPopulated) ? 'open' : ''}>
           <summary class="category-entry-summary"><span class="category-entry-chevron" aria-hidden="true">›</span><span class="category-entry-icon" aria-hidden="true">▤</span><strong>${esc(name)}</strong><em>${members.length} 张</em>
-          ${name === '未分类' ? '' : '<span class="category-entry-actions"><button type="button" data-action="rename">重命名</button><button type="button" class="danger" data-action="delete">删除</button></span>'}</summary>
-          <div class="concept-map-grid">${members.map(card).join('') || '<div class="concept-map-category-empty">此分类没有匹配的思维导图</div>'}</div></details>`;
+          ${rows.controls(name, sortOptions, '思维导图', mode)}${name === '未分类' ? '' : '<span class="category-entry-actions"><button type="button" data-action="rename">重命名</button><button type="button" class="danger" data-action="delete">删除</button></span>'}</summary>
+          <div class="concept-map-grid"></div></details>`;
       }).join('') || '<div class="concept-map-empty"><p>没有符合条件的思维导图</p></div>'}</div>`;
-    root.querySelectorAll('[data-group]').forEach(group => group.addEventListener('toggle', () => {
-      if (!group.isConnected || filtering) return;
-      if (group.open) collapsedCategories.delete(group.dataset.group);
-      else collapsedCategories.add(group.dataset.group);
-    }));
     const fail = error => dialogs.notify('思维导图操作失败', error.message, true);
+    root.querySelectorAll('[data-group]').forEach(group => {
+      const name = group.dataset.group;
+      rows.bind(group, name, {
+        items:byCategory.get(name), card, sort, globalSort:mode, create:category => open(null, category),
+        emptyText:'此分类没有匹配的思维导图', fail,
+        onToggle(open) { if (!filtering) rows.setOpen(name, open); },
+      });
+    });
     filters.querySelector('[data-filter]').onchange = event => {
       categoryFilter = event.target.value;
       redraw('#conceptMapCategoryFilter');
@@ -90,14 +95,14 @@
         } else if (action === 'delete') {
           if (!await dialogs.confirm({title:'删除思维导图分类', message:`「${old}」中的导图将移入未分类。`, confirmText:'删除分类'})) return;
           await api('/mind-map-categories/' + encodeURIComponent(old), {method:'DELETE'});
-          collapsedCategories.delete(old);
+          rows.remove(old);
         } else {
           const name = (await dialogs.prompt({title:action === 'rename' ? '重命名思维导图分类' : '新建思维导图分类', input:{label:'分类名', value:old || ''}}))?.trim();
           if (!name || name === old) return;
           if (categories.includes(name)) throw new Error('分类已存在');
           if (action === 'rename') {
             await api('/mind-map-categories/rename', {method:'PATCH', body:JSON.stringify({old_name:old, new_name:name})});
-            if (collapsedCategories.delete(old)) collapsedCategories.add(name);
+            rows.rename(old, name);
             if (categoryFilter === old) categoryFilter = name;
           } else {
             await api('/mind-map-categories', {method:'PUT', body:JSON.stringify({categories:[...categories, name]})});

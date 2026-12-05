@@ -17,6 +17,11 @@ assert.throws(() => conceptMap.create({}), /DOM, API, dialogs, and app state/);
 const library = {hidden:true, innerHTML:''};
 const workspace = {hidden:false};
 const results = {innerHTML:''};
+const grid = {innerHTML:''};
+const categoryGroup = {
+  dataset:{conceptMapCategory:'未分类'}, open:true, addEventListener() {},
+  querySelector:selector => selector === '.concept-map-grid' ? grid : {addEventListener() {}},
+};
 const nodes = new Map([
   ['#conceptMapLibrary', library],
   ['#conceptMapWorkspace', workspace],
@@ -37,7 +42,7 @@ const requests = [];
 const feature = conceptMap.create({
   dom:{
     $:selector => nodes.get(selector) || null,
-    $$:() => [],
+    $$:selector => selector === '[data-concept-map-category]' ? [categoryGroup] : [],
     escapeHtml:value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;'),
   },
   api:{request:async path => {
@@ -60,7 +65,7 @@ assert.deepEqual(Object.keys(feature).sort(), ['flushSave', 'leave', 'open', 're
   assert.equal(workspace.hidden, true);
   assert.equal(library.hidden, false);
   assert.match(library.innerHTML, /新建概念图/);
-  assert.match(results.innerHTML, /显式依赖/);
+  assert.match(grid.innerHTML, /显式依赖/);
   assert.deepEqual(appState.serverData.conceptMaps.map(item => item.id), ['CMAP-1']);
   assert.equal(appState.editorState.currentConceptMap, null);
   assert.equal(appState.editorState.conceptMapSelection, null);

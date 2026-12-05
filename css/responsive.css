@@ -158,6 +158,8 @@ html{font-size:14px}.page{padding:25px 16px 55px}.page-heading h1,.project-title
 @media (max-width:620px) {
 .type-picker{grid-template-columns:repeat(2,1fr)}.info-field-row{grid-template-columns:28px minmax(0,1fr) 28px}.info-field-row [data-info-field-name],.info-field-row [data-info-field-value],.info-field-row [data-info-field-note],.insert-info-field{grid-column:2}.info-field-row>button[data-remove-info-field]{grid-column:3;grid-row:1}.info-card-fields{grid-template-columns:1fr}
 .concept-map-library-actions{max-width:100%}
+.concept-map-category-group>.category-entry-summary .gallery-category-tools{flex-basis:100%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}
+.gallery-category-tools input,.gallery-category-tools select{width:100%}
 .info-field-row{grid-template-columns:26px minmax(0,1fr) 28px}
   .info-field-row [data-info-field-name],.info-field-row [data-info-field-value],.info-field-row .info-field-note-wrap,.info-field-row .insert-info-field{grid-column:2}
   .info-field-row [data-info-field-name]{grid-row:1}

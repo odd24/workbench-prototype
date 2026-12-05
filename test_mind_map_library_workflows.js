@@ -73,21 +73,35 @@ async function main() {
     await client.call('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:1,mobile:true});
     await waitForPage(client, 'innerWidth === 390');
     assert.equal(await client.evaluate("document.querySelector('#conceptMapWorkspace').getClientRects().length"), 0);
-    const switchKind = async kind => {
-      const control = `#conceptMapLibrary [data-gallery-kind="${kind}"]`;
+    const pointerClick = async control => {
+      await client.evaluate(`${selector(control)}.scrollIntoView({block:'nearest'})`);
       const point = await client.evaluate(`(() => {
         const el = ${selector(control)}, r = el.getBoundingClientRect();
         const x = r.left + r.width / 2, y = r.top + r.height / 2;
-        if (!el.contains(document.elementFromPoint(x,y))) throw Error('图库切换按钮被遮挡');
+        if (!el.contains(document.elementFromPoint(x,y))) throw Error('图库控件被遮挡：' + el.outerHTML);
         return {x,y};
       })()`);
       for (const [type,buttons] of [['mousePressed',1],['mouseReleased',0]])
         await client.call('Input.dispatchMouseEvent', {type,...point,button:'left',buttons,clickCount:1});
     };
+    const switchKind = kind => pointerClick(`#conceptMapLibrary [data-gallery-kind="${kind}"]`);
     await switchKind('concept');
     await displayed(`[data-open-concept-map="${concept.id}"]`);
     await absent(card(first.id));
     await displayed('#newConceptMapCategory');
+    const rowSearch = name => `[data-gallery-row-search="${name}"]`;
+    const rowSort = name => `[data-gallery-row-sort="${name}"]`;
+    const rowNew = name => `[data-gallery-row-new="${name}"]`;
+    await pointerClick(rowNew('归档'));
+    await confirm('分类行新概念图');
+    await waitForPage(client, "document.querySelector('#conceptMapTitle').value === '分类行新概念图'");
+    const addedConcept = (await request('concept-maps')).find(map => map.title === '分类行新概念图');
+    assert.equal(addedConcept.category, '归档');
+    await click('#closeConceptMap');
+    await displayed(`[data-open-concept-map="${addedConcept.id}"]`);
+    await change(rowSearch('归档'), '产品', 'input');
+    await displayed(`[data-open-concept-map="${concept.id}"]`);
+    await change(rowSearch('归档'), '', 'input');
     await click(`[data-open-concept-map="${concept.id}"]`);
     await waitForPage(client, "document.querySelector('#conceptMapTitle').value === '产品架构'");
     assert.equal(await client.evaluate("document.querySelector('#conceptMapLibrary').getClientRects().length"), 0);
@@ -118,6 +132,10 @@ async function main() {
     await click('[data-action=create]');
     await confirm('归档');
     await displayed(group('归档'));
+    await change('#conceptMapSearch', '归档', 'input');
+    await displayed(group('归档'));
+    await absent(group('未分类'));
+    await change('#conceptMapSearch', '', 'input');
     await change('[data-filter]', '归档');
     await displayed(`${group('归档')} [data-action=rename]`);
     await absent(card(first.id));
@@ -126,6 +144,23 @@ async function main() {
     await click(`${card(first.id)} details summary`);
     await change(`${card(first.id)} [data-move]`, '归档');
     await displayed(`${group('归档')} ${card(first.id)}`);
+    await pointerClick(rowNew('归档'));
+    await waitForPage(client, "document.activeElement.matches('.mind-map-input')");
+    await client.call('Input.insertText', {text:'Z 分类行新思维导图'});
+    for (const type of ['keyDown','keyUp']) {
+      await client.call('Input.dispatchKeyEvent', {type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13,modifiers:2});
+    }
+    await click('#mindMapOverlay [data-action=back]');
+    await waitForPage(client, "document.querySelector('#mindMapOverlay').hidden && [...document.querySelectorAll('[data-tree] h3')].some(el => el.textContent === 'Z 分类行新思维导图')");
+    const added = (await request('mind-maps')).find(map => map.title === 'Z 分类行新思维导图');
+    assert.equal(added.category, '归档');
+    await change(rowSearch('归档'), '分类行', 'input');
+    await absent(card(first.id));
+    await displayed(card(added.id));
+    await displayed(card(second.id));
+    await change(rowSearch('归档'), '', 'input');
+    await change(rowSort('归档'), 'title');
+    assert.ok(await client.evaluate(`${selector(group('归档'))}.querySelector('[data-tree]').dataset.tree === ${JSON.stringify(first.id)}`));
     await change('[data-filter]', '归档');
     await absent(card(second.id));
     await change('[data-filter]', '');

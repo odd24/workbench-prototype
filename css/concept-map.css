@@ -1,10 +1,11 @@
 /* RF-403: concept-map; rules retain their original relative order. */
 /* 本地概念图：自由画布、关系线与属性面板 */
 .concept-map-page{height:calc(100vh - 68px);padding:0;overflow:hidden}
-.concept-map-library{height:100%;padding:22px 30px 36px;overflow:auto}
+.concept-map-library{height:100%;padding:clamp(22px,3vw,42px) max(30px,calc((100% - 1420px)/2)) 36px;overflow:auto}
 .concept-map-library[hidden],.concept-map-workspace[hidden]{display:none}
 .concept-map-library-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
 .concept-map-library-header h1{margin:0;font-size:var(--type-page-title);line-height:1.2}
+.concept-map-library-header p{margin:6px 0 0;color:var(--muted);font-size:var(--type-meta)}
 .concept-map-kind-switch{display:inline-flex;flex-wrap:wrap;gap:4px;margin-bottom:12px;padding:4px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2)}
 .concept-map-kind-switch button{padding:6px 12px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--muted);font-weight:650}
 .concept-map-kind-switch button span{margin-inline-start:3px;color:var(--muted);font-size:var(--type-meta);font-variant-numeric:tabular-nums}
@@ -15,7 +16,7 @@
 .concept-map-card:hover{border-color:color-mix(in srgb,var(--accent) 35%,var(--line));box-shadow:0 4px 12px rgba(30,45,67,.09)}
 .concept-map-card-open{display:block;width:100%;border:0;border-radius:inherit;background:transparent;padding:0;text-align:left}
 .concept-map-card-copy{display:flex;flex-direction:column;gap:5px;padding:12px}
-.concept-map-card h3{margin:0 36px 0 0;font-size:var(--type-section-title);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.concept-map-card h3{display:-webkit-box;margin:0 30px 0 0;font-size:var(--type-section-title);line-height:1.45;overflow:hidden;overflow-wrap:anywhere;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .concept-map-card p{display:-webkit-box;margin:0;color:var(--muted);font-size:var(--type-meta);line-height:1.45;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
 .concept-map-card footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;color:var(--muted);font-size:var(--type-meta)}
 .concept-map-empty{grid-column:1/-1;display:grid;padding:18px;place-items:center;border:1px dashed var(--line);border-radius:10px;background:var(--surface);text-align:center}
@@ -57,9 +58,18 @@
 .concept-map-filter-panel .concept-map-search input{padding-left:31px}
 .concept-map-filter-panel input:focus,.concept-map-filter-panel select:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
 .concept-map-result-count{margin:0 2px 8px;color:var(--muted);font-size:var(--type-meta)}
-.concept-map-category-list{display:flex;flex-direction:column;gap:8px}
-.concept-map-category-group>.category-entry-summary{min-height:45px;padding:6px 10px}
-.concept-map-category-group>.category-entry-summary strong{min-width:0;overflow-wrap:anywhere}
+.concept-map-category-list{display:flex;flex-direction:column;gap:10px}
+.concept-map-category-group>.category-entry-summary{min-height:56px;padding:8px 12px;flex-wrap:wrap}
+.concept-map-category-group>.category-entry-summary strong{flex:1 1 90px;min-width:0;overflow-wrap:anywhere}
+.concept-map-category-group>.category-entry-summary em{flex:none;white-space:nowrap}
+.concept-map-category-group>.category-entry-summary .category-entry-actions{margin-left:0}
+.gallery-category-tools{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
+.gallery-category-tools :is(input,select,button){height:30px;border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--text);font:inherit;font-size:var(--type-meta)}
+.gallery-category-tools input{width:144px;min-width:0;padding:0 8px}
+.gallery-category-tools select{max-width:100%;padding:0 6px}
+.gallery-category-tools button{padding:0 9px;color:var(--accent);border-color:color-mix(in srgb,var(--accent) 48%,var(--line));white-space:nowrap}
+.gallery-category-tools button:hover{background:var(--accent-soft)}
+.gallery-category-tools :is(input,select,button):focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .concept-map-category-group .category-entry-icon{width:28px;height:28px}
 .concept-map-category-empty{grid-column:1/-1;padding:8px;text-align:center;color:var(--muted);font-size:var(--type-meta)}
 .concept-map-card-copy small{align-self:flex-start;max-width:100%;padding:2px 6px;border-radius:7px;background:var(--accent-soft);color:var(--accent);font-size:var(--type-meta);overflow-wrap:anywhere}

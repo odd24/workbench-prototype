@@ -952,6 +952,21 @@
       }
     }
 
+    async function saveFailureMessage(error, outgoing) {
+      const fallback = '保存失败：' + error.message;
+      if (outgoing.version !== 3 || error.status !== 400 || error.message !== '思维导图版本尚不支持，请保留原文件') return fallback;
+      try {
+        const {ok, app_version:version} = await api('/health', {cache:'no-store', signal:AbortSignal.timeout(2000)});
+        if (ok !== true || typeof version !== 'string' || !/^\d{4}\.(?:0[1-9]|1[0-2])\.(?:0[1-9]|[12]\d|3[01])\.\d+$/.test(version)) return fallback;
+        const [year, month, day, patch] = version.split('.').map(Number);
+        const date = year * 10000 + month * 100 + day;
+        if (date < 20261205 || date === 20261205 && patch < 1) {
+          return '保存失败：当前工作台服务版本过旧。请保留此页面，重启工作台服务后在当前页面点击「重试保存」。';
+        }
+      } catch {}
+      return fallback;
+    }
+
     async function save() {
       const s = state;
       if (!s || s.conflict || s.restoring) return false;
@@ -994,9 +1009,12 @@
           if (state === s) {
             if (error.status === 409 && outgoing.id) conflict(s);
             else {
-              status('保存失败：' + error.message);
-              action('retry').hidden = false;
               persistDraft(s);
+              const message = await saveFailureMessage(error, outgoing);
+              if (state === s) {
+                status(message);
+                action('retry').hidden = false;
+              }
             }
           }
           return false;

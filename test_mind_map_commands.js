@@ -256,7 +256,35 @@ async function main() {
     assert.equal(await execute("Boolean(document.querySelector('[data-node=b] [data-action=toggle-boundary]'))"), false);
     await pick('a');
     await pick('b', 2);
+    await execute(`(() => {
+      const fetchOriginal = window.fetch.bind(window);
+      window.simulatedMindMapServiceVersion = '2026.12.04.2';
+      window.rejectedMindMapWrites = [];
+      window.fetch = (url, options) => {
+        const version = window.simulatedMindMapServiceVersion;
+        if (version && url === '/api/health') return Promise.resolve(Response.json({ok:true, app_version:version}));
+        if (version && url === '/api/mind-maps/${groupId}' && options?.method === 'PATCH') {
+          window.rejectedMindMapWrites.push(JSON.parse(options.body));
+          return Promise.resolve(Response.json({error:'思维导图版本尚不支持，请保留原文件'}, {status:400}));
+        }
+        return fetchOriginal(url, options);
+      };
+    })()`);
     await pointerClick(boundaryButton);
+    const mapStatus = `document.querySelector('#mindMapOverlay [data-role=status]').textContent`;
+    assert.equal(await execute('mindMapFeature.flush()'), false);
+    assert.match(await execute(mapStatus), /请保留此页面，重启工作台服务后在当前页面点击「重试保存」/);
+    assert.equal(await execute('window.rejectedMindMapWrites[0].version'), 3);
+    assert.equal(await execute(`JSON.parse(localStorage[Object.keys(localStorage).find(key => key.startsWith('workbench-mind-map-draft:') && key.endsWith('${groupId}'))]).graph.boundaries.length`), 1);
+    const rejectedGraph = await fetch(origin + '/api/mind-maps/' + groupId).then(response => response.json());
+    assert.equal(await execute('window.rejectedMindMapWrites[0].expected_revision'), rejectedGraph.revision);
+    assert.equal(rejectedGraph.boundaries?.length || 0, 0);
+    await execute(`window.simulatedMindMapServiceVersion = '2026.12.06.1'`);
+    await pointerClick('#mindMapOverlay [data-action="retry"]');
+    assert.equal(await execute('mindMapFeature.flush()'), false);
+    assert.equal(await execute(mapStatus), '保存失败：思维导图版本尚不支持，请保留原文件');
+    await execute('window.simulatedMindMapServiceVersion = null');
+    await pointerClick('#mindMapOverlay [data-action="retry"]');
     const stored = (await readGroup()).boundaries;
     assert.equal(stored.length, 1);
     assert.deepEqual(stored[0].topics, ['a','b']);

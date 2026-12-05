@@ -52,7 +52,7 @@
             [left ? bounds.minX - 6 : bounds.maxX + 6, bounds.maxY]];
         const stem = down ? [[middleX, bounds.maxY + 12], [middleX, y]]
           : [[left ? bounds.minX - 12 : bounds.maxX + 12, middleY], [left ? x + width : x, middleY]];
-        summaries.push({id, x, y, width, height, lines, bracket, stem});
+        summaries.push({id, x, y, width, height, lines, bracket, stem, left:!down && left, value:box.node.summary});
         include(bounds, x, y, x + width, y + height);
       }
       return bounds;
@@ -68,7 +68,7 @@
     return shape;
   }
 
-  function elements(groups, ink, paper) {
+  function elements(groups, ink, paper, {interactive, selected, editor} = {}) {
     const boundaries = groups.boundaries.map(item => {
       const shape = rectangle(item, 12);
       shape.dataset.boundary = item.id;
@@ -82,6 +82,13 @@
     const summaries = groups.summaries.map(item => {
       const group = svg('g'), shape = rectangle(item, 6);
       group.dataset.summary = item.id;
+      shape.classList.add('mind-map-summary-box');
+      if (interactive && editor?.id !== item.id) {
+        group.tabIndex = 0;
+        group.setAttribute('role', 'button');
+        group.setAttribute('aria-label', '概要：' + item.value);
+        group.setAttribute('aria-pressed', String(selected === item.id));
+      }
       shape.setAttribute('fill', paper);
       shape.setAttribute('stroke', ink);
       for (const points of [item.bracket, item.stem]) {
@@ -89,9 +96,27 @@
         line.setAttribute('points', points.map(point => point.join(',')).join(' '));
         line.setAttribute('fill', 'none');
         line.setAttribute('stroke', ink);
+        line.classList.add('mind-map-summary-line');
+        if (group.hasAttribute('role')) {
+          const hit = line.cloneNode();
+          hit.setAttribute('class', 'mind-map-summary-hit');
+          group.append(hit);
+        }
         group.append(line);
       }
       group.append(shape);
+      if (editor?.id === item.id) {
+        const field = svg('foreignObject');
+        const width = Math.max(item.width, 160);
+        const dimensions = {
+          x:item.left ? item.x + item.width - width : item.x,
+          y:item.y, width, height:Math.max(item.height, 56),
+        };
+        for (const [attribute, value] of Object.entries(dimensions)) field.setAttribute(attribute, value);
+        field.append(editor.input);
+        group.append(field);
+        return group;
+      }
       for (const [index, line] of item.lines.entries()) {
         const text = svg('text');
         text.setAttribute('x', item.x + 8);

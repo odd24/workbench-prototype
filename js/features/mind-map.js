@@ -42,7 +42,7 @@
           </div></details>
         </div>
       </header>
-      <div class="mind-map-canvas" tabindex="0" aria-label="思维导图画布">
+      <div class="mind-map-canvas" tabindex="0" aria-label="思维导图画布" aria-description="拖动空白处平移，按住 Shift 拖动可框选主题">
         <div class="mind-map-world"><svg aria-label="主题连线"></svg><div data-role="nodes"></div></div>
         <aside id="mind-map-format" class="mind-map-format" aria-label="格式" hidden>
           <header><strong>格式</strong><button data-action="format-close" aria-label="关闭格式">×</button></header>
@@ -94,6 +94,10 @@
     const measure = document.createElement('canvas').getContext('2d');
     let measuredFont;
     let state, selected, editor, geometry, drag, pan, preview;
+    let selectedSummary;
+    const selection = new Set();
+    let selectionCleared = false;
+    let marquee;
     let openGeneration = 0;
     let commandFocus = true;
     let formatScope = 'map';
@@ -111,7 +115,8 @@
       try {
         localStorage.setItem(draftKey(s), JSON.stringify({
           schema:1, graph:portability(s.graph), base:s.graph.revision,
-          creationKey:s.creationKey, original:s.original, edit:s === state && editor ? {id:editor.id, add:editor.add, value:editor.input.value} : null,
+          creationKey:s.creationKey, original:s.original, edit:s === state && editor
+            ? {id:editor.id, add:editor.add, value:editor.input.value, ...(editor.summary ? {summary:true} : {})} : null,
         }));
       } catch { status('本地草稿保存失败，请导出 JSON'); }
     }
@@ -307,9 +312,9 @@
       for (const input of format.querySelectorAll('[data-palette]')) {
         input.value = input.dataset.palette === 'background' ? palette.background : palette.colors[Number(input.dataset.palette)];
       }
-      const box = geometry?.boxes.get(selected);
+      const box = selectionCleared || selectedSummary ? null : geometry?.boxes.get(selected);
       role('node-format').disabled = Boolean(preview) || !box;
-      role('format-name').textContent = box?.node.text || '新主题';
+      role('format-name').textContent = selection.size > 1 ? `已选择 ${selection.size} 个主题` : box?.node.text || '请选择主题';
       if (!box) return;
       const computed = getComputedStyle(nodesHost.querySelector('.mind-map-node.selected .mind-map-label') || canvas);
       format.querySelector('[data-format="text_color"]').value = box.style.ink || toHex(computed.color, '#273346');
@@ -319,13 +324,21 @@
         format.querySelector(`[data-format="${field}"]`).value = box.node.style?.[field] ?? '';
       }
       action('format-paste').disabled = !copiedStyle;
-      action('format-reset').disabled = !Object.keys(box.node.style || {}).length;
+      action('format-copy').disabled = selection.size > 1;
+      action('format-reset').disabled = !styleTargets().some(node => Object.keys(node.style || {}).length);
+    }
+
+    function styleTargets() {
+      const nodes = model.byId(state.graph);
+      return [...(selection.size > 1 ? selection : [selected])].map(id => nodes.get(id)).filter(Boolean);
     }
 
     function updateInsertTools(graph) {
-      const canAdd = !preview && graph.nodes.length < 500;
+      const canActOnTopic = !preview && !selectionCleared && !selectedSummary && selection.size < 2;
+      const canAdd = canActOnTopic && graph.nodes.length < 500;
       action('toolbar-child').disabled = !canAdd;
       action('toolbar-sibling').disabled = !canAdd || (editor?.id ?? selected) === graph.root_id;
+      action('relation').disabled = !canActOnTopic;
     }
 
     function addControls(box, element, graph) {
@@ -336,6 +349,7 @@
         const text = box.node.collapsed ? `展开，含 ${count} 个隐藏主题` : '折叠分支';
         const fold = button('', 'fold', text);
         fold.className = 'mind-map-fold';
+        fold.disabled = selection.size > 1;
         fold.dataset.direction = graph.layout === 'down' ? 'down'
           : graph.layout === 'left' || box.side === 'left' ? 'left' : 'right';
         const mark = document.createElement('span');
@@ -347,7 +361,7 @@
         fold.setAttribute('aria-expanded', String(!box.node.collapsed));
         element.append(fold);
       }
-      if (commandFocus && box.node.id === selected && !editor) addTools(box, element, graph);
+      if (commandFocus && selection.size < 2 && box.node.id === selected && !editor) addTools(box, element, graph);
     }
 
     function addTools(box, element, graph) {
@@ -416,7 +430,7 @@
 
     function render({anchor, focus = false} = {}) {
       const graph = preview || (editor ? model.copy(state.graph) : state.graph);
-      if (editor && !preview) {
+      if (editor && !editor.summary && !preview) {
         const {id, add, input} = editor;
         const label = [...input.value].slice(0, id === graph.root_id ? 120 : 500).join('');
         if (add) insertTopic(graph, id, add, label || input.placeholder);
@@ -469,7 +483,12 @@
         measuredFont = measure.font = font;
         return measure.measureText(value).width;
       });
-      const groups = groupModule.elements(geometry.groups, getComputedStyle(canvas).color, paper);
+      if (!preview && selectedSummary && !geometry.groups.summaries.some(item => item.id === selectedSummary)) {
+        clearSummarySelection();
+      }
+      const groups = groupModule.elements(geometry.groups, getComputedStyle(canvas).color, paper, {
+        interactive:!preview, selected:selectedSummary, editor:!preview && editor?.summary ? editor : null,
+      });
       const after = anchor && geometry.boxes.get(anchor);
       if (before && after) {
         const view = state.graph.viewport;
@@ -511,22 +530,24 @@
         const node = existing.get(box.node.id) || document.createElement('div');
         node.className = 'mind-map-node';
         node.dataset.node = box.node.id;
-        node.classList.toggle('selected', !preview && box.node.id === activeId);
+        node.classList.toggle('selected', !preview && !selectionCleared && (box.node.id === activeId || selection.has(box.node.id)));
         node.style.cssText = `left:${box.x}px;top:${box.y}px;width:${box.width}px;height:${box.height}px`;
         styleNode(node, box.level, box.color, box.style);
-        if (editor?.id === box.node.id && !preview) {
+        if (editor?.id === box.node.id && !editor.summary && !preview) {
           if (node.firstElementChild !== editor.input) node.replaceChildren(editor.input);
         } else {
           const label = node.querySelector('.mind-map-label') || button('', 'select');
           const text = box.lines.join('\n');
           if (label.textContent !== text) label.textContent = text;
-          label.title = `${box.node.text}\n双击或按空格编辑`;
+          label.title = `${box.node.text}\n双击或按空格编辑 · Ctrl/⌘ 点击多选 · Shift 拖动空白处框选`;
           const decoration = [box.node.boundary && '带分支外框', box.node.summary && '概要：' + box.node.summary].filter(Boolean).join('。');
           if (decoration) label.setAttribute('aria-description', decoration);
           else label.removeAttribute('aria-description');
           label.className = 'mind-map-label';
-          label.tabIndex = !preview && box.node.id === activeId ? 0 : -1;
+          label.tabIndex = !preview && !selectionCleared && box.node.id === activeId ? 0 : -1;
           label.disabled = Boolean(preview);
+          if (selection.size > 1) label.setAttribute('aria-pressed', String(selection.has(box.node.id)));
+          else label.removeAttribute('aria-pressed');
           for (const child of [...node.children]) {
             if (child !== label) child.remove();
           }
@@ -559,6 +580,7 @@
 
     function focusSelected() {
       if (editor) editor.input.focus({preventScroll:true});
+      else if (selectedSummary && summaryElement(selectedSummary)) summaryElement(selectedSummary).focus({preventScroll:true});
       else if (!commandFocus) canvas.focus({preventScroll:true});
       else {
         const node = [...nodesHost.children].find(element => element.dataset.node === selected);
@@ -577,12 +599,16 @@
 
     function mutation(update, next = selected, dropAnchor = null, focus = true) {
       const previous = model.copy(state.graph);
-      const selection = selected;
+      const previousSelection = selected;
       if (update() === false || JSON.stringify(previous) === JSON.stringify(state.graph)) return;
-      if (previous.title) state.undo.push({graph:previous, selected:selection});
+      if (previous.title) state.undo.push({graph:previous, selected:previousSelection});
       state.redo = [];
+      if (next !== selected) {
+        selection.clear();
+        selectionCleared = false;
+      }
       selected = next;
-      render({anchor:dropAnchor || selection, focus});
+      render({anchor:dropAnchor || previousSelection, focus});
       if (!dropAnchor) reveal();
       changed();
     }
@@ -597,21 +623,24 @@
       const {id, created, updated, revision, version, viewport:currentView} = state.graph;
       state.graph = {...entry.graph, id, created, updated, revision,
         version:Math.max(version, entry.graph.version), viewport:currentView};
+      selection.clear();
+      selectionCleared = false;
       selected = entry.selected;
       render({focus:true});
       reveal();
       changed();
     }
 
-    function startEdit(id, add = null, value) {
+    function startEdit(id, add = null, value, summary = false) {
       const input = document.createElement('textarea');
-      input.rows = 1;
-      input.className = add ? 'mind-map-input mind-map-addition' : 'mind-map-input';
-      input.setAttribute('aria-label', id === state.graph.root_id ? '中心主题' : '主题文字');
-      input.placeholder = id === state.graph.root_id ? '输入中心主题' : '输入主题';
-      input.value = value ?? model.byId(state.graph).get(id)?.text ?? '';
+      input.rows = summary ? 2 : 1;
+      input.className = summary ? 'mind-map-summary-input' : add ? 'mind-map-input mind-map-addition' : 'mind-map-input';
+      input.setAttribute('aria-label', summary ? '概要文字' : id === state.graph.root_id ? '中心主题' : '主题文字');
+      input.placeholder = summary ? '输入概要' : id === state.graph.root_id ? '输入中心主题' : '输入主题';
+      const topic = model.byId(state.graph).get(id);
+      input.value = value ?? (summary ? topic?.summary : topic?.text) ?? '';
       editor = {
-        id, add, input, composing:false, composingKeys:new Set(), observedCandidate:false,
+        id, add, input, summary, composing:false, composingKeys:new Set(), observedCandidate:false,
         unknownCandidateUntil:0, spaceCandidate:false, confirmAfterSpace:false,
       };
       input.addEventListener('compositionstart', () => {
@@ -627,7 +656,7 @@
         editor.composing = false;
         editor.confirmAfterSpace = editor.spaceCandidate;
         if (!editor.observedCandidate && !editor.confirmAfterSpace) editor.unknownCandidateUntil = performance.now() + 40;
-        render({anchor:id});
+        if (!summary) render({anchor:id});
         persistDraft();
       });
       input.addEventListener('input', event => {
@@ -636,7 +665,7 @@
             !['insertCompositionText', 'insertFromComposition'].includes(event.inputType)) {
           editor.confirmAfterSpace = false;
         }
-        if (!editor.composing && !event.isComposing) {
+        if (!summary && !editor.composing && !event.isComposing) {
           const box = geometry.boxes.get(id);
           const fitsMinimum = box && box.width === box.style.minWidth && box.lines.length === 1 &&
             input.scrollHeight <= input.clientHeight && input.scrollWidth <= input.clientWidth;
@@ -679,15 +708,16 @@
       if (composing) return false;
       const text = input.value.trim();
       const limit = id === state.graph.root_id ? 120 : 500;
-      if (!text || [...text].length > limit) {
-        status(text ? `主题文字最多 ${limit} 个字符` : '请输入主题文字，或按 Esc 取消');
+      if (!text || [...text].length > (editor.summary ? 120 : limit) || editor.summary && /\p{Surrogate}/u.test(text)) {
+        status(editor.summary ? '概要文字须为 1–120 个字符' : text ? `主题文字最多 ${limit} 个字符` : '请输入主题文字，或按 Esc 取消');
         input.focus();
         return false;
       }
+      const field = editor.summary ? 'summary' : 'text';
       editor = null;
       commandFocus = true;
       const graph = state.graph, nodes = model.byId(graph);
-      if (!add && nodes.get(id).text === text) {
+      if (!add && nodes.get(id)[field] === text) {
         render({focus:true});
         if (state.seq === state.saved) clearDraft(state); else persistDraft();
         return true;
@@ -695,8 +725,8 @@
       mutation(() => {
         if (add) insertTopic(graph, id, add, text);
         else {
-          nodes.get(id).text = text;
-          if (id === graph.root_id) graph.title = text;
+          nodes.get(id)[field] = text;
+          if (field === 'text' && id === graph.root_id) graph.title = text;
         }
       }, id, add ? id : null);
       return true;
@@ -730,8 +760,27 @@
       startEdit(uuid(), {parentId, after});
     }
 
+    function setSelection(ids, primary) {
+      clearSummarySelection();
+      selection.clear();
+      for (const id of ids) selection.add(id);
+      if (selection.size <= 1) selection.clear();
+      selected = primary || selected;
+      selectionCleared = !primary;
+      commandFocus = !selectionCleared;
+      if (selection.size > 1) formatScope = 'node';
+      render({focus:true});
+      if (selection.size > 1) status(`已选择 ${selection.size} 个主题，可在格式面板批量调整样式`);
+    }
+
     function select(id, revealNode = false) {
       if (!geometry.boxes.has(id)) return;
+      clearSummarySelection();
+      if (selection.size || selectionCleared) {
+        setSelection([], id);
+        if (revealNode) reveal();
+        return;
+      }
       const old = nodesHost.querySelector('.mind-map-node.selected');
       if (old && selected !== id) {
         old.classList.remove('selected');
@@ -757,6 +806,7 @@
     }
 
     function dismissNodeTools() {
+      if (selection.size) setSelection([], null);
       commandFocus = false;
       nodesHost.querySelector('.mind-map-node-tools')?.remove();
       root.querySelector('.mind-map-toolbar details[open]')?.removeAttribute('open');
@@ -954,12 +1004,14 @@
 
     async function close() {
       discardEmptyAddition();
+      endMarquee();
       endPan();
       if (!await flush()) return false;
       openGeneration += 1;
       endDrag();
       outline?.close();
       showFormat(false);
+      clearSummarySelection();
       state = null;
       editor = null;
       geometry = null;
@@ -997,8 +1049,11 @@
           s.undo.push({graph:model.copy(s.graph), selected});
           s.redo = [];
           editor = null;
+          clearSummarySelection();
           s.graph = disk;
           s.saved = s.seq;
+          selection.clear();
+          selectionCleared = false;
           selected = disk.root_id;
           render({focus:true});
           clearDraft(s);
@@ -1049,7 +1104,10 @@
         }
         s.undo.push({graph:model.copy(s.graph), selected});
         s.redo = [];
+        clearSummarySelection();
         s.graph = restored;
+        selection.clear();
+        selectionCleared = false;
         selected = restored.root_id;
         render({focus:true});
         status('已恢复历史');
@@ -1195,6 +1253,7 @@
     }
 
     function branchClipboard(event) {
+      if (selection.size > 1) return;
       if (!state || preview || editor || !commandFocus || event.defaultPrevented || !event.clipboardData ||
           event.target !== canvas && !event.target.matches('.mind-map-label')) return;
       const graph = state.graph, nodes = model.byId(graph);
@@ -1324,8 +1383,12 @@
       if (preview || !node) return;
       let summary;
       if (command === 'edit-summary') {
-        const value = await promptDialog({title:node.summary ? '编辑概要' : '添加概要', message:node.text,
-          input:{label:'概要文字', value:node.summary || '', required:true}});
+        if (node.summary && summaryElement(id)) {
+          chooseSummary(id);
+          return startEdit(id, null, undefined, true);
+        }
+        const value = await promptDialog({title:'添加概要', message:node.text,
+          input:{label:'概要文字', value:'', required:true}});
         if (state !== s || seq !== s.seq || preview || value == null || value === false) return;
         summary = value.trim();
         if (!summary || [...summary].length > 120 || /\p{Surrogate}/u.test(summary)) return status('概要文字须为 1–120 个字符');
@@ -1338,6 +1401,43 @@
         else node.summary = summary;
         if (node.boundary || node.summary) s.graph.version = 2;
       }, id);
+    }
+
+    function summaryElement(id) {
+      return connections.querySelector(`[data-summary="${CSS.escape(id)}"]`);
+    }
+
+    function clearSummarySelection() {
+      if (!selectedSummary) return;
+      summaryElement(selectedSummary)?.setAttribute('aria-pressed', 'false');
+      selectedSummary = null;
+      canvas.classList.remove('has-selected-summary');
+      if (state) {
+        updateInsertTools(state.graph);
+        updateFormat(state.graph);
+      }
+    }
+
+    function chooseSummary(id) {
+      select(id);
+      setRelationSource(null);
+      selectedSummary = id;
+      canvas.classList.add('has-selected-summary');
+      updateInsertTools(state.graph);
+      updateFormat(state.graph);
+      const group = summaryElement(id);
+      group?.setAttribute('aria-pressed', 'true');
+      group?.focus({preventScroll:true});
+    }
+
+    function interactWithSummary(event, edit = false) {
+      const id = event.target.closest('[data-summary]')?.dataset.summary;
+      if (!id || !state || preview || event.target === editor?.input) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!finishPointerEdit()) return;
+      chooseSummary(id);
+      if (edit) startEdit(id, null, undefined, true);
     }
 
     async function editRelation(event, remove = false) {
@@ -1363,8 +1463,37 @@
     }
 
     connections.addEventListener('click', event => editRelation(event));
+    connections.addEventListener('click', event => interactWithSummary(event));
+    connections.addEventListener('dblclick', event => interactWithSummary(event, true));
     connections.addEventListener('contextmenu', event => editRelation(event, true));
+    nodesHost.addEventListener('focusin', event => {
+      if (event.target.matches('.mind-map-label')) clearSummarySelection();
+    });
     connections.addEventListener('keydown', event => {
+      if (event.target.matches('[data-summary]') && !event.isComposing && event.keyCode !== 229) {
+        event.stopPropagation();
+        const {key} = event, mod = event.ctrlKey || event.metaKey;
+        if (mod && ['z', 'y'].includes(key.toLowerCase())) {
+          event.preventDefault();
+          undo(event.shiftKey || key.toLowerCase() === 'y');
+        } else if (!mod && !event.altKey && (key === ' ' || key === 'Enter') && !event.repeat) interactWithSummary(event, true);
+        else if (key === 'Escape') {
+          event.preventDefault();
+          clearSummarySelection();
+          focusSelected();
+        } else if (!mod && !event.altKey && !event.repeat && selectedSummary === event.target.dataset.summary) {
+          if (key === 'Delete') {
+            event.preventDefault();
+            if (finishPointerEdit()) editGroup(selectedSummary, 'remove-summary');
+          } else if ([...key].length === 1 && !/\p{C}/u.test(key) && finishPointerEdit()) {
+            event.preventDefault();
+            const id = selectedSummary;
+            startEdit(id, null, key, true);
+            editor.input.setSelectionRange(key.length, key.length);
+          }
+        }
+        return;
+      }
       if (['Enter', ' ', 'Delete'].includes(event.key)) editRelation(event, event.key === 'Delete');
     });
 
@@ -1407,7 +1536,7 @@
         if (key === 'Tab' && !event.shiftKey || key === 'Insert' && !mod && !event.shiftKey && !event.altKey || key === 'Enter' || key === 'Escape') {
           event.preventDefault();
           if (key === 'Escape') cancelEdit();
-          else if (key === 'Enter' && mod) commitEdit();
+          else if (editor.summary || key === 'Enter' && mod) commitEdit();
           else add(key === 'Tab' || key === 'Insert');
         }
         return;
@@ -1419,6 +1548,7 @@
         dismissNodeTools();
         return;
       }
+      if (selection.size > 1 && !(mod && ['z', 'y'].includes(key.toLowerCase()))) return;
       if (event.shiftKey && key === 'Tab') return;
       if (relationSource && key === 'Enter' && !mod && !event.shiftKey) {
         event.preventDefault();
@@ -1473,8 +1603,7 @@
           else palette.colors[Number(color)] = value;
           state.graph.palette = palette;
         } else if (field === 'font' || field === 'layout') state.graph[field] = value;
-        else if (field) {
-          const node = model.byId(state.graph).get(selected);
+        else if (field) for (const node of styleTargets()) {
           node.style ||= {};
           if (!value) delete node.style[field];
           else if (field === 'font_size') node.style[field] = Number(value);
@@ -1522,21 +1651,31 @@
         delete state.graph.palette;
       }, selected, null, false);
       if (name === 'format-reset') return mutation(() => {
-        delete model.byId(state.graph).get(selected).style;
+        for (const node of styleTargets()) delete node.style;
       }, selected, null, false);
-      if (name === 'format-copy') {
+      if (name === 'format-copy' && selection.size < 2) {
         copiedStyle = {...model.byId(state.graph).get(selected).style};
         updateFormat(state.graph);
         status('已复制主题样式');
         return;
       }
       if (name === 'format-paste' && copiedStyle) return mutation(() => {
-        const node = model.byId(state.graph).get(selected);
-        if (Object.keys(copiedStyle).length) {
-          state.graph.version = 2;
-          node.style = {...copiedStyle};
-        } else delete node.style;
+        for (const node of styleTargets()) {
+          if (Object.keys(copiedStyle).length) {
+            state.graph.version = 2;
+            node.style = {...copiedStyle};
+          } else delete node.style;
+        }
       }, selected, null, false);
+      if (name === 'select' && (event.ctrlKey || event.metaKey)) {
+        setRelationSource(null);
+        const ids = new Set(selection.size ? selection : selectionCleared ? [] : [selected]);
+        if (ids.has(node)) ids.delete(node);
+        else ids.add(node);
+        setSelection(ids, ids.has(node) ? node : [...ids].at(-1) || null);
+        return;
+      }
+      if (selection.size > 1 && ['relation', 'toolbar-child', 'toolbar-sibling', 'fold'].includes(name)) return;
       if (name === 'relation') {
         setRelationSource(relationSource ? null : selected);
         if (relationSource) focusSelected();
@@ -1555,7 +1694,7 @@
       }
       if (relationSource) setRelationSource(null);
       if (name === 'select') {
-        if (node === selected && commandFocus) return;
+        if (node === selected && commandFocus && !selection.size) return;
         return select(node);
       }
       if (name === 'fold') return fold(node);
@@ -1584,7 +1723,7 @@
 
     canvas.addEventListener('dblclick', event => {
       const id = event.target.closest('.mind-map-label')?.closest('[data-node]')?.dataset.node;
-      if (!state || preview) return;
+      if (!state || preview || selection.size > 1 || event.ctrlKey || event.metaKey || event.shiftKey) return;
       if (id && finishPointerEdit()) return startEdit(id);
       if (event.target !== canvas || !finishPointerEdit()) return;
       if (state.graph.nodes.length >= 500) return status('每张导图最多 500 个主题');
@@ -1650,6 +1789,7 @@
       editor?.composingKeys.clear();
       if (editor) editor.unknownCandidateUntil = 0;
       endDrag();
+      endMarquee();
       endPan(false);
     });
     canvas.addEventListener('wheel', event => {
@@ -1754,16 +1894,27 @@
     });
 
     canvas.addEventListener('pointerdown', event => {
-      if (!state || event.button !== 0 || drag || pan || event.target.closest('.mind-map-zoom, .mind-map-format, [data-relation]')) return;
+      if (!state || event.button !== 0 || drag || pan || marquee || event.target.closest('.mind-map-zoom, .mind-map-format, [data-relation], [data-summary]')) return;
       const grip = event.target.closest('.mind-map-label, [data-action="drag"]');
       const id = grip?.closest('[data-node]')?.dataset.node;
-      if (id && !preview && id !== state.graph.root_id) {
+      if (id && !preview && !selection.size && !event.ctrlKey && !event.metaKey && id !== state.graph.root_id) {
         event.preventDefault();
         drag = {id, pointer:event.pointerId, initialX:event.clientX, initialY:event.clientY};
         return;
       }
       if (event.target.closest('[data-node],button,textarea,details') || !finishPointerEdit() || !state) return;
       event.preventDefault();
+      clearSummarySelection();
+      if (event.shiftKey && !preview) {
+        setRelationSource(null);
+        const marker = document.createElement('div');
+        marker.className = 'mind-map-selection-box';
+        marker.hidden = true;
+        canvas.append(marker);
+        marquee = {pointer:event.pointerId, initialX:event.clientX, initialY:event.clientY, marker};
+        canvas.setPointerCapture(event.pointerId);
+        return;
+      }
       dismissNodeTools();
       const {x, y} = state.graph.viewport;
       pan = {pointer:event.pointerId, x, y, initialX:event.clientX, initialY:event.clientY};
@@ -1771,6 +1922,17 @@
     });
 
     global.addEventListener('pointermove', event => {
+      if (marquee?.pointer === event.pointerId) {
+        if (!(event.buttons & 1)) return endMarquee();
+        const bounds = canvas.getBoundingClientRect();
+        const {initialX, initialY, marker} = marquee;
+        marker.hidden = false;
+        marker.style.left = `${Math.min(initialX, event.clientX) - bounds.left}px`;
+        marker.style.top = `${Math.min(initialY, event.clientY) - bounds.top}px`;
+        marker.style.width = `${Math.abs(event.clientX - initialX)}px`;
+        marker.style.height = `${Math.abs(event.clientY - initialY)}px`;
+        return;
+      }
       if (pan?.pointer === event.pointerId) {
         if (!(event.buttons & 1)) return endPan();
         const view = state.graph.viewport;
@@ -1890,8 +2052,27 @@
     });
 
     global.addEventListener('pointerup', event => {
+      if (marquee?.pointer === event.pointerId) {
+        const start = canvasPoint(marquee.initialX, marquee.initialY);
+        const end = canvasPoint(event.clientX, event.clientY);
+        endMarquee();
+        if (Math.hypot(start.x - end.x, start.y - end.y) * state.graph.viewport.zoom < 5) return;
+        const ids = [...geometry.boxes.values()].filter(box =>
+          box.x < Math.max(start.x, end.x) && box.x + box.width > Math.min(start.x, end.x) &&
+          box.y < Math.max(start.y, end.y) && box.y + box.height > Math.min(start.y, end.y))
+          .map(box => box.node.id);
+        setSelection(ids, ids.includes(selected) ? selected : ids[0] || null);
+      }
       if (pan?.pointer === event.pointerId) endPan();
     });
+
+    function endMarquee() {
+      if (!marquee) return;
+      const {pointer, marker} = marquee;
+      marquee = null;
+      marker.remove();
+      if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
+    }
 
     function endPan(save = true) {
       if (!pan) return;
@@ -1908,6 +2089,7 @@
     }
 
     function cancelPan(event) {
+      if (marquee?.pointer === event.pointerId) endMarquee();
       if (pan?.pointer === event.pointerId) endPan(false);
     }
     global.addEventListener('pointercancel', cancelPan);
@@ -1924,6 +2106,7 @@
     });
     global.addEventListener('lostpointercapture', event => {
       if (drag?.pointer === event.pointerId) endDrag();
+      if (marquee?.pointer === event.pointerId) endMarquee();
     });
     new ResizeObserver(positionTools).observe(canvas);
 
@@ -1935,6 +2118,9 @@
       formatScope = 'map';
       copiedStyle = undefined;
       state = {graph, creationKey, space:spaceKey(), undo:[], redo:[], seq:0, saved:0};
+      clearSummarySelection();
+      selection.clear();
+      selectionCleared = false;
       selected = graph.root_id;
       commandFocus = true;
       preview = null;
@@ -1962,9 +2148,14 @@
       s.graph = {...draft.graph, revision:disk.revision};
       s.creationKey = draft.creationKey;
       s.original = draft.original;
+      selection.clear();
+      selectionCleared = false;
       selected = s.graph.root_id;
       render({focus:true});
-      if (draft.edit) startEdit(draft.edit.id, draft.edit.add, draft.edit.value);
+      if (draft.edit?.summary && summaryElement(draft.edit.id)) {
+        chooseSummary(draft.edit.id);
+        startEdit(draft.edit.id, null, draft.edit.value, true);
+      } else if (draft.edit && !draft.edit.summary) startEdit(draft.edit.id, draft.edit.add, draft.edit.value);
       if (stale) conflict(s);
       changed();
       return true;

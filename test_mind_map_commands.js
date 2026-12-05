@@ -177,9 +177,9 @@ async function main() {
     await execute("document.querySelector('#mindMapOverlay [data-action=redo]').click()");
     assert.equal(find(await read(), 'branch').summary, '复盘概要');
     await menu('branch', 'edit-summary');
-    await waitForPage(client, "document.activeElement.id === 'appDialogInput'");
+    await waitForPage(client, "document.activeElement.matches('.mind-map-summary-input')");
     await type('不应保存');
-    await execute("document.querySelector('#appDialog button[value=cancel]').click()");
+    await key('Escape', 27);
     assert.equal(find(await read(), 'branch').summary, '复盘概要');
     const boundaryWidth = () => execute("Number(document.querySelector('[data-boundary=branch]').getAttribute('width'))");
     const expandedWidth = await boundaryWidth();

@@ -77,8 +77,8 @@ async function main() {
       const view = new DOMMatrixReadOnly(getComputedStyle(canvas.querySelector('.mind-map-world')).transform);
       return {x,y,worldX:(x - box.left - view.e) / view.a,worldY:(y - box.top - view.f) / view.a,zoom:view.a};
     })()`);
-    const mouse = (type, {x, y}, buttons, button, clickCount = 1) => client.call('Input.dispatchMouseEvent', {
-      type, x, y, button, buttons, clickCount,
+    const mouse = (type, {x, y}, buttons, button, clickCount = 1, modifiers = 0) => client.call('Input.dispatchMouseEvent', {
+      type, x, y, button, buttons, clickCount, modifiers,
     });
     async function click(point, count = 1, button = 'left') {
       if (typeof point === 'string') point = await center(point);
@@ -108,6 +108,43 @@ async function main() {
     }
     await click('[data-page=concept_maps]');
     await open();
+
+    async function toggleTopic(id) {
+      const point = await center(node(id));
+      await mouse('mousePressed', point, 1, 'left', 1, 2);
+      await mouse('mouseReleased', point, 0, 'left', 1, 2);
+    }
+    const selectedTopics = () => client.evaluate("Array.from(document.querySelectorAll('.mind-map-node.selected'), el => el.dataset.node).sort()");
+    await click(node('left'));
+    await toggleTopic('right');
+    assert.deepEqual(await selectedTopics(), ['left', 'right']);
+    await toggleTopic('right');
+    assert.deepEqual(await selectedTopics(), ['left']);
+    await click(node('right'));
+    assert.deepEqual(await selectedTopics(), ['right']);
+    const marquee = await client.evaluate(`(() => {
+      const labels = ['root', 'right'].map(id =>
+        document.querySelector('[data-node="' + id + '"] .mind-map-label').getBoundingClientRect());
+      return {
+        from:{x:Math.min(...labels.map(box => box.left)) - 10, y:Math.min(...labels.map(box => box.top)) - 12},
+        to:{x:Math.max(...labels.map(box => box.right)) + 10, y:Math.max(...labels.map(box => box.bottom)) + 12}
+      };
+    })()`);
+    const beforeDrag = await client.evaluate("document.querySelector('.mind-map-world').style.transform");
+    await mouse('mousePressed', marquee.from, 1, 'left', 1, 8);
+    await mouse('mouseMoved', marquee.to, 1, 'none', 1, 8);
+    await mouse('mouseReleased', marquee.to, 0, 'left', 1, 8);
+    assert.deepEqual(await selectedTopics(), ['right', 'root']);
+    assert.equal(await client.evaluate("document.querySelector('.mind-map-world').style.transform"), beforeDrag);
+    await click(action('format'));
+    await click(action('format-node'));
+    await client.evaluate(`const bold = document.querySelector('[data-format="bold"]');
+      bold.value = 'true'; bold.dispatchEvent(new Event('change', {bubbles:true})); true`);
+    await saved('批量设置粗体', graph => graph.nodes.filter(item => item.style?.bold).map(item => item.id).sort().join() === 'right,root');
+    await click(action('format-close'));
+    await click(action('undo'));
+    await saved('一次撤销批量格式', graph => !graph.nodes.some(item => item.style?.bold));
+    await click(node('left'));
 
     const nearRight = await client.evaluate(`(() => {
       const rect = ${find(node('right'))}.getBoundingClientRect();
@@ -221,7 +258,57 @@ async function main() {
     await confirm();
     await saved('右键删除联系', graph => !graph.relationships?.length);
     assert.equal(await client.evaluate(`Boolean(${find(group)})`), false);
-    console.log('Mind-map canvas objects passed: floating topics, dragging, relations, reload, and undo.');
+    await click(action('back'));
+    await waitForPage(client, "document.querySelector('#mindMapOverlay').hidden");
+    const endpoint = origin + '/api/mind-maps/' + original.id;
+    const existing = await fetch(endpoint).then(response => response.json());
+    existing.nodes.find(item => item.id === 'right').summary = '已有概要';
+    const update = await fetch(endpoint, {method:'PATCH', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({...existing, expected_revision:existing.revision})});
+    assert.equal(update.status, 200);
+    await open();
+    const summaryBox = '[data-summary="right"] rect';
+    const editingSummary = "document.activeElement.matches('.mind-map-summary-input')";
+    await click(summaryBox);
+    await waitForPage(client, find('[data-summary="right"][aria-pressed="true"]'));
+    await key(' ', 32);
+    await waitForPage(client, editingSummary);
+    await client.call('Input.insertText', {text:'取消的输入'});
+    await key('Escape', 27);
+    assert.equal(await client.evaluate(`${find('[data-summary="right"] text')}.textContent`), '已有概要');
+    await click(summaryBox, 2);
+    await waitForPage(client, editingSummary);
+    await client.evaluate('document.activeElement.select()');
+    await client.call('Input.insertText', {text:'选中后编辑的概要'});
+    await client.evaluate(`const input = document.activeElement;
+      input.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true}));
+      input.dispatchEvent(new KeyboardEvent('keydown', {bubbles:true,key:'Enter',isComposing:true}));
+      input.dispatchEvent(new CompositionEvent('compositionend', {bubbles:true})); true`);
+    assert.equal(await client.evaluate(editingSummary), true);
+    await client.call('Input.dispatchKeyEvent', {type:'keyUp', key:'Enter', code:'Enter', windowsVirtualKeyCode:13});
+    await key('Enter', 13);
+    const summaryText = graph => graph.nodes.find(item => item.id === 'right').summary;
+    await saved('修改已有概要', graph => summaryText(graph) === '选中后编辑的概要');
+    await click(action('undo'));
+    await saved('撤销概要修改', graph => summaryText(graph) === '已有概要');
+    await click(action('redo'));
+    await saved('重做概要修改', graph => summaryText(graph) === '选中后编辑的概要');
+    await click(action('back'));
+    await waitForPage(client, "document.querySelector('#mindMapOverlay').hidden");
+    await open();
+    assert.equal(await client.evaluate(`${find('[data-summary="right"] text')}.textContent`), '选中后编辑的概要');
+    await client.call('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:1,mobile:false});
+    await click(action('fit'));
+    await click(summaryBox);
+    await key('x', 88);
+    await waitForPage(client, editingSummary + " && document.activeElement.value === 'x'");
+    await key('Escape', 27);
+    await click(summaryBox);
+    await key('Delete', 46);
+    await saved('删除概要并保留主题', graph => !summaryText(graph));
+    await click(action('undo'));
+    await saved('撤销删除概要', graph => summaryText(graph) === '选中后编辑的概要');
+    console.log('Mind-map canvas objects passed: multi-selection, summary editing, dragging, relations, reload, and undo.');
   } catch (error) {
     console.error(error);
     process.exitCode = 1;

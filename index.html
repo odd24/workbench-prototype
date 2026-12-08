@@ -24,7 +24,7 @@
   <link rel="stylesheet" href="css/management.css?v=20261110-4">
   <link rel="stylesheet" href="css/editor.css?v=20261107-3">
   <link rel="stylesheet" href="css/knowledge-base.css?v=20261109-7">
-  <link rel="stylesheet" href="css/concept-map.css?v=20261208-4">
+  <link rel="stylesheet" href="css/concept-map.css?v=20261208-6">
   <link rel="stylesheet" href="css/mind-map.css?v=20261205-7">
   <link rel="stylesheet" href="css/mind-map-outline.css?v=20261204-8">
   <link rel="stylesheet" href="css/responsive.css?v=20261205-7">
@@ -164,8 +164,8 @@
               </div>
               <div id="conceptRoutePanel" class="concept-route-panel" role="toolbar" aria-label="链路上色" hidden>
                 <output id="conceptRouteStatus" aria-live="polite"></output>
-                <button type="button" data-route-action="back">退回一步</button>
-                <span id="conceptRouteBranches"></span>
+                <button type="button" data-route-action="clear">清空选区</button>
+                <span>点选增减节点 · Shift 拖框追加</span>
                 <label>线色 <input type="color" id="conceptRouteColor" value="#246ac4" list="conceptRoutePalette"></label>
                 <datalist id="conceptRoutePalette"><option value="#246ac4"><option value="#d76a19"><option value="#13835f"><option value="#9347ac"><option value="#c53d50"><option value="#687b8e"></datalist>
                 <button type="button" data-route-action="apply">应用</button>
@@ -407,7 +407,7 @@
   <script src="js/features/mind-map-relations.js?v=20261204-8"></script>
   <script src="js/features/mind-map-group.js?v=20261205-4"></script>
   <script src="js/features/mind-map.js?v=20261205-7"></script>
-  <script src="concept-map.js?v=20261208-5"></script>
+  <script src="concept-map.js?v=20261208-6"></script>
   <script src="app.js?v=20261205-2"></script>
 </body>
 </html>

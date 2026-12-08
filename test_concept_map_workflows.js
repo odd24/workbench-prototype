@@ -161,6 +161,35 @@ async function main() {
       await delay(200);
       await client.evaluate(`document.activeElement.blur()`);
       const source = await center('[data-concept-node="source"]');
+      await client.evaluate("document.querySelector('#conceptRouteStart').click()");
+      if (zoom === 1) {
+        const corner = await client.evaluate("(() => { const r=document.querySelector('[data-concept-node=source]').getBoundingClientRect(); return {x:r.left-5,y:r.top-5}; })()");
+        const end = await center('[data-concept-node=target]');
+        await client.call('Input.dispatchMouseEvent', {type:'mousePressed', ...corner, button:'left', buttons:1, modifiers:8});
+        await mouse('mouseMoved', end, 1); await mouse('mouseReleased', end);
+        assert.deepEqual(await client.evaluate("Array.from(document.querySelectorAll('.route-waypoint'),n=>n.dataset.conceptNode).sort()"), ['source','target']);
+        await client.evaluate("document.querySelector('[data-route-action=clear]').click()");
+      }
+      await mouse('mousePressed', source, 1); await mouse('mouseReleased', source);
+      const panStart = await client.evaluate("(() => { const r=document.querySelector('#conceptMapCanvasShell').getBoundingClientRect(); return {x:r.left+12,y:r.top+200}; })()");
+      const panEnd = {x:panStart.x, y:panStart.y-150};
+      for (const id of ['target', 'phrase']) {
+        if (id === 'phrase' && zoom === 3) {
+          await mouse('mousePressed', panStart, 1); await mouse('mouseMoved', panEnd, 1); await mouse('mouseReleased', panEnd);
+        }
+        const point = await center(`[data-concept-node="${id}"]`);
+        await client.call('Input.dispatchMouseEvent', {type:'mousePressed', ...point, button:'left', buttons:1, modifiers:8});
+        await mouse('mouseMoved', {x:point.x+5,y:point.y+4}, 1);
+        await mouse('mouseReleased', {x:point.x+5,y:point.y+4});
+      }
+      assert.deepEqual(await client.evaluate("Array.from(document.querySelectorAll('.route-waypoint'), n=>n.dataset.conceptNode).sort()"),
+        ['phrase','source','target'], `successive Shift rectangles at zoom ${zoom}, width ${width}`);
+      assert.ok(await client.evaluate("document.querySelector('[data-route-action=apply]').disabled"));
+      if (zoom === 3) {
+        await mouse('mousePressed', panEnd, 1); await mouse('mouseMoved', panStart, 1); await mouse('mouseReleased', panStart);
+      }
+      await client.call('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape'});
+      await client.call('Input.dispatchKeyEvent', {type:'keyUp', key:'Escape'});
       await mouse('mouseMoved', source); await mouse('mousePressed', source, 1); await mouse('mouseReleased', source);
       await client.call('Input.dispatchMouseEvent', {type:'mousePressed', ...source, button:'left', buttons:1, clickCount:2});
       await client.call('Input.dispatchMouseEvent', {type:'mouseReleased', ...source, button:'left', buttons:0, clickCount:2});
@@ -319,22 +348,25 @@ async function main() {
     }
     // AG-134: real editor input, external bytes, explicit choices and draft recovery.
     const routeCheck = await client.evaluate(`(async () => {
-      const ids = ['person','driver','dts','config','out','ai','verify','commit'];
-      const pairs = [['person','driver'],['person','dts'],['person','config'],['driver','out'],['dts','out'],['config','out'],['out','verify'],['ai','verify'],['verify','commit']];
+      const ids = ['person','driver','dts','config','out','ai','verify','commit','process'];
+      const pairs = [['person','process'],['person','dts'],['person','config'],['driver','out'],['dts','out'],['config','out'],['out','verify'],['ai','verify'],['verify','commit'],['process','driver']];
       const item = await api('/concept-maps',{method:'POST',body:JSON.stringify({title:'人工与 AI 链路',
-        nodes:ids.map((id,i)=>({id,text:id,type:id==='out'?'linking_phrase':'concept',x:80+100*i,y:120+50*(i%3)})),
+        nodes:ids.map((id,i)=>({id,text:id,type:['out','process'].includes(id)?'linking_phrase':'concept',x:80+100*i,y:120+50*(i%3)})),
         edges:pairs.map(([from,to],i)=>({id:'e'+i,from,to}))})});
       await conceptMapFeature.open(item.id);
       const click = selector => document.querySelector(selector).click();
       const pick = id => document.querySelector('[data-concept-node="'+id+'"]').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));
       const action = name => click('[data-route-action="'+name+'"]');
-      click('#conceptRouteStart'); pick('person'); pick('commit');
-      const ambiguous = document.querySelectorAll('.route-choice').length;
-      pick('driver');
-      const branches = document.querySelector('[data-route-group]').textContent;
-      click('[data-route-group]'); action('back'); click('[data-route-group]');
+      click('#conceptRouteStart');
+      ['commit','verify','dts','config','driver','person'].forEach(pick);
+      const hasNode = id => document.querySelector('[data-concept-node="'+id+'"]').classList.contains('route-waypoint');
+      const inferred = hasNode('process') && !hasNode('out');
+      pick('process'); const deselected = !hasNode('process'); pick('process');
+      pick('out');
+      const count = document.querySelector('#conceptRouteStatus').textContent;
+      const preview = getComputedStyle(document.querySelector('[data-concept-edge=e8] .concept-map-edge-line')).stroke;
       action('apply');
-      click('#conceptRouteStart'); pick('ai'); pick('commit');
+      click('#conceptRouteStart'); pick('commit'); pick('ai'); pick('verify');
       document.querySelector('#conceptRouteColor').value='#d76a19'; action('apply');
       await conceptMapFeature.flushSave(); await conceptMapFeature.open(item.id);
       const colors = () => Array.from(document.querySelectorAll('[data-concept-edge="e8"] .concept-map-edge-line'),p=>p.getAttribute('stroke'));
@@ -356,13 +388,14 @@ async function main() {
         if (pixels[i] === 36 && pixels[i+1] === 106 && pixels[i+2] === 196) pngColors.add('blue');
         if (pixels[i] === 215 && pixels[i+1] === 106 && pixels[i+2] === 25) pngColors.add('orange');
       }
-      click('#conceptRouteStart'); pick('ai'); pick('commit'); action('remove');
+      click('#conceptRouteStart'); pick('commit'); pick('ai'); pick('verify'); action('remove');
       const single = colors();
       document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,bubbles:true}));
-      return {ambiguous, branches, both, stored, single, undo:colors(), pngColors:[...pngColors].sort()};
+      return {inferred, deselected, count, preview, both, stored, single, undo:colors(), pngColors:[...pngColors].sort()};
     })()`);
-    assert.equal(routeCheck.ambiguous, 2);
-    assert.match(routeCheck.branches, /dts.*config/);
+    assert.ok(routeCheck.inferred && routeCheck.deselected);
+    assert.equal(routeCheck.count, '已选 8 个节点 · 涉及 9 段连线');
+    assert.equal(routeCheck.preview, 'rgb(36, 106, 196)');
     assert.deepEqual(routeCheck.both, ['#246ac4','#d76a19']);
     assert.deepEqual(routeCheck.stored.slice(0,7), Array.from({length:7},()=>['#246ac4']));
     assert.deepEqual(routeCheck.stored[7], ['#d76a19']);

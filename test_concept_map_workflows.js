@@ -280,8 +280,29 @@ async function main() {
       await dragNode('[data-concept-node="target"]', -12, 10);
       await key('a', 2); await key('ArrowRight', 0);
       assert.deepEqual(await phraseState(), locked, 'drag, recenter and group nudge respect the lock');
-      await client.evaluate("document.querySelector('#layoutConceptMap').click(); conceptMapFeature.flushSave()");
-      await client.evaluate('conceptMapFeature.open(Workbench.appState.editorState.currentConceptMap.id)');
+      const lockedMapId = await client.evaluate('Workbench.appState.editorState.currentConceptMap.id');
+      await client.evaluate("document.querySelector('#layoutConceptMap').click()");
+      if (zoom === 1) {
+        const accepted = await client.evaluate(`(async () => {
+          const fetch = window.fetch;
+          window.fetch = (url, options) => {
+            if (String(url) === '/api/concept-maps/${lockedMapId}' && options?.method === 'PATCH') {
+              const body = JSON.parse(options.body);
+              body.nodes.forEach(node => delete node.position_locked);
+              options = {...options, body:JSON.stringify(body)};
+            }
+            return fetch(url, options);
+          };
+          try { return await conceptMapFeature.flushSave(); } finally { window.fetch = fetch; }
+        })()`);
+        assert.equal(accepted, false, 'a server dropping the lock must not acknowledge the save');
+        assert.deepEqual(await phraseState(), locked);
+      }
+      await client.evaluate("document.querySelector('#closeConceptMap').click()");
+      const card = `[data-open-concept-map="${lockedMapId}"]`;
+      await waitForPage(client, `document.querySelector('#conceptMapWorkspace').hidden && document.querySelector('${card}')`);
+      await client.evaluate(`document.querySelector('${card}').click()`);
+      await waitForPage(client, `!document.querySelector('#conceptMapWorkspace').hidden && document.querySelector('[data-concept-node=phrase] .concept-lock-mark')`);
       assert.deepEqual(await phraseState(), locked, 'layout and save/reopen preserve the lock');
       await dragNode(phraseSelector, 0, 0);
       await client.evaluate("document.querySelector('[data-concept-node=phrase] .concept-lock-toggle').click()");

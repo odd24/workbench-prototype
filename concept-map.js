@@ -1194,6 +1194,7 @@ async function saveConceptMap() {
   conceptState.current.title = $('#conceptMapTitle').value.trim() || conceptState.current.title;
   conceptState.current.focus_question = $('#conceptMapFocus').value.trim();
   const payload = JSON.stringify({...conceptMapPortable(), expected_revision:conceptState.current.revision});
+  const lockedIds = conceptState.current.nodes.filter(node => node.position_locked).map(node => node.id);
   conceptState.saving = true; $('#conceptMapResolveConflict').disabled = true; $('#conceptMapSaveState').textContent = '正在保存…';
   conceptMapSavePromise = (async () => {
     let succeeded = false;
@@ -1203,6 +1204,13 @@ async function saveConceptMap() {
         conceptState.current.revision = saved.revision;
         conceptState.current.updated = saved.updated;
         conceptState.current.version = saved.version;
+        if (lockedIds.length) {
+          const savedLocks = new Set(saved.nodes.filter(node => node.position_locked === true).map(node => node.id));
+          if (lockedIds.some(id => !savedLocks.has(id))) {
+            persistConceptMapDraft();
+            throw new Error('服务未保存连接词的固定位置。请重新启动工作台服务，再保存当前画布。');
+          }
+        }
         conceptMapSavedRevision = Math.max(conceptMapSavedRevision, savingRevision);
         succeeded = true;
       }

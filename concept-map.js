@@ -887,6 +887,8 @@ function bindConceptPort(port) {
       gesture.finished = true;
       const targetElement = conceptDropTarget(upEvent.clientX, upEvent.clientY, source.id);
       cleanup();
+      // Blur may resize a node and recenter its phrases before the canvas is redrawn.
+      document.activeElement?.closest('[data-concept-node] strong[contenteditable="true"]')?.blur();
       if (gesture.moved) {
         if (!targetElement) {
           const dropPoint = conceptMapPoint(upEvent.clientX, upEvent.clientY), target = addConceptNodeAt(dropPoint.x, dropPoint.y, '???', false, false);

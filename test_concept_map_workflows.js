@@ -183,10 +183,15 @@ async function main() {
       await mouse('mouseMoved', {x:point.x+20,y:point.y+10}, 1); await mouse('mouseReleased', {x:point.x+20,y:point.y+10});
       const after = await client.evaluate(`Workbench.appState.editorState.currentConceptMap.nodes.find(n=>n.id==='target').x`);
       assert.ok(Math.abs(after-before-20/zoom)<.01, `zoom ${zoom}: drag after inline editing: ${before} -> ${after}`);
-      const link = async (from, to, {modifiers = 0, cancel = false} = {}) => {
+      const link = async (from, to, {modifiers = 0, cancel = false, editSource = false} = {}) => {
         await delay(200);
         const sourcePoint = await center(`[data-concept-node="${from}"]`);
         await mouse('mouseMoved', sourcePoint); await mouse('mousePressed', sourcePoint, 1); await mouse('mouseReleased', sourcePoint);
+        if (editSource) {
+          await client.call('Input.dispatchMouseEvent', {type:'mousePressed', ...sourcePoint, button:'left', buttons:1, clickCount:2});
+          await client.call('Input.dispatchMouseEvent', {type:'mouseReleased', ...sourcePoint, button:'left', buttons:0, clickCount:2});
+          assert.equal(await client.evaluate("document.activeElement.isContentEditable"), true);
+        }
         const handle = await center(`[data-concept-node="${from}"] [data-concept-port="right"]`);
         const destination = typeof to === 'string' ? await center(`[data-concept-node="${to}"]`) : to;
         await mouse('mouseMoved', handle);
@@ -208,7 +213,11 @@ async function main() {
       result = await link('phrase', 'target');
       assert.ok(result.edges.some(e=>e.from==='phrase' && e.to==='target'), 'phrase to concept');
       assert.equal(result.nodes.length, 4, 'connecting existing nodes must not create a concept');
-      result = await link('source', 'phrase');
+      result = await link('source', 'phrase', {editSource:true});
+      const phrasePosition = await client.evaluate("(() => { const {left, top} = document.querySelector('[data-concept-node=phrase]').style; return [parseFloat(left), parseFloat(top)]; })()");
+      const linkedPhrase = result.nodes.find(node => node.id === 'phrase');
+      assert.ok(Math.abs(phrasePosition[0] - linkedPhrase.x) < .01 && Math.abs(phrasePosition[1] - linkedPhrase.y) < .01,
+        'phrase and attached edges use the same position after editor blur');
       assert.ok(result.edges.some(e=>e.from==='source' && e.to==='phrase'), 'concept to phrase');
       result = await link('source', 'target', {modifiers:10});
       assert.ok(result.edges.some(e=>e.from==='source' && e.to==='target'), 'Ctrl+Shift direct edge');

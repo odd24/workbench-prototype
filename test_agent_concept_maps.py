@@ -1123,6 +1123,16 @@ class StrictConceptMapTests(unittest.TestCase):
         with self.assertRaises(AgentError):
             validate_graph(value)
 
+    def test_route_colors_round_trip_in_order_and_reject_invalid_sets(self):
+        value = graph()
+        edge = value['edges'][0]
+        self.assertNotIn('route_colors', validate_graph(value)[0]['edges'][0])
+        edge['route_colors'] = ['#246ac4', '#d76a19']
+        self.assertEqual(validate_graph(value)[0]['edges'][0], edge)
+        for invalid in ([], 'red', ['red'], ['#abcdef', '#ABCDEF'], [None], ['#123456'] * 7):
+            with self.subTest(invalid=invalid), self.assertRaises(AgentError):
+                validate_graph({**value, 'edges':[{**edge, 'route_colors':invalid}]})
+
     def test_existing_numeric_bounds_and_large_count_boundary_remain(self):
         value = ConceptMapRepository.normalize({'title': '边界图',
             'nodes': [{'id': f'n-{i}', 'text': f'节点{i}'} for i in range(500)],

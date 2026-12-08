@@ -93,3 +93,16 @@
 .concept-node.selected>.concept-lock-toggle{display:block}
 .concept-node:has(>.concept-lock-toggle).selected{z-index:2}
 .concept-lock-toggle:hover,.concept-lock-toggle:focus-visible{color:var(--accent);border-color:var(--accent)}
+.concept-route-panel{position:absolute;z-index:24;left:50%;bottom:12px;transform:translateX(-50%);width:max-content;max-width:calc(100% - 20px);max-height:44%;overflow:auto;display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:8px 10px;background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow)}
+.concept-route-panel[hidden]{display:none}
+.concept-route-panel output{width:100%;font-size:12px;overflow-wrap:anywhere}
+.concept-route-panel button,.concept-route-panel label{display:inline-flex;align-items:center;gap:4px;padding:4px 7px;background:var(--surface-2);color:var(--text);border:1px solid var(--line);border-radius:4px;font-size:12px;overflow-wrap:anywhere}
+.concept-route-panel button:enabled:hover,.concept-route-panel button:focus-visible{border-color:var(--accent)}
+.concept-route-panel button:disabled{opacity:.5}
+.concept-route-panel input{padding:0;border:0;width:26px;height:20px}
+.selecting-route .concept-node{cursor:crosshair}
+.selecting-route .concept-node.route-waypoint{outline:2px dashed var(--accent);outline-offset:2px}
+.selecting-route .concept-map-edge-group.selected .concept-map-edge-line{stroke-width:3.5}
+.selecting-route .concept-port,.selecting-route .concept-lock-toggle{visibility:hidden}
+.selecting-route .route-choice .concept-map-edge-line{stroke-width:3.5;stroke-dasharray:5 3}
+.concept-map-tools #conceptRouteStart{font-size:12px;width:auto;padding:0 8px}

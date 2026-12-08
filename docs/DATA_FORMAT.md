@@ -224,6 +224,8 @@ GET /api/document-uploads返回全部可发现操作和脱敏错误/操作ID；P
 
 ## 概念图磁盘版本与历史（AG-134）
 
+版本 2 的关系可保存有序 `route_colors`（1～6 个互异的十六进制颜色），用于链路并行显示和箭头导出。移除最后一种颜色时省略该字段，恢复关系原有的 `color`。旧图无需迁移。
+
 版本 2 的连接词节点可保存布尔字段 `position_locked`，缺省等同于 false。true 保持画布坐标，仍可编辑文字和关系。
 
 `concept-maps/CMAP-<数字>.json`继续version=2，ID/节点/边/类型/箭头/视口及归一化上限不变。缺version或version=1的旧图继续宽容读取/归一化；未知未来版本可读取原数据但禁止更新和历史恢复，不能降级写回。未知当前元数据保留。GET单图与列表、create/update/restore返回的revision为同一次read_bytes所得原始磁盘字节SHA-256，不根据mtime或重序列化计算；revision/expected_revision是传输字段，不写入JSON或导出副本。

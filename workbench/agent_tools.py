@@ -74,6 +74,7 @@ GRAPH_NODE['properties']['position_locked'] = {'type':'boolean', 'description':'
 GRAPH_EDGE = obj({'id':{'type':'string', 'pattern':'^[A-Za-z0-9_-]{1,80}$'}, 'from':TEXT, 'to':TEXT,
                   'label':{'type':'string', 'maxLength':120}, 'color':COLOR, 'dashed':{'type':'boolean'}, 'arrowhead':{'type':'string', 'enum':['none', 'from', 'to', 'both']}})
 GRAPH_EDGE['required'] = list(GRAPH_EDGE['properties'])
+GRAPH_EDGE['properties']['route_colors'] = {'type':'array', 'items':COLOR, 'minItems':1, 'maxItems':6, 'uniqueItems':True}
 GRAPH = obj({'version':{'type':'integer', 'const':2}, 'title':{'type':'string', 'maxLength':120}, 'project_id':{'type':['string', 'null'], 'maxLength':80},
              'category':{'type':'string', 'maxLength':200}, 'focus_question':{'type':'string', 'maxLength':500}, 'theme':{'type':'string', 'enum':['light', 'paper', 'dots']},
              'viewport':obj({'x':COORDINATE, 'y':COORDINATE, 'zoom':{'type':'number', 'minimum':.2, 'maximum':3}}, ['x', 'y', 'zoom']),

@@ -24,7 +24,7 @@
   <link rel="stylesheet" href="css/management.css?v=20261110-4">
   <link rel="stylesheet" href="css/editor.css?v=20261107-3">
   <link rel="stylesheet" href="css/knowledge-base.css?v=20261109-7">
-  <link rel="stylesheet" href="css/concept-map.css?v=20261208-2">
+  <link rel="stylesheet" href="css/concept-map.css?v=20261208-4">
   <link rel="stylesheet" href="css/mind-map.css?v=20261205-7">
   <link rel="stylesheet" href="css/mind-map-outline.css?v=20261204-8">
   <link rel="stylesheet" href="css/responsive.css?v=20261205-7">
@@ -149,6 +149,7 @@
             <div class="concept-map-tools">
               <button type="button" class="secondary-button" id="addConceptNode">＋ 概念</button>
               <button type="button" class="secondary-button" id="layoutConceptMap">自动布局</button>
+              <button type="button" class="secondary-button" id="conceptRouteStart" aria-pressed="false">链路上色</button>
               <button type="button" class="secondary-button" id="fitConceptMap">适应画布</button>
               <button type="button" class="secondary-button" id="exportConceptMap">导出 PNG</button>
               <button type="button" class="icon-button concept-map-more" id="conceptMapMore" title="更多操作" aria-label="更多操作">•••</button>
@@ -160,6 +161,16 @@
                 <svg class="concept-map-edges" id="conceptMapEdges" width="12000" height="8000" viewBox="0 0 12000 8000" aria-label="概念关系"></svg>
                 <div class="concept-map-labels" id="conceptMapLabels"></div>
                 <div class="concept-map-nodes" id="conceptMapNodes"></div>
+              </div>
+              <div id="conceptRoutePanel" class="concept-route-panel" role="toolbar" aria-label="链路上色" hidden>
+                <output id="conceptRouteStatus" aria-live="polite"></output>
+                <button type="button" data-route-action="back">退回一步</button>
+                <span id="conceptRouteBranches"></span>
+                <label>线色 <input type="color" id="conceptRouteColor" value="#246ac4" list="conceptRoutePalette"></label>
+                <datalist id="conceptRoutePalette"><option value="#246ac4"><option value="#d76a19"><option value="#13835f"><option value="#9347ac"><option value="#c53d50"><option value="#687b8e"></datalist>
+                <button type="button" data-route-action="apply">应用</button>
+                <button type="button" data-route-action="remove">移除此色</button>
+                <button type="button" data-route-action="cancel">取消</button>
               </div>
               <div class="concept-map-hint" id="conceptMapHint">拖动画布平移 · Shift＋拖动框选 · Ctrl＋Z 撤销 · 双击添加概念 · 点击箭头线选择方向</div>
               <div class="concept-map-minimap" id="conceptMapMiniMap" title="导航视图"></div>
@@ -379,7 +390,7 @@
   <script src="js/features/search.js?v=20260916-1"></script>
   <script src="js/features/trash.js?v=20261204-1"></script>
   <script src="js/features/manage.js?v=20260916-1"></script>
-  <script src="js/features/agent-proposals.js?v=20261208-2"></script>
+  <script src="js/features/agent-proposals.js?v=20261208-4"></script>
   <script src="js/features/agent-settings.js?v=20261118.1"></script>
   <script src="js/features/home.js?v=20260917-1"></script>
   <script src="js/features/project-view.js?v=20260917-1"></script>
@@ -396,7 +407,7 @@
   <script src="js/features/mind-map-relations.js?v=20261204-8"></script>
   <script src="js/features/mind-map-group.js?v=20261205-4"></script>
   <script src="js/features/mind-map.js?v=20261205-7"></script>
-  <script src="concept-map.js?v=20261208-3"></script>
+  <script src="concept-map.js?v=20261208-5"></script>
   <script src="app.js?v=20261205-2"></script>
 </body>
 </html>

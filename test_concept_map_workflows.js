@@ -318,6 +318,57 @@ async function main() {
 
     }
     // AG-134: real editor input, external bytes, explicit choices and draft recovery.
+    const routeCheck = await client.evaluate(`(async () => {
+      const ids = ['person','driver','dts','config','out','ai','verify','commit'];
+      const pairs = [['person','driver'],['person','dts'],['person','config'],['driver','out'],['dts','out'],['config','out'],['out','verify'],['ai','verify'],['verify','commit']];
+      const item = await api('/concept-maps',{method:'POST',body:JSON.stringify({title:'人工与 AI 链路',
+        nodes:ids.map((id,i)=>({id,text:id,type:id==='out'?'linking_phrase':'concept',x:80+100*i,y:120+50*(i%3)})),
+        edges:pairs.map(([from,to],i)=>({id:'e'+i,from,to}))})});
+      await conceptMapFeature.open(item.id);
+      const click = selector => document.querySelector(selector).click();
+      const pick = id => document.querySelector('[data-concept-node="'+id+'"]').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));
+      const action = name => click('[data-route-action="'+name+'"]');
+      click('#conceptRouteStart'); pick('person'); pick('commit');
+      const ambiguous = document.querySelectorAll('.route-choice').length;
+      pick('driver');
+      const branches = document.querySelector('[data-route-group]').textContent;
+      click('[data-route-group]'); action('back'); click('[data-route-group]');
+      action('apply');
+      click('#conceptRouteStart'); pick('ai'); pick('commit');
+      document.querySelector('#conceptRouteColor').value='#d76a19'; action('apply');
+      await conceptMapFeature.flushSave(); await conceptMapFeature.open(item.id);
+      const colors = () => Array.from(document.querySelectorAll('[data-concept-edge="e8"] .concept-map-edge-line'),p=>p.getAttribute('stroke'));
+      const both = colors();
+      const stored = (await api('/concept-maps/'+item.id)).edges.map(e=>e.route_colors);
+      let png;
+      const download = HTMLAnchorElement.prototype.click;
+      try {
+        HTMLAnchorElement.prototype.click = function () { png = this.href; };
+        click('#exportConceptMap');
+      } finally { HTMLAnchorElement.prototype.click = download; }
+      const image = new Image(); image.src = png; await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width; canvas.height = image.height;
+      const ctx = canvas.getContext('2d'); ctx.drawImage(image, 0, 0);
+      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      const pngColors = new Set();
+      for (let i=0; i<pixels.length; i+=4) {
+        if (pixels[i] === 36 && pixels[i+1] === 106 && pixels[i+2] === 196) pngColors.add('blue');
+        if (pixels[i] === 215 && pixels[i+1] === 106 && pixels[i+2] === 25) pngColors.add('orange');
+      }
+      click('#conceptRouteStart'); pick('ai'); pick('commit'); action('remove');
+      const single = colors();
+      document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,bubbles:true}));
+      return {ambiguous, branches, both, stored, single, undo:colors(), pngColors:[...pngColors].sort()};
+    })()`);
+    assert.equal(routeCheck.ambiguous, 2);
+    assert.match(routeCheck.branches, /dts.*config/);
+    assert.deepEqual(routeCheck.both, ['#246ac4','#d76a19']);
+    assert.deepEqual(routeCheck.stored.slice(0,7), Array.from({length:7},()=>['#246ac4']));
+    assert.deepEqual(routeCheck.stored[7], ['#d76a19']);
+    assert.deepEqual(routeCheck.single, ['#246ac4']);
+    assert.deepEqual(routeCheck.undo, routeCheck.both);
+    assert.deepEqual(routeCheck.pngColors, ['blue','orange']);
     const editTitle = value => client.evaluate(`(() => { const input=document.querySelector('#conceptMapTitle'); input.value=${JSON.stringify(value)}; input.dispatchEvent(new Event('input',{bubbles:true})); return document.querySelector('#conceptMapSaveState').textContent; })()`);
     const mapId = await client.evaluate(`(async () => { await conceptMapFeature.flushSave(); const item=await api('/concept-maps',{method:'POST',body:JSON.stringify({title:'版本冲突长中文画布',nodes:[{id:'stable',text:'稳定概念',x:100,y:100}],viewport:{x:0,y:0,zoom:1}})}); await conceptMapFeature.open(item.id); return item.id; })()`);
     const mapPath = path.join(dataDirectory,'concept-maps',`${mapId}.json`);

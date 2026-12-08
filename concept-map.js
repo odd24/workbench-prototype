@@ -28,15 +28,28 @@ function conceptNodeMarkup(node, esc, {primary = false, multi = false, readOnly 
   return `<article class="concept-node ${node.type === 'linking_phrase' ? 'linking-phrase' : 'concept'} ${esc(node.shape)} ${primary ? 'selected' : ''} ${multi ? 'multi-selected' : ''}" data-concept-${readOnly ? 'readonly-node' : 'node'}="${esc(node.id)}" data-concept-node-type="${esc(node.type || 'concept')}" style="left:${node.x}px;top:${node.y}px;width:${node.width}px;height:${node.height}px;background:${esc(conceptColor(node.color, '#f4f8fa'))};--concept-preview-background:${esc(conceptColor(node.color, '#f4f8fa'))};--concept-border:${esc(conceptColor(node.border_color, '#9eb4c7'))}"><strong style="color:${esc(conceptColor(node.text_color, '#213044'))};font-size:${node.font_size || 13}px;font-weight:${node.font_weight || 400}">${esc(node.text)}</strong>${ports}${lockMark}${lockButton}</article>`;
 }
 
+function conceptEdgeLanes(edge, path) {
+  const colors = edge.route_colors || [edge.color];
+  const dx = path.end.x - path.start.x, dy = path.end.y - path.start.y;
+  const length = Math.hypot(dx, dy) || 1;
+  return colors.map((color, index) => {
+    const offset = (index - (colors.length - 1) / 2) * 4;
+    return {color:conceptColor(color, '#687b8e'), x:-dy * offset / length, y:dx * offset / length};
+  });
+}
+
 function conceptEdgeMarkup(edge, nodes, esc, {selected = false, prefix = 'concept-arrow', readOnly = false} = {}) {
   const from = nodes.find(node => node.id === edge.from), to = nodes.find(node => node.id === edge.to);
   const path = conceptMapGeometry(from, to);
   if (!path) return '';
-  const markerId = `${prefix}-${edge.id}`, arrow = edge.arrowhead || (to.type === 'linking_phrase' ? 'none' : 'to');
-  const markers = `${['from', 'both'].includes(arrow) ? ` marker-start="url(#${esc(markerId)}-from)"` : ''}${['to', 'both'].includes(arrow) ? ` marker-end="url(#${esc(markerId)}-to)"` : ''}`;
-  const color = esc(conceptColor(edge.color, '#687b8e'));
+  const arrow = edge.arrowhead || (to.type === 'linking_phrase' ? 'none' : 'to');
+  const lines = conceptEdgeLanes(edge, path).map(({color, x, y}, index) => {
+    const markerId = esc(`${prefix}-${edge.id}-lane-${index}`);
+    const markers = `${['from', 'both'].includes(arrow) ? ` marker-start="url(#${markerId}-from)"` : ''}${['to', 'both'].includes(arrow) ? ` marker-end="url(#${markerId}-to)"` : ''}`;
+    return `<defs><marker id="${markerId}-from" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M10 0 L0 5 L10 10z" fill="${color}"/></marker><marker id="${markerId}-to" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L10 5 L0 10z" fill="${color}"/></marker></defs><path class="concept-map-edge-line" transform="translate(${x} ${y})" d="${path.d}" stroke="${color}" stroke-dasharray="${edge.dashed ? '6 5' : 'none'}"${markers}/>`;
+  }).join('');
   const label = readOnly && edge.label ? `<text class="concept-preview-edge-label" x="${path.mid.x}" y="${path.mid.y}" text-anchor="middle">${String(edge.label).split('\n').map((line, index) => `<tspan x="${path.mid.x}" dy="${index ? '1.2em' : '-.5em'}">${esc(line)}</tspan>`).join('')}</text>` : '';
-  return `<g class="concept-map-edge-group ${selected ? 'selected' : ''}" data-concept-${readOnly ? 'readonly-edge' : 'edge'}="${esc(edge.id)}"><defs><marker id="${esc(markerId)}-from" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M10 0 L0 5 L10 10z" fill="${color}"/></marker><marker id="${esc(markerId)}-to" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L10 5 L0 10z" fill="${color}"/></marker></defs><path class="concept-map-edge-hit" d="${path.d}"/><path class="concept-map-edge-line" d="${path.d}" stroke="${color}" stroke-dasharray="${edge.dashed ? '6 5' : 'none'}"${markers}/>${label}</g>`;
+  return `<g class="concept-map-edge-group ${selected ? 'selected' : ''}" data-concept-${readOnly ? 'readonly-edge' : 'edge'}="${esc(edge.id)}"><path class="concept-map-edge-hit" d="${path.d}"/>${lines}${label}</g>`;
 }
 
 function createConceptMapPreview({root, graph, escapeHtml:esc}) {
@@ -45,7 +58,7 @@ function createConceptMapPreview({root, graph, escapeHtml:esc}) {
   const finite = value => typeof value === 'number' && Number.isFinite(value);
   const color = value => typeof value === 'string' && /^#[a-f0-9]{6}$/i.test(value);
   const nodeIds = new Set(snapshot.nodes.map(node => node?.id));
-  if (snapshot.version !== 2 || snapshot.nodes.length > 500 || snapshot.edges.length > 1000 || !snapshot.viewport || !['x', 'y', 'zoom'].every(key => finite(snapshot.viewport[key])) || snapshot.viewport.zoom <= 0 || nodeIds.size !== snapshot.nodes.length || snapshot.nodes.some(node => !node || !/^[A-Za-z0-9_-]{1,80}$/.test(node.id) || !['concept', 'linking_phrase'].includes(node.type) || !['rounded', 'rectangle', 'pill', 'ellipse'].includes(node.shape) || typeof node.text !== 'string' || typeof node.note !== 'string' || !['x', 'y', 'width', 'height', 'font_size', 'font_weight'].every(key => finite(node[key])) || !['color', 'border_color', 'text_color'].every(key => color(node[key]))) || new Set(snapshot.edges.map(edge => edge?.id)).size !== snapshot.edges.length || snapshot.edges.some(edge => !edge || !/^[A-Za-z0-9_-]{1,80}$/.test(edge.id) || !nodeIds.has(edge.from) || !nodeIds.has(edge.to) || !color(edge.color) || typeof edge.label !== 'string' || typeof edge.dashed !== 'boolean' || !['none', 'from', 'to', 'both'].includes(edge.arrowhead))) throw new Error('完整图字段不能安全显示，请重新读取；不能批准残缺图预览');
+  if (snapshot.version !== 2 || snapshot.nodes.length > 500 || snapshot.edges.length > 1000 || !snapshot.viewport || !['x', 'y', 'zoom'].every(key => finite(snapshot.viewport[key])) || snapshot.viewport.zoom <= 0 || nodeIds.size !== snapshot.nodes.length || snapshot.nodes.some(node => !node || !/^[A-Za-z0-9_-]{1,80}$/.test(node.id) || !['concept', 'linking_phrase'].includes(node.type) || !['rounded', 'rectangle', 'pill', 'ellipse'].includes(node.shape) || typeof node.text !== 'string' || typeof node.note !== 'string' || !['x', 'y', 'width', 'height', 'font_size', 'font_weight'].every(key => finite(node[key])) || !['color', 'border_color', 'text_color'].every(key => color(node[key]))) || new Set(snapshot.edges.map(edge => edge?.id)).size !== snapshot.edges.length || snapshot.edges.some(edge => !edge || !/^[A-Za-z0-9_-]{1,80}$/.test(edge.id) || !nodeIds.has(edge.from) || !nodeIds.has(edge.to) || !color(edge.color) || (edge.route_colors !== undefined && (!Array.isArray(edge.route_colors) || !edge.route_colors.length || edge.route_colors.length > 6 || !edge.route_colors.every(color) || new Set(edge.route_colors).size !== edge.route_colors.length)) || typeof edge.label !== 'string' || typeof edge.dashed !== 'boolean' || !['none', 'from', 'to', 'both'].includes(edge.arrowhead))) throw new Error('完整图字段不能安全显示，请重新读取；不能批准残缺图预览');
   const controller = new AbortController();
   const prefix = `concept-preview-${++conceptPreviewSequence}`;
   let disposed = false, gesture = null, frame = null, settle;
@@ -177,6 +190,51 @@ function createGalleryRows(escapeHtml) {
   };
 }
 
+// A waypoint leg is accepted only if its directed path is unique. Removing
+// each edge of one path detects alternatives without enumerating cyclic walks.
+function routePath(outgoing, start, end, blockedNodes, blockedEdge) {
+  const previous = new Map([[start, null]]), queue = [start];
+  for (let i = 0; i < queue.length; i++) {
+    for (const step of outgoing.get(queue[i]) || []) {
+      if (step.edge === blockedEdge || previous.has(step.to) || blockedNodes.has(step.to)) continue;
+      previous.set(step.to, step);
+      if (step.to === end) {
+        const path = [];
+        for (let id = end; id !== start; id = previous.get(id).from) path.push(previous.get(id));
+        return path.reverse();
+      }
+      queue.push(step.to);
+    }
+  }
+  return null;
+}
+
+function parallelRouteGroups(outgoing, spine, selected) {
+  if (!spine.length) return [];
+  const nodes = [spine[0].from, ...spine.map(step => step.to)];
+  const order = new Map(nodes.map((id, index) => [id, index]));
+  const groups = new Map();
+  for (const [index, fork] of nodes.entries()) {
+    for (const first of outgoing.get(fork) || []) {
+      if (selected.has(first.edge)) continue;
+      const branch = [first], seen = new Set([fork]);
+      let end = first.to;
+      while (!order.has(end) && !seen.has(end)) {
+        seen.add(end);
+        const next = (outgoing.get(end) || []).filter(step => !seen.has(step.to));
+        if (next.length !== 1) break;
+        branch.push(next[0]); end = next[0].to;
+      }
+      if (order.has(end) && order.get(end) > index) {
+        const key = fork + ':' + end;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(branch);
+      }
+    }
+  }
+  return [...groups.values()];
+}
+
 function createConceptMapFeature(options) {
   if (options?.readOnly === true) return createConceptMapPreview(options);
   const {dom, api:apiClient, dialogs, appState, categoryCommand} = options;
@@ -204,6 +262,113 @@ function createConceptMapFeature(options) {
     get search() { return appState.uiState.conceptMapSearch; },
     set search(value) { appState.uiState.conceptMapSearch = value; },
   };
+let route = null;
+
+function endRoute() {
+  if (!route) return;
+  route = null;
+  $('#conceptRoutePanel').hidden = true;
+  $('#conceptRouteStart').setAttribute('aria-pressed', 'false');
+  $('#conceptMapCanvasShell').classList.remove('selecting-route');
+  $$('[data-concept-node].route-waypoint', $('#conceptMapNodes')).forEach(node => node.classList.remove('route-waypoint'));
+  renderConceptMapEdges();
+}
+
+function beginRoute() {
+  if (route) { endRoute(); return; }
+  const outgoing = new Map();
+  function add(from, to, edge) {
+    if (!outgoing.has(from)) outgoing.set(from, []);
+    outgoing.get(from).push({from, to, edge});
+  }
+  for (const edge of conceptState.current.edges) {
+    if (edge.arrowhead !== 'from' || conceptNode(edge.to)?.type === 'linking_phrase') add(edge.from, edge.to, edge.id);
+    if (['from', 'both'].includes(edge.arrowhead)) add(edge.to, edge.from, edge.id);
+  }
+  route = {outgoing, actions:[], selected:new Set(), groups:[]};
+  conceptState.selection = null; conceptMapMultiSelection.clear(); updateConceptMapSelectionUi();
+  $('#conceptRouteStart').setAttribute('aria-pressed', 'true');
+  $('#conceptMapCanvasShell').classList.add('selecting-route');
+  $('#conceptRoutePanel').hidden = false;
+  refreshRoute();
+}
+
+function refreshRoute(message) {
+  const legs = route.actions.filter(action => action.node);
+  const spine = legs.flatMap(action => action.steps);
+  route.selected = new Set(route.actions.flatMap(action => action.steps.map(step => step.edge)));
+  route.groups = parallelRouteGroups(route.outgoing, spine, route.selected);
+  const waypoints = new Set(legs.map(leg => leg.node));
+  $$('[data-concept-node]', $('#conceptMapNodes')).forEach(node => node.classList.toggle('route-waypoint', waypoints.has(node.dataset.conceptNode)));
+  $('#conceptRouteStatus').textContent = message || (legs.length ? `${legs.map(leg => conceptNode(leg.node).text).join(' → ')} · 已选 ${route.selected.size} 段` : '点选起点，再点途经点或终点');
+  const container = $('#conceptRouteBranches');
+  container.replaceChildren();
+  route.groups.forEach((branches, index) => {
+    const button = document.createElement('button');
+    button.type = 'button'; button.dataset.routeGroup = index;
+    const names = branches.map(branch => branch.slice(0, -1).map(step => conceptNode(step.to)).filter(node => node.type === 'concept').map(node => node.text).join(' → ') || conceptNode(branch.at(-1).to).text);
+    button.textContent = '加入并行分支：' + names.join('、');
+    container.appendChild(button);
+  });
+  $('[data-route-action=back]').disabled = !route.actions.length;
+  for (const action of ['apply', 'remove']) $(`[data-route-action=${action}]`).disabled = !route.selected.size;
+  renderConceptMapEdges();
+}
+
+function addRouteWaypoint(id) {
+  const legs = route.actions.filter(action => action.node);
+  let steps = [];
+  if (legs.length) {
+    const start = legs.at(-1).node;
+    const blocked = new Set([legs[0].node, ...legs.flatMap(leg => leg.steps.map(step => step.to))]);
+    if (id === start) return;
+    if (blocked.has(id)) { refreshRoute('已选过这个节点，请选下一个节点或退回一步'); return; }
+    steps = routePath(route.outgoing, start, id, blocked);
+    if (!steps) { refreshRoute('沿当前方向无法到达，请重新选择'); return; }
+    for (const step of steps) {
+      const alternative = routePath(route.outgoing, start, id, blocked, step.edge);
+      if (alternative) {
+        route.destination ??= id;
+        refreshRoute('有多条走法，请点选高亮分支上的途经节点，或点分叉后的第一段线');
+        const split = steps.findIndex((item, index) => item.edge !== alternative[index]?.edge);
+        for (const choice of [steps[split], alternative[split]]) {
+          const group = $(`[data-concept-edge="${choice.edge}"]`, $('#conceptMapEdges'));
+          group?.classList.add('route-choice');
+        }
+        return;
+      }
+    }
+  }
+  route.actions.push({node:id, steps});
+  finishRouteLeg(id);
+}
+
+function finishRouteLeg(id) {
+  const destination = route.destination;
+  route.destination = null;
+  if (destination && id !== destination) addRouteWaypoint(destination);
+  else refreshRoute();
+}
+
+function changeRouteColor(remove) {
+  const color = $('#conceptRouteColor').value.toLowerCase();
+  const edges = conceptState.current.edges.filter(edge => route.selected.has(edge.id));
+  if (!remove && edges.some(edge => edge.route_colors?.length >= 6 && !edge.route_colors.includes(color))) {
+    refreshRoute('这段线已有六种颜色，请先移除一种'); return;
+  }
+  let changed = false;
+  for (const edge of edges) {
+    const colors = edge.route_colors || [];
+    if (colors.includes(color) !== remove) continue;
+    const next = remove ? colors.filter(item => item !== color) : [...colors, color];
+    if (next.length) edge.route_colors = next;
+    else delete edge.route_colors;
+    changed = true;
+  }
+  if (!changed) { refreshRoute(remove ? '所选链路没有这种颜色' : '所选链路已有这种颜色'); return; }
+  endRoute(); scheduleConceptMapSave();
+}
+
 let conceptMapSpacePressed = false;
 let conceptMapLinkGesture = null;
 let conceptMapLinkGestureBlockedUntil = 0;
@@ -272,6 +437,7 @@ function sortConceptMapItems(items, mode) {
 
 async function renderConceptMapLibrary() {
   if (!await flushConceptMapSave()) return false;
+  endRoute();
   conceptMapOpenRequest += 1;
   conceptMapHistory = [];
   conceptMapHistoryIndex = -1;
@@ -520,6 +686,7 @@ async function deleteConceptMapCategory(name) {
 }
 
 async function openConceptMap(mapId, {centerInitial = false} = {}) {
+  endRoute();
   if (!await flushConceptMapSave()) return false;
   const request = ++conceptMapOpenRequest, space = window.workbenchDataDir;
   const loaded = await api(`/concept-maps/${encodeURIComponent(mapId)}`);
@@ -689,7 +856,7 @@ function migrateConceptMapLinkingPhrases() {
 
 function renderConceptMapEdges() {
   if (!conceptState.current) return;
-  $('#conceptMapEdges').innerHTML = conceptState.current.edges.map(edge => conceptEdgeMarkup(edge, conceptState.current.nodes, escapeHtml, {selected:conceptState.selection?.type === 'edge' && conceptState.selection.id === edge.id})).join('');
+  $('#conceptMapEdges').innerHTML = conceptState.current.edges.map(edge => conceptEdgeMarkup(edge, conceptState.current.nodes, escapeHtml, {selected:route?.selected.has(edge.id) || (conceptState.selection?.type === 'edge' && conceptState.selection.id === edge.id)})).join('');
 }
 
 function renderConceptMapLabels() {
@@ -1195,6 +1362,7 @@ async function saveConceptMap() {
   conceptState.current.focus_question = $('#conceptMapFocus').value.trim();
   const payload = JSON.stringify({...conceptMapPortable(), expected_revision:conceptState.current.revision});
   const lockedIds = conceptState.current.nodes.filter(node => node.position_locked).map(node => node.id);
+  const painted = conceptState.current.edges.filter(edge => edge.route_colors).map(edge => [edge.id, edge.route_colors.join(',')]);
   conceptState.saving = true; $('#conceptMapResolveConflict').disabled = true; $('#conceptMapSaveState').textContent = '正在保存…';
   conceptMapSavePromise = (async () => {
     let succeeded = false;
@@ -1204,6 +1372,13 @@ async function saveConceptMap() {
         conceptState.current.revision = saved.revision;
         conceptState.current.updated = saved.updated;
         conceptState.current.version = saved.version;
+        if (painted.length) {
+          const colors = new Map(saved.edges.map(edge => [edge.id, edge.route_colors?.join(',')]));
+          if (painted.some(([id, value]) => colors.get(id) !== value)) {
+            persistConceptMapDraft();
+            throw new Error('服务未保存链路颜色，请重启工作台服务后重试。');
+          }
+        }
         if (lockedIds.length) {
           const savedLocks = new Set(saved.nodes.filter(node => node.position_locked === true).map(node => node.id));
           if (lockedIds.some(id => !savedLocks.has(id))) {
@@ -1297,10 +1472,15 @@ function exportConceptMapPng() {
   const drawArrow = (point, angle, color) => { context.beginPath(); context.moveTo(point.x, point.y); context.lineTo(point.x - 8 * Math.cos(angle - .45), point.y - 8 * Math.sin(angle - .45)); context.lineTo(point.x - 8 * Math.cos(angle + .45), point.y - 8 * Math.sin(angle + .45)); context.closePath(); context.fillStyle = color; context.fill(); };
   conceptState.current.edges.forEach(edge => {
     const data = conceptMapPath(edge); if (!data) return;
-    context.strokeStyle = edge.color; context.lineWidth = 1.35; context.setLineDash(edge.dashed ? [6, 5] : []); context.stroke(new Path2D(data.d)); context.setLineDash([]);
     const arrows = conceptEdgeArrowEnds(edge), angle = Math.atan2(data.end.y - data.start.y, data.end.x - data.start.x);
-    if (arrows.from) drawArrow(data.start, angle + Math.PI, edge.color);
-    if (arrows.to) drawArrow(data.end, angle, edge.color);
+    for (const lane of conceptEdgeLanes(edge, data)) {
+      context.save(); context.translate(lane.x, lane.y);
+      context.strokeStyle = lane.color; context.lineWidth = 1.35; context.setLineDash(edge.dashed ? [6, 5] : []);
+      context.stroke(new Path2D(data.d)); context.setLineDash([]);
+      if (arrows.from) drawArrow(data.start, angle + Math.PI, lane.color);
+      if (arrows.to) drawArrow(data.end, angle, lane.color);
+      context.restore();
+    }
     if (edge.label) {
       context.font = '400 11px Microsoft YaHei'; context.fillStyle = '#44505e'; context.strokeStyle = '#eef0f2'; context.lineWidth = 4;
       edge.label.split('\n').forEach((line, index) => { context.strokeText(line, data.mid.x, data.mid.y - 7 + index * 14); context.fillText(line, data.mid.x, data.mid.y - 7 + index * 14); });
@@ -1323,7 +1503,7 @@ function closeConceptMapMenus() {
 function showConceptMapMenu(button) {
   closeConceptMapMenus();
   const rect = button.getBoundingClientRect(), menu = document.createElement('div'); menu.className = 'concept-map-menu'; menu.style.top = `${rect.bottom + 5}px`; menu.style.right = `${innerWidth - rect.right}px`;
-  menu.innerHTML = '<button type="button" data-concept-history>查看历史</button><button type="button" data-export-concept-json>导出原始 JSON</button><button type="button" class="danger" data-delete-concept-map>删除这张概念图</button>'; document.body.appendChild(menu);
+  menu.innerHTML = '<button type="button" data-start-route>链路上色</button><button type="button" data-concept-history>查看历史</button><button type="button" data-export-concept-json>导出原始 JSON</button><button type="button" class="danger" data-delete-concept-map>删除这张概念图</button>'; document.body.appendChild(menu);
 }
 
 function showConceptMapCardMenu(button, mapId) {
@@ -1355,6 +1535,17 @@ function showConceptMapCategorySubmenu(trigger, mapId) {
 }
 
 const conceptMapCanvasShell = document.querySelector('#conceptMapCanvasShell');
+conceptMapCanvasShell.addEventListener('pointerdown', event => {
+  if (!route) return;
+  if (event.target.closest('#conceptRoutePanel')) { event.stopPropagation(); return; }
+  const node = event.target.closest('[data-concept-node]');
+  if (!node || event.button !== 0) return;
+  event.preventDefault(); event.stopPropagation();
+  addRouteWaypoint(node.dataset.conceptNode);
+}, true);
+conceptMapCanvasShell.addEventListener('dblclick', event => {
+  if (route) { event.preventDefault(); event.stopImmediatePropagation(); }
+}, true);
 
 function beginConceptMapMarquee(event) {
   event.preventDefault();
@@ -1424,6 +1615,21 @@ conceptMapCanvasShell.addEventListener('wheel', event => { if (!conceptState.cur
 document.addEventListener('pointerdown', event => {
   if (event.target.closest?.('[data-concept-readonly]')) return;
   const edgeGroup = event.target.closest('[data-concept-edge]');
+  if (route && edgeGroup) {
+    event.stopPropagation();
+    const edge = conceptEdge(edgeGroup.dataset.conceptEdge);
+    const legs = route.actions.filter(action => action.node);
+    if (!legs.length) addRouteWaypoint(edge.from);
+    const start = route.actions.filter(action => action.node).at(-1).node;
+    const source = start === edge.to ? edge.to : edge.from;
+    if (source !== start) addRouteWaypoint(source);
+    if (route.actions.filter(action => action.node).at(-1).node !== source) return;
+    const step = route.outgoing.get(source)?.find(item => item.edge === edge.id);
+    if (step && !route.actions.some(action => action.node === step.to || action.steps.some(item => item.to === step.to))) {
+      route.actions.push({node:step.to, steps:[step]}); finishRouteLeg(step.to);
+    }
+    return;
+  }
   if (edgeGroup && conceptState.current) { event.stopPropagation(); conceptMapMultiSelection.clear(); conceptState.selection = {type:'edge', id:edgeGroup.dataset.conceptEdge}; updateConceptMapSelectionUi(); showConceptEdgeToolbar(edgeGroup.dataset.conceptEdge, event.clientX, event.clientY); }
   if (!event.target.closest('.concept-map-menu,#conceptMapMore,.concept-map-card-more')) closeConceptMapMenus();
 });
@@ -1437,6 +1643,17 @@ document.addEventListener('input', event => {
 
 document.addEventListener('click', async event => {
   if (event.target.closest?.('[data-concept-readonly]')) return;
+  if (event.target.closest('#conceptRouteStart,[data-start-route]')) { closeConceptMapMenus(); beginRoute(); return; }
+  if (route && event.target.closest('#conceptRoutePanel')) {
+    const group = event.target.closest('[data-route-group]');
+    if (group) { route.actions.push({steps:route.groups[Number(group.dataset.routeGroup)].flat()}); refreshRoute(); return; }
+    const action = event.target.closest('[data-route-action]')?.dataset.routeAction;
+    if (action === 'cancel') endRoute();
+    if (action === 'back') { route.destination = null; route.actions.pop(); refreshRoute(); }
+    if (action === 'apply' || action === 'remove') changeRouteColor(action === 'remove');
+    return;
+  }
+  if (route && event.target.closest('.concept-map-tools, #conceptMapResolveConflict')) endRoute();
   const edgeArrow = event.target.closest('[data-concept-edge-arrow]');
   if (edgeArrow) { setConceptEdgeArrowType(edgeArrow.dataset.edgeId, edgeArrow.dataset.conceptEdgeArrow); return; }
   if (event.target.closest('#newConceptMapCategory')) { await createConceptMapCategory(); return; }
@@ -1485,6 +1702,10 @@ document.addEventListener('click', async event => {
 document.addEventListener('keydown', event => {
   if (event.target.closest?.('[data-concept-readonly]')) return;
   if (!conceptState.current || $('#conceptMapWorkspace').hidden || ($('#conceptMapPage') && !$('#conceptMapPage').classList.contains('active'))) return;
+  if (route) {
+    if (event.key === 'Escape') { event.preventDefault(); endRoute(); }
+    return;
+  }
   const editable = event.target.matches('input,textarea,select,[contenteditable="true"]'), modifier = event.ctrlKey || event.metaKey, key = event.key.toLowerCase();
   if (!editable && modifier && key === 'z') { event.preventDefault(); event.shiftKey ? redoConceptMap() : undoConceptMap(); return; }
   if (!editable && modifier && key === 'y') { event.preventDefault(); redoConceptMap(); return; }
@@ -1513,6 +1734,7 @@ window.addEventListener('blur', () => { conceptMapSpacePressed = false; conceptM
 document.addEventListener('paste', event => {
   if (event.target.closest?.('[data-concept-readonly]')) return;
   if (!conceptState.current || $('#conceptMapWorkspace').hidden || event.target.matches('input,textarea,[contenteditable="true"]')) return;
+  if (route) return;
   const text = event.clipboardData?.getData('text/plain').trim(); if (!text) return; event.preventDefault();
   const shell = $('#conceptMapCanvasShell'), rect = shell.getBoundingClientRect(), point = conceptMapPoint(rect.left + rect.width / 2, rect.top + rect.height / 2); addConceptNodeAt(point.x, point.y, text.slice(0, 500));
 });
@@ -1525,6 +1747,7 @@ window.addEventListener('pagehide', persistConceptMapDraft);
 
   async function leaveConceptMap() {
     if (!await flushConceptMapSave()) return false;
+    endRoute();
     conceptMapOpenRequest += 1;
     libraryGeneration++;
     return true;

@@ -119,7 +119,7 @@ def check_stable_ids(base, candidate):
             _invalid('旧图包含重复或无效身份，请先在本机检查并保存', 'legacy_identity_invalid')
         # Only complete structures can prove a pure renumbering. Missing legacy
         # fields and duplicate equal structures provide no such proof.
-        field_sets = (NODE_FIELDS, NODE_FIELDS | {'position_locked'}) if collection == 'nodes' else (EDGE_FIELDS,)
+        field_sets = (NODE_FIELDS, NODE_FIELDS | {'position_locked'}) if collection == 'nodes' else (EDGE_FIELDS, EDGE_FIELDS | {'route_colors'})
         old_complete = [item for item in old if set(item) in field_sets]
         new_complete = [item for item in new if set(item) in field_sets]
         old_keys = Counter(_without_id(item) for item in old_complete)
@@ -192,7 +192,7 @@ def _validate_graph(graph, *, base, create, byte_limit):
             _color(node[key])
     seen = set()
     for edge in graph['edges']:
-        _object(edge, EDGE_FIELDS, '关系')
+        _object(edge, EDGE_FIELDS | {'route_colors'} if isinstance(edge, dict) and 'route_colors' in edge else EDGE_FIELDS, '关系')
         _identifier(edge['id'], '关系')
         if edge['id'] in seen:
             _invalid('关系ID重复')

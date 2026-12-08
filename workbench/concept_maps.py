@@ -153,8 +153,18 @@ class ConceptMapRepository:
                 arrowhead = "none"
             elif node_types.get(raw["from"]) == "linking_phrase" and node_types.get(raw["to"]) == "concept":
                 arrowhead = "to"
+            route_colors = raw.get("route_colors")
+            if "route_colors" in raw:
+                if not isinstance(route_colors, list) or not 1 <= len(route_colors) <= 6 or any(
+                    not isinstance(item, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", item) for item in route_colors
+                ):
+                    raise ValueError("链路颜色须为一至六种十六进制颜色")
+                route_colors = [item.lower() for item in route_colors]
+                if len(set(route_colors)) != len(route_colors):
+                    raise ValueError("链路颜色不能重复")
             edges.append({
                 "id": edge_id, "from": raw["from"], "to": raw["to"],
+                **({"route_colors": route_colors} if route_colors else {}),
                 "label": str(raw.get("label", "相关于")).strip()[:120],
                 "color": color.lower(), "dashed": bool(raw.get("dashed", False)), "arrowhead": arrowhead,
             })

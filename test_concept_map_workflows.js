@@ -257,6 +257,35 @@ async function main() {
       result = await link('phrase', 'target');
       assert.equal(result.nodes.length, 5, 'link after wheel zoom reuses the target');
       assert.equal(result.edges.length, 7, 'link after wheel zoom succeeds');
+      const phraseSelector = '[data-concept-node="phrase"]';
+      const phraseState = () => client.evaluate(`(() => {
+        const {x, y, position_locked} = Workbench.appState.editorState.currentConceptMap.nodes.find(node => node.id === 'phrase');
+        return [x, y, !!position_locked];
+      })()`);
+      const dragNode = async (selector, dx, dy) => {
+        const from = await center(selector), to = {x:from.x + dx, y:from.y + dy};
+        await mouse('mouseMoved', from); await mouse('mousePressed', from, 1);
+        await mouse('mouseMoved', to, 1); await mouse('mouseReleased', to);
+      };
+      await dragNode(phraseSelector, 0, 0);
+      const initial = await phraseState();
+      const locked = [initial[0], initial[1], true];
+      const toggle = await center(phraseSelector + ' .concept-lock-toggle');
+      await mouse('mousePressed', toggle, 1); await mouse('mouseReleased', toggle);
+      assert.deepEqual(await phraseState(), locked);
+      await key('z', 2);
+      assert.deepEqual(await phraseState(), initial);
+      await key('y', 2);
+      await dragNode(phraseSelector, 15, 10);
+      await dragNode('[data-concept-node="target"]', -12, 10);
+      await key('a', 2); await key('ArrowRight', 0);
+      assert.deepEqual(await phraseState(), locked, 'drag, recenter and group nudge respect the lock');
+      await client.evaluate("document.querySelector('#layoutConceptMap').click(); conceptMapFeature.flushSave()");
+      await client.evaluate('conceptMapFeature.open(Workbench.appState.editorState.currentConceptMap.id)');
+      assert.deepEqual(await phraseState(), locked, 'layout and save/reopen preserve the lock');
+      await dragNode(phraseSelector, 0, 0);
+      await client.evaluate("document.querySelector('[data-concept-node=phrase] .concept-lock-toggle').click()");
+      assert.deepEqual(await phraseState(), initial, 'unlock preserves position');
       await client.evaluate(`document.querySelector('#conceptMapCanvasShell').scrollTop = 0; conceptMapFeature.flushSave()`);
       if (process.env.WORKBENCH_CONCEPT_SCREENSHOTS && (zoom === .5)) {
         const screenshot = await client.call('Page.captureScreenshot', {format:'png'});

@@ -22,7 +22,10 @@ function conceptMapGeometry(from, to) {
 
 function conceptNodeMarkup(node, esc, {primary = false, multi = false, readOnly = false} = {}) {
   const ports = readOnly ? '' : ['top', 'right', 'bottom', 'left'].map((side, index) => `<button type="button" class="concept-port ${side}" data-concept-port="${side}" aria-label="向${['上', '右', '下', '左'][index]}扩展">${['↑', '→', '↓', '←'][index]}</button>`).join('');
-  return `<article class="concept-node ${node.type === 'linking_phrase' ? 'linking-phrase' : 'concept'} ${esc(node.shape)} ${primary ? 'selected' : ''} ${multi ? 'multi-selected' : ''}" data-concept-${readOnly ? 'readonly-node' : 'node'}="${esc(node.id)}" data-concept-node-type="${esc(node.type || 'concept')}" style="left:${node.x}px;top:${node.y}px;width:${node.width}px;height:${node.height}px;background:${esc(conceptColor(node.color, '#f4f8fa'))};--concept-preview-background:${esc(conceptColor(node.color, '#f4f8fa'))};--concept-border:${esc(conceptColor(node.border_color, '#9eb4c7'))}"><strong style="color:${esc(conceptColor(node.text_color, '#213044'))};font-size:${node.font_size || 13}px;font-weight:${node.font_weight || 400}">${esc(node.text)}</strong>${ports}</article>`;
+  const phrase = node.type === 'linking_phrase';
+  const lockMark = phrase && node.position_locked ? '<span class="concept-lock-mark" role="img" aria-label="位置已固定">🔒</span>' : '';
+  const lockButton = phrase && !readOnly ? `<button type="button" class="concept-lock-toggle" aria-pressed="${!!node.position_locked}">${node.position_locked ? '解除固定' : '固定位置'}</button>` : '';
+  return `<article class="concept-node ${node.type === 'linking_phrase' ? 'linking-phrase' : 'concept'} ${esc(node.shape)} ${primary ? 'selected' : ''} ${multi ? 'multi-selected' : ''}" data-concept-${readOnly ? 'readonly-node' : 'node'}="${esc(node.id)}" data-concept-node-type="${esc(node.type || 'concept')}" style="left:${node.x}px;top:${node.y}px;width:${node.width}px;height:${node.height}px;background:${esc(conceptColor(node.color, '#f4f8fa'))};--concept-preview-background:${esc(conceptColor(node.color, '#f4f8fa'))};--concept-border:${esc(conceptColor(node.border_color, '#9eb4c7'))}"><strong style="color:${esc(conceptColor(node.text_color, '#213044'))};font-size:${node.font_size || 13}px;font-weight:${node.font_weight || 400}">${esc(node.text)}</strong>${ports}${lockMark}${lockButton}</article>`;
 }
 
 function conceptEdgeMarkup(edge, nodes, esc, {selected = false, prefix = 'concept-arrow', readOnly = false} = {}) {
@@ -591,7 +594,7 @@ function conceptMapPathBetween(from, to) { return conceptMapGeometry(from, to); 
 function conceptMapPath(edge) { return conceptMapPathBetween(conceptNode(edge.from), conceptNode(edge.to)); }
 
 function recenterLinkingPhrase(phrase) {
-  if (!phrase || phrase.type !== 'linking_phrase') return false;
+  if (!phrase || phrase.type !== 'linking_phrase' || phrase.position_locked) return false;
   const adjacentIds = new Set();
   conceptState.current.edges.forEach(edge => {
     if (edge.from === phrase.id && conceptNode(edge.to)?.type === 'concept') adjacentIds.add(edge.to);
@@ -760,6 +763,19 @@ function addConceptNodeAt(x, y, text = '???', edit = true, persist = true) {
 }
 
 function bindConceptNode(element) {
+  const toggle = $('.concept-lock-toggle', element);
+  if (toggle) {
+    toggle.addEventListener('pointerdown', event => { event.stopPropagation(); event.preventDefault(); });
+    toggle.addEventListener('dblclick', event => event.stopPropagation());
+    toggle.addEventListener('click', event => {
+      event.stopPropagation();
+      document.activeElement?.closest('[data-concept-node] strong[contenteditable="true"]')?.blur();
+      const node = conceptNode(element.dataset.conceptNode);
+      node.position_locked = !node.position_locked;
+      renderConceptMap(); scheduleConceptMapSave();
+      $(`[data-concept-node="${node.id}"] .concept-lock-toggle`).focus({preventScroll:true});
+    });
+  }
   element.addEventListener('pointerdown', event => {
     if (conceptMapSpacePressed || event.button !== 0 || event.target.closest('.concept-port') || event.target.isContentEditable) return;
     event.stopPropagation();
@@ -767,7 +783,9 @@ function bindConceptNode(element) {
     const moveIds = conceptMapMultiSelection.has(node.id) && conceptMapMultiSelection.size > 1 ? new Set(conceptMapMultiSelection) : new Set([node.id]);
     if (moveIds.size === 1) conceptMapMultiSelection.clear();
     conceptState.selection = {type:'node', id:node.id}; updateConceptMapSelectionUi();
-    const movedNodes = [...moveIds].map(conceptNode).filter(Boolean), positions = new Map(movedNodes.map(item => [item.id, {x:item.x, y:item.y}]));
+    const movedNodes = [...moveIds].map(conceptNode).filter(item => item && !item.position_locked);
+    if (!movedNodes.length) return;
+    const positions = new Map(movedNodes.map(item => [item.id, {x:item.x, y:item.y}]));
     const limits = {
       minX:Math.min(...movedNodes.map(item => item.x)), minY:Math.min(...movedNodes.map(item => item.y)),
       maxX:Math.max(...movedNodes.map(item => item.x + item.width)), maxY:Math.max(...movedNodes.map(item => item.y + item.height))
@@ -1042,7 +1060,8 @@ function pasteConceptMapSelection() {
 function nudgeConceptMapSelection(dx, dy) {
   const ids = selectedConceptNodeIds();
   if (!ids.length) return false;
-  const selected = new Set(ids), nodes = ids.map(conceptNode).filter(Boolean);
+  const selected = new Set(ids), nodes = ids.map(conceptNode).filter(node => node && !node.position_locked);
+  if (!nodes.length) return true;
   const minX = Math.min(...nodes.map(node => node.x)), minY = Math.min(...nodes.map(node => node.y));
   const maxX = Math.max(...nodes.map(node => node.x + node.width)), maxY = Math.max(...nodes.map(node => node.y + node.height));
   const moveX = Math.max(-minX, Math.min(CONCEPT_MAP_WIDTH - maxX, dx)), moveY = Math.max(-minY, Math.min(CONCEPT_MAP_HEIGHT - maxY, dy));
@@ -1246,7 +1265,7 @@ function layoutConceptMap() {
   for (let i = 0; i < queue.length; i += 1) conceptState.current.edges.filter(edge => edge.from === queue[i]).forEach(edge => { if (!depth.has(edge.to)) { depth.set(edge.to, (depth.get(queue[i]) || 0) + 1); queue.push(edge.to); } });
   conceptState.current.nodes.forEach(node => { if (!depth.has(node.id)) depth.set(node.id, Math.max(0, ...depth.values()) + 1); });
   const columns = new Map(); conceptState.current.nodes.forEach(node => { const level = depth.get(node.id); if (!columns.has(level)) columns.set(level, []); columns.get(level).push(node); });
-  [...columns.entries()].sort(([a], [b]) => a - b).forEach(([level, nodes]) => nodes.forEach((node, index) => { node.x = 180 + level * 205; node.y = 150 + index * 90; }));
+  [...columns.entries()].sort(([a], [b]) => a - b).forEach(([level, nodes]) => nodes.forEach((node, index) => { if (node.position_locked) return; node.x = 180 + level * 205; node.y = 150 + index * 90; }));
   recenterAllLinkingPhrases();
   renderConceptMap(); fitConceptMap(); scheduleConceptMapSave();
 }
@@ -1475,7 +1494,7 @@ document.addEventListener('keydown', event => {
     return;
   }
   if (!editable && event.key === 'Escape') { conceptMapMultiSelection.clear(); conceptState.selection = null; conceptState.connectSource = ''; updateConceptMapSelectionUi(); return; }
-  if (event.code === 'Space' && !editable) { conceptMapSpacePressed = true; conceptMapCanvasShell.classList.add('space-pan'); event.preventDefault(); }
+  if (event.code === 'Space' && !editable && !event.target.closest('.concept-lock-toggle')) { conceptMapSpacePressed = true; conceptMapCanvasShell.classList.add('space-pan'); event.preventDefault(); }
   if ((event.key === 'Delete' || event.key === 'Backspace') && conceptState.selection && !editable) deleteSelectedConceptElement();
   if (modifier && event.key === 'Enter' && !editable) { event.preventDefault(); const shell = $('#conceptMapCanvasShell'), rect = shell.getBoundingClientRect(), point = conceptMapPoint(rect.left + rect.width / 2, rect.top + rect.height / 2); addConceptNodeAt(point.x, point.y); }
 });

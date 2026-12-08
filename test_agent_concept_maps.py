@@ -1108,6 +1108,21 @@ class StrictConceptMapTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(AgentError):
                 validate_graph(value)
 
+    def test_position_lock_is_optional_and_only_boolean_on_phrases(self):
+        value = graph()
+        node = value['nodes'][0]
+        self.assertNotIn('position_locked', validate_graph(value)[0]['nodes'][0])
+        node['position_locked'] = True
+        with self.assertRaises(AgentError):
+            validate_graph(value)
+        node['type'] = 'linking_phrase'
+        for locked in (True, False):
+            node['position_locked'] = locked
+            self.assertIs(validate_graph(value)[0]['nodes'][0]['position_locked'], locked)
+        node['position_locked'] = 'false'
+        with self.assertRaises(AgentError):
+            validate_graph(value)
+
     def test_existing_numeric_bounds_and_large_count_boundary_remain(self):
         value = ConceptMapRepository.normalize({'title': '边界图',
             'nodes': [{'id': f'n-{i}', 'text': f'节点{i}'} for i in range(500)],

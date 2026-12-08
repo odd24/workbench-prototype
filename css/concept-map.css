@@ -88,3 +88,8 @@
 .concept-preview-shell .concept-node strong{white-space:pre-wrap;pointer-events:none}
 .concept-preview-edge-label{font-size:12px;fill:var(--text);paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round;pointer-events:none}
 .concept-map-labels .concept-link-word{white-space:pre-wrap;max-width:420px}
+.concept-lock-mark{position:absolute;left:100%;top:-8px;font-size:11px;line-height:1;pointer-events:none}
+.concept-lock-toggle{display:none;position:absolute;left:50%;top:calc(100% + 34px);transform:translateX(-50%);white-space:nowrap;padding:4px 8px;border:1px solid var(--line);border-radius:5px;background:var(--surface);color:var(--text);font-size:12px;cursor:pointer}
+.concept-node.selected>.concept-lock-toggle{display:block}
+.concept-node:has(>.concept-lock-toggle).selected{z-index:2}
+.concept-lock-toggle:hover,.concept-lock-toggle:focus-visible{color:var(--accent);border-color:var(--accent)}

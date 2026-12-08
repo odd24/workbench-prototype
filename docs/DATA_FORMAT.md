@@ -224,6 +224,8 @@ GET /api/document-uploads返回全部可发现操作和脱敏错误/操作ID；P
 
 ## 概念图磁盘版本与历史（AG-134）
 
+版本 2 的连接词节点可保存布尔字段 `position_locked`，缺省等同于 false。true 保持画布坐标，仍可编辑文字和关系。
+
 `concept-maps/CMAP-<数字>.json`继续version=2，ID/节点/边/类型/箭头/视口及归一化上限不变。缺version或version=1的旧图继续宽容读取/归一化；未知未来版本可读取原数据但禁止更新和历史恢复，不能降级写回。未知当前元数据保留。GET单图与列表、create/update/restore返回的revision为同一次read_bytes所得原始磁盘字节SHA-256，不根据mtime或重序列化计算；revision/expected_revision是传输字段，不写入JSON或导出副本。
 
 HTTP `PATCH /api/concept-maps/<ID>`及`POST /api/concept-maps/<ID>/history/<version>/restore`必须携带非空expected_revision；缺失返回409及刷新/重读提示，非法签名400，字节变化409、资源缺失404。此处有意阻断旧缓存页面不带版本的覆盖请求；刷新加载新资源后重新读取，再处理原画布或浏览器草稿。Python旧update调用未提供字段时兼容：仅在同一Repository共享写锁内基于当前字节准备和应用，不能宣称保护无版本调用方的外部编辑CAS。显式null不是兼容省略。

@@ -69,6 +69,12 @@ def _object(value, fields, label):
         _invalid(f'{label}必须包含全部已声明字段，不接受未知字段')
 
 
+def _node_fields(node):
+    if isinstance(node, dict) and 'position_locked' in node:
+        return NODE_FIELDS | {'position_locked'}
+    return NODE_FIELDS
+
+
 def _text(value, maximum, label, *, nonempty=False, trimmed=False):
     if not isinstance(value, str) or len(value) > maximum or any((ord(c) < 32 and c not in '\r\n\t') or 0xd800 <= ord(c) <= 0xdfff for c in value):
         _invalid(f'{label}文本或长度无效')
@@ -93,6 +99,8 @@ def _color(value):
 
 def _without_id(value, node_mapping=None):
     value = {key: item for key, item in value.items() if key != 'id'}
+    if value.get('position_locked') is False:
+        del value['position_locked']
     if node_mapping:
         value = {**value, 'from': node_mapping.get(value['from'], value['from']), 'to': node_mapping.get(value['to'], value['to'])}
     return json_bytes(value)
@@ -111,9 +119,9 @@ def check_stable_ids(base, candidate):
             _invalid('旧图包含重复或无效身份，请先在本机检查并保存', 'legacy_identity_invalid')
         # Only complete structures can prove a pure renumbering. Missing legacy
         # fields and duplicate equal structures provide no such proof.
-        fields = NODE_FIELDS if collection == 'nodes' else EDGE_FIELDS
-        old_complete = [item for item in old if set(item) == fields]
-        new_complete = [item for item in new if set(item) == fields]
+        field_sets = (NODE_FIELDS, NODE_FIELDS | {'position_locked'}) if collection == 'nodes' else (EDGE_FIELDS,)
+        old_complete = [item for item in old if set(item) in field_sets]
+        new_complete = [item for item in new if set(item) in field_sets]
         old_keys = Counter(_without_id(item) for item in old_complete)
         new_keys = Counter(_without_id(item, mapping if collection == 'edges' else None) for item in new_complete)
         removed = {_without_id(item): item for item in old_complete if item['id'] not in new_ids}
@@ -162,7 +170,7 @@ def _validate_graph(graph, *, base, create, byte_limit):
         _invalid('关系数量无效')
     types = {}
     for node in graph['nodes']:
-        _object(node, NODE_FIELDS, '节点')
+        _object(node, _node_fields(node), '节点')
         _identifier(node['id'], '节点')
         if node['id'] in types:
             _invalid('节点ID重复')

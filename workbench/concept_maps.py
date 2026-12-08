@@ -99,6 +99,8 @@ class ConceptMapRepository:
             node_type = str(raw.get("type", "concept"))
             if node_type not in {"concept", "linking_phrase"}:
                 node_type = "concept"
+            if "position_locked" in raw and (node_type != "linking_phrase" or type(raw["position_locked"]) is not bool):
+                raise ValueError("固定位置仅接受连接词的布尔值")
             node_types[node_id] = node_type
             shape = str(raw.get("shape", "rounded"))
             if shape not in {"rounded", "rectangle", "pill", "ellipse"}:
@@ -121,6 +123,7 @@ class ConceptMapRepository:
             nodes.append({
                 "id": node_id, "text": str(raw.get("text", "新概念")).strip()[:500] or "新概念",
                 "type": node_type,
+                **({"position_locked": raw["position_locked"]} if "position_locked" in raw else {}),
                 "note": str(raw.get("note", ""))[:5000],
                 "x": cls.concept_map_number(raw.get("x")), "y": cls.concept_map_number(raw.get("y")),
                 "width": min(420, max(min_width, cls.concept_map_number(raw.get("width"), 120))),

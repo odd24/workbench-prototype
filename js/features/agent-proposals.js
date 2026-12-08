@@ -159,7 +159,7 @@
     function graphDetailHtml() {
       const preview = detail.preview;
       if (!preview || detail.content_cleaned) return '<p>完整图内容已清理或尚未加载，不能批准。</p>';
-      const labels = {id:'稳定ID', version:'图格式版本', title:'图标题', project_id:'所属项目', category:'分类', focus_question:'焦点问题', theme:'主题', viewport:'保存的视口', created:'创建时间', updated:'修改时间', type:'类型', text:'完整文字', note:'完整说明', x:'横坐标', y:'纵坐标', width:'宽度', height:'高度', color:'背景或关系颜色', border_color:'边框颜色', text_color:'文字颜色', font_size:'字体大小', font_weight:'字体粗细', shape:'形状', from:'起点ID', to:'终点ID', label:'完整关系文字', dashed:'虚线', arrowhead:'箭头方向'};
+      const labels = {id:'稳定ID', version:'图格式版本', title:'图标题', project_id:'所属项目', category:'分类', focus_question:'焦点问题', theme:'主题', viewport:'保存的视口', created:'创建时间', updated:'修改时间', type:'类型', text:'完整文字', note:'完整说明', x:'横坐标', y:'纵坐标', width:'宽度', height:'高度', color:'背景或关系颜色', border_color:'边框颜色', text_color:'文字颜色', font_size:'字体大小', position_locked:'固定位置', font_weight:'字体粗细', shape:'形状', from:'起点ID', to:'终点ID', label:'完整关系文字', dashed:'虚线', arrowhead:'箭头方向'};
       const value = item => esc(typeof item === 'string' ? item : JSON.stringify(item, null, 2));
       const fields = object => `<dl class="agent-proposal-fields">${Object.entries(object).map(([key, item]) => `<dt>${esc(labels[key] || key)}</dt><dd><pre>${value(item)}</pre></dd>`).join('')}</dl>`;
       const graph = preview.prepared_graph;

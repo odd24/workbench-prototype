@@ -70,6 +70,7 @@ GRAPH_NODE = obj({'id':{'type':'string', 'pattern':'^[A-Za-z0-9_-]{1,80}$'}, 'ty
                   'color':COLOR, 'border_color':COLOR, 'text_color':COLOR, 'font_size':{'type':'integer', 'minimum':10, 'maximum':32},
                   'font_weight':{'type':'integer', 'enum':[400, 600, 700]}, 'shape':{'type':'string', 'enum':['rounded', 'rectangle', 'pill', 'ellipse']}})
 GRAPH_NODE['required'] = list(GRAPH_NODE['properties'])
+GRAPH_NODE['properties']['position_locked'] = {'type':'boolean', 'description':'仅连接词可选；缺省表示未固定'}
 GRAPH_EDGE = obj({'id':{'type':'string', 'pattern':'^[A-Za-z0-9_-]{1,80}$'}, 'from':TEXT, 'to':TEXT,
                   'label':{'type':'string', 'maxLength':120}, 'color':COLOR, 'dashed':{'type':'boolean'}, 'arrowhead':{'type':'string', 'enum':['none', 'from', 'to', 'both']}})
 GRAPH_EDGE['required'] = list(GRAPH_EDGE['properties'])

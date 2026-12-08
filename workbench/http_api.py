@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from .agent_security import AgentError
 from .concept_map_ids import ConceptMapIdentityError
+from .concept_maps import ConceptMapReplaceDenied
 from .write_coordinator import RevisionConflict, DataDirectoryLock
 from .external_editor import external_editor_payload, save_external_editor
 from .paths import (
@@ -28,7 +29,7 @@ from .paths import (
 
 
 APP_DIR = Path(__file__).resolve().parent.parent
-APP_VERSION = "2026.12.08.2"
+APP_VERSION = "2026.12.08.3"
 MAX_JSON_BODY_BYTES = 15_000_000
 
 
@@ -618,6 +619,10 @@ class WorkbenchHandler(SimpleHTTPRequestHandler):
             return self._json({"error": "接口不存在"}, HTTPStatus.NOT_FOUND)
         except FileNotFoundError:
             return self._json({"error": "记录不存在"}, HTTPStatus.NOT_FOUND)
+        except ConceptMapReplaceDenied as exc:
+            return self._json({"error": str(exc), "code": "concept_map_replace_denied",
+                               "os_code": exc.os_code, "attempted_revision": exc.attempted_revision},
+                              HTTPStatus.SERVICE_UNAVAILABLE)
         except AgentError as exc:
             return self._json({"error": str(exc), **exc.payload()}, exc.status)
         except ConceptMapIdentityError as exc:

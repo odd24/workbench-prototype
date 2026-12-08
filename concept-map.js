@@ -309,6 +309,9 @@ let conceptMapLinkGestureBlockedUntil = 0;
 let conceptMapRevision = 0;
 let conceptMapSavedRevision = 0;
 let conceptMapSavePromise = null;
+let conceptMapSavePaused = false;
+let deniedConceptSave = null;
+const conceptSaveRetryDelays = [500, 1000, 2000];
 let conceptMapConflict = false;
 let conceptMapRestoring = false;
 let conceptMapOpenRequest = 0;
@@ -632,6 +635,11 @@ async function openConceptMap(mapId, {centerInitial = false} = {}) {
   selectLibraryKind('concept');
   libraryGeneration++;
   conceptState.current = loaded;
+  deniedConceptSave = null;
+  conceptMapSavePaused = false;
+  showConceptSaveActions(false);
+  $('#conceptMapSaveState').textContent = '已保存';
+  $('#conceptMapSaveState').classList.remove('saving');
   conceptMapConflict = false;
   $('#conceptMapResolveConflict').hidden = true;
   conceptState.current.nodes = conceptState.current.nodes.map(node => {
@@ -1204,6 +1212,9 @@ function persistConceptMapDraft() {
 }
 
 function showConceptMapConflict() {
+  deniedConceptSave = null;
+  conceptMapSavePaused = false;
+  showConceptSaveActions(false);
   conceptMapConflict = true;
   if (conceptMapSavedRevision >= conceptMapRevision) conceptMapRevision += 1;
   clearTimeout(conceptState.saveTimer);
@@ -1282,27 +1293,69 @@ function scheduleConceptMapSave({recordHistory = true} = {}) {
   if (!conceptState.current) return;
   if (recordHistory) recordConceptMapHistory();
   conceptMapRevision += 1;
-  clearTimeout(conceptState.saveTimer); $('#conceptMapSaveState').textContent = '有未保存修改'; $('#conceptMapSaveState').classList.add('saving');
+  if (conceptMapSavePromise || conceptMapSavePaused || conceptMapConflict || conceptMapRestoring) {
+    persistConceptMapDraft();
+    return;
+  }
+  clearTimeout(conceptState.saveTimer);
+  $('#conceptMapSaveState').textContent = '有未保存修改'; $('#conceptMapSaveState').classList.add('saving');
   persistConceptMapDraft();
-  if (!conceptMapConflict && !conceptMapRestoring) conceptState.saveTimer = setTimeout(saveConceptMap, 650);
+  conceptState.saveTimer = setTimeout(saveConceptMap, 650);
+}
+
+function showConceptSaveActions(visible, detail = '') {
+  $('#conceptMapRetrySave').hidden = !visible;
+  $('#conceptMapExportUnsaved').hidden = !visible;
+  const details = $('#conceptMapSaveDetails');
+  details.hidden = !visible;
+  if (!visible) details.open = false;
+  $('span', details).textContent = detail;
+  $('#conceptMapSaveState').title = detail;
 }
 
 async function saveConceptMap() {
-  if (!conceptState.current || conceptMapConflict || conceptMapRestoring) return false;
+  if (!conceptState.current || conceptMapConflict || conceptMapRestoring || conceptMapSavePaused) return false;
   if (conceptMapSavePromise) return conceptMapSavePromise;
   clearTimeout(conceptState.saveTimer);
-  const mapId = conceptState.current.id, savingRevision = conceptMapRevision;
-  conceptState.current.title = $('#conceptMapTitle').value.trim() || conceptState.current.title;
-  conceptState.current.focus_question = $('#conceptMapFocus').value.trim();
-  const payload = JSON.stringify({...conceptMapPortable(), expected_revision:conceptState.current.revision});
-  const lockedIds = conceptState.current.nodes.filter(node => node.position_locked).map(node => node.id);
-  const painted = conceptState.current.edges.filter(edge => edge.route_colors).map(edge => [edge.id, edge.route_colors.join(',')]);
-  conceptState.saving = true; $('#conceptMapResolveConflict').disabled = true; $('#conceptMapSaveState').textContent = '正在保存…';
+  const mapId = conceptState.current.id, url = `/concept-maps/${encodeURIComponent(mapId)}`;
+  const status = $('#conceptMapSaveState');
+  conceptState.saving = true; $('#conceptMapResolveConflict').disabled = true;
+  showConceptSaveActions(false);
   conceptMapSavePromise = (async () => {
-    let succeeded = false;
+    let succeeded = false, retries = 0;
     try {
-      const saved = await api(`/concept-maps/${encodeURIComponent(mapId)}`, {method:'PATCH', body:payload});
-      if (conceptState.current?.id === mapId) {
+      while (conceptState.current?.id === mapId) {
+        conceptState.current.title = $('#conceptMapTitle').value.trim() || conceptState.current.title;
+        conceptState.current.focus_question = $('#conceptMapFocus').value.trim();
+        let savingRevision = conceptMapRevision;
+        let lockedIds = conceptState.current.nodes.filter(node => node.position_locked).map(node => node.id);
+        let painted = conceptState.current.edges.filter(edge => edge.route_colors).map(edge => [edge.id, edge.route_colors.join(',')]);
+        const payload = JSON.stringify({...conceptMapPortable(), expected_revision:conceptState.current.revision});
+        let saved;
+        status.textContent = '正在保存…';
+        try {
+          saved = await api(url, {method:'PATCH', body:payload});
+        } catch (error) {
+          if (error.status === 503 && error.payload?.code === 'concept_map_replace_denied') {
+            deniedConceptSave = {attempted:error.payload.attempted_revision, savingRevision, lockedIds, painted};
+            const detail = `${new Date().toLocaleTimeString()} · ${error.message} · 已重试 ${retries} 次`;
+            if (retries === conceptSaveRetryDelays.length) {
+              conceptMapSavePaused = true;
+              showConceptSaveActions(true, detail);
+              throw error;
+            }
+            status.title = detail;
+            status.textContent = `文件暂时无法替换，正在重试（${retries + 1}/${conceptSaveRetryDelays.length}）…`;
+            await new Promise(resolve => setTimeout(resolve, conceptSaveRetryDelays[retries++]));
+            continue;
+          }
+          if (error.status !== 409 || !deniedConceptSave) throw error;
+          saved = await api(url);
+          if (saved.revision !== deniedConceptSave.attempted) throw error;
+          ({savingRevision, lockedIds, painted} = deniedConceptSave);
+        }
+        if (conceptState.current?.id !== mapId) return false;
+        deniedConceptSave = null;
         conceptState.current.revision = saved.revision;
         conceptState.current.updated = saved.updated;
         conceptState.current.version = saved.version;
@@ -1322,10 +1375,20 @@ async function saveConceptMap() {
         }
         conceptMapSavedRevision = Math.max(conceptMapSavedRevision, savingRevision);
         succeeded = true;
+        showConceptSaveActions(false);
+        return true;
       }
-      return true;
+      return false;
     } catch (error) {
-      if (conceptState.current?.id === mapId) { if (error.status === 409) showConceptMapConflict(); else $('#conceptMapSaveState').textContent = '保存失败，请重试或导出 JSON'; notify('概念图保存失败', error.message, true); }
+      if (conceptState.current?.id === mapId) {
+        if (error.status === 409) showConceptMapConflict();
+        else {
+          status.textContent = '尚未保存';
+          if (!conceptMapSavePaused) showConceptSaveActions(true, error.message);
+          persistConceptMapDraft();
+        }
+        notify('概念图保存失败', error.message, true);
+      }
       return false;
     } finally {
       conceptState.saving = false; $('#conceptMapResolveConflict').disabled = false;
@@ -1629,6 +1692,8 @@ document.addEventListener('click', async event => {
   }
   const open = event.target.closest('[data-open-concept-map]'); if (open) { closeConceptMapMenus(); await openConceptMap(open.dataset.openConceptMap); return; }
   if (event.target.closest('#closeConceptMap')) { if (await flushConceptMapSave()) await renderConceptMapLibrary(); return; }
+  if (event.target.closest('#conceptMapRetrySave')) { conceptMapSavePaused = false; await saveConceptMap(); return; }
+  if (event.target.closest('#conceptMapExportUnsaved')) { exportConceptMapJson(); return; }
   if (event.target.closest('#conceptMapResolveConflict')) { await resolveConceptMapConflict(); return; }
   if (event.target.closest('[data-concept-history]')) { closeConceptMapMenus(); await restoreConceptMapVersion(); return; }
   if (event.target.closest('#addConceptNode')) { const shell = $('#conceptMapCanvasShell'), rect = shell.getBoundingClientRect(), point = conceptMapPoint(rect.left + rect.width / 2, rect.top + rect.height / 2); addConceptNodeAt(point.x, point.y); return; }

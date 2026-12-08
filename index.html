@@ -24,7 +24,7 @@
   <link rel="stylesheet" href="css/management.css?v=20261110-4">
   <link rel="stylesheet" href="css/editor.css?v=20261107-3">
   <link rel="stylesheet" href="css/knowledge-base.css?v=20261109-7">
-  <link rel="stylesheet" href="css/concept-map.css?v=20261208-6">
+  <link rel="stylesheet" href="css/concept-map.css?v=20261208-7">
   <link rel="stylesheet" href="css/mind-map.css?v=20261205-7">
   <link rel="stylesheet" href="css/mind-map-outline.css?v=20261204-8">
   <link rel="stylesheet" href="css/responsive.css?v=20261205-7">
@@ -145,6 +145,9 @@
             <button type="button" class="icon-button" id="closeConceptMap" title="返回概念图库" aria-label="返回概念图库">←</button>
             <div class="concept-map-title-fields"><input id="conceptMapTitle" aria-label="概念图标题" placeholder="概念图标题"><input id="conceptMapFocus" aria-label="焦点问题" placeholder="输入这张图要回答的焦点问题…"></div>
             <span class="concept-map-save-state" id="conceptMapSaveState">已保存</span>
+            <button type="button" class="secondary-button" id="conceptMapRetrySave" hidden>立即重试</button>
+            <button type="button" class="secondary-button" id="conceptMapExportUnsaved" hidden>导出当前画布</button>
+            <details id="conceptMapSaveDetails" hidden><summary>错误详情</summary><span></span></details>
             <button type="button" class="secondary-button" id="conceptMapResolveConflict" hidden>处理版本冲突</button>
             <div class="concept-map-tools">
               <button type="button" class="secondary-button" id="addConceptNode">＋ 概念</button>
@@ -407,7 +410,7 @@
   <script src="js/features/mind-map-relations.js?v=20261204-8"></script>
   <script src="js/features/mind-map-group.js?v=20261205-4"></script>
   <script src="js/features/mind-map.js?v=20261205-7"></script>
-  <script src="concept-map.js?v=20261208-6"></script>
+  <script src="concept-map.js?v=20261208-7"></script>
   <script src="app.js?v=20261205-2"></script>
 </body>
 </html>

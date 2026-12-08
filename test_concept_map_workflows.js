@@ -407,11 +407,66 @@ async function main() {
     const mapPath = path.join(dataDirectory,'concept-maps',`${mapId}.json`);
     const disk = () => JSON.parse(fs.readFileSync(mapPath,'utf8'));
     const external = title => { const value=disk();value.title=title;fs.writeFileSync(mapPath,JSON.stringify(value,null,3)+'\n'); };
+    // Python's ordinary Windows read handle allows reads, but denies rename/delete.
+    const holdMap = async work => {
+      const reader = childProcess.spawn(python, ['-c',
+        "import sys; f=open(sys.argv[1],'rb'); print('ready',flush=True); sys.stdin.readline(); f.close()", mapPath],
+        {stdio:['pipe','pipe','inherit'],windowsHide:true});
+      const closed = new Promise(resolve => reader.once('close',resolve));
+      try {
+        await Promise.race([new Promise(resolve=>reader.stdout.once('data',resolve)),closed.then(()=>{throw Error('reader exited before locking');})]);
+        await work();
+      } finally { reader.stdin.end('\n'); await closed; }
+    };
+    const retrying = "document.querySelector('#conceptMapSaveState').textContent.includes('正在重试')";
+    if (process.platform === 'win32') {
+      await holdMap(async () => {
+        await editTitle('文件被占用');
+        await waitForPage(client, retrying);
+        await editTitle('等待期间的新输入');
+        await delay(1000);
+      });
+      await waitForPage(client, "document.querySelector('#conceptMapSaveState').textContent === '已自动保存'");
+      assert.equal(disk().title, '等待期间的新输入');
+      await holdMap(async () => {
+        await editTitle('持续占用');
+        await waitForPage(client, "!document.querySelector('#conceptMapRetrySave').hidden");
+        assert.equal(await client.evaluate('conceptMapFeature.flushSave()'), false);
+        assert.equal(disk().title,'等待期间的新输入');
+        assert.equal(await client.evaluate("document.querySelector('#conceptMapExportUnsaved').hidden"),false);
+      });
+      await client.evaluate("document.querySelector('#conceptMapRetrySave').click()");
+      await waitForPage(client, "document.querySelector('#conceptMapSaveState').textContent === '已自动保存'");
+      assert.equal(disk().title, '持续占用');
+    }
+    // A response can be uncertain even though the candidate is already on disk.
+    await client.evaluate(`window.__realSaveFetch = window.fetch; window.fetch = async (url, options) => {
+      const response = await window.__realSaveFetch(url, options);
+      if (String(url) === '/api/concept-maps/${mapId}' && options?.method === 'PATCH' && response.ok) {
+        window.fetch = window.__realSaveFetch;
+        const saved = await response.json();
+        return new Response(JSON.stringify({error:'测试回执',code:'concept_map_replace_denied',attempted_revision:saved.revision}),{status:503});
+      }
+      return response;
+    }; true`);
+    await editTitle('已发布但回执不确定');
+    await waitForPage(client,retrying);
+    await editTitle('核对原回执后继续保存');
+    await waitForPage(client,"document.querySelector('#conceptMapSaveState').textContent === '已自动保存'");
+    assert.equal(disk().title,'核对原回执后继续保存');
     await editTitle('自动保存验证');
     await waitForPage(client, `document.querySelector('#conceptMapSaveState').textContent === '已自动保存'`);
     assert.equal(disk().title,'自动保存验证');
     assert.equal(await client.evaluate("getComputedStyle(document.querySelector('#conceptMapResolveConflict')).display"),'none');
-    external('外部磁盘版'); await editTitle('本地未保存版');
+    if (process.platform === 'win32') {
+      await holdMap(async () => {
+        await editTitle('本地未保存版');
+        await waitForPage(client,retrying);
+        external('外部磁盘版');
+      });
+    } else {
+      external('外部磁盘版'); await editTitle('本地未保存版');
+    }
     await waitForPage(client, `!document.querySelector('#conceptMapResolveConflict').hidden`);
     assert.equal(disk().title,'外部磁盘版');
     assert.notEqual(await client.evaluate("getComputedStyle(document.querySelector('#conceptMapResolveConflict')).display"),'none');

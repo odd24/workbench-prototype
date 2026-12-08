@@ -24,6 +24,13 @@ CONCEPT_MAP_HEIGHT = 8_000.0
 TrashMover = Callable[[Path, str, str, str], dict]
 
 
+class ConceptMapReplaceDenied(PermissionError):
+    def __init__(self, error, prepared):
+        super().__init__(f"概念图文件暂时无法替换（WinError {error.winerror}）")
+        self.os_code = error.winerror
+        self.attempted_revision = content_revision(prepared.after)
+
+
 @dataclass
 class PreparedConceptMapWrite:
     path: Path
@@ -44,7 +51,13 @@ class PreparedConceptMapWrite:
         current = self.path.read_bytes() if self.path.exists() else None
         if current != self.before:
             raise RevisionConflict("概念图在保存历史期间变化，请重新读取")
-        atomic_write_bytes(self.path, self.after)
+        try:
+            atomic_write_bytes(self.path, self.after)
+        except PermissionError as exc:
+            if (self.before is None or getattr(exc, 'winerror', None) not in (5, 32, 33)
+                    or not exc.filename2 or Path(exc.filename2) != self.path):
+                raise
+            raise ConceptMapReplaceDenied(exc, self) from exc
         if checkpoint:
             checkpoint('target')
         if self.path.read_bytes() != self.after:
@@ -59,6 +72,7 @@ class ConceptMapRepository:
         self.config_dir = config_dir
         self.history_dir = concept_maps_dir.parent / "history"
         self._id_lock = id_lock
+        self._pending_history = {}
         self._move_to_trash = move_to_trash
         self.reserved_ids = lambda: set()
         self.before_category_change = lambda names: None
@@ -389,7 +403,18 @@ class ConceptMapRepository:
             return prepared.apply(self.history_dir)
 
     def update(self, map_id: str, payload: dict) -> dict:
-        return self.prepare_update(map_id, payload).apply(self.history_dir)
+        prepared = self.prepare_update(map_id, payload)
+        revision = content_revision(prepared.before)
+        pending = self._pending_history.get(map_id)
+        if pending and pending[0] == revision:
+            prepared.history_version = pending[1]
+        try:
+            saved = prepared.apply(self.history_dir)
+        except ConceptMapReplaceDenied:
+            self._pending_history[map_id] = (revision, prepared.history_version)
+            raise
+        self._pending_history.pop(map_id, None)
+        return saved
 
     def prepare_delete(self, map_id, revision):
         from .deletion_prepared import PreparedDelete

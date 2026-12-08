@@ -30,17 +30,18 @@ def atomic_write_bytes(destination: Path, content: bytes) -> Path:
     )
     temporary = Path(temporary_name)
     try:
-        with os.fdopen(descriptor, "wb") as stream:
+        try:
+            stream = os.fdopen(descriptor, "wb")
+        except BaseException:
+            os.close(descriptor)
+            raise
+        with stream:
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
         _replace_with_retry(temporary, destination)
         return destination
     except BaseException:
-        try:
-            os.close(descriptor)
-        except OSError:
-            pass
         temporary.unlink(missing_ok=True)
         raise
 

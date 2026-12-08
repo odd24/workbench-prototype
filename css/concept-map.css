@@ -77,7 +77,11 @@
 .concept-map-card-more:hover,.concept-map-card-more[aria-expanded="true"],.mind-map-card-management[open]>.concept-map-card-more{background:var(--accent-soft);color:var(--accent)}
 .concept-map-card-menu{width:210px}.concept-map-card-menu button{gap:9px}.concept-map-card-menu button>span{width:18px;color:var(--muted);text-align:center}.concept-map-menu-field{margin:4px 3px;padding:8px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}.concept-map-menu-field label{display:block;margin-bottom:6px;color:var(--muted);font-size:10px;font-weight:650}.concept-map-menu-field select{width:100%;height:32px;border:1px solid var(--line);border-radius:7px;background:var(--surface-2);padding:0 7px;color:var(--text);font-size:11px;outline:0}.concept-map-menu-field select:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
 
-#conceptMapResolveConflict[hidden]{display:none}
+#conceptMapResolveConflict[hidden],#conceptMapRetrySave[hidden],#conceptMapExportUnsaved[hidden]{display:none}
+#conceptMapSaveState.saving{display:inline}
+#conceptMapSaveDetails{position:relative;font-size:12px;color:var(--muted)}
+#conceptMapSaveDetails summary{cursor:pointer}
+#conceptMapSaveDetails span{position:absolute;right:0;top:100%;width:max-content;max-width:min(260px,80vw);padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text);overflow-wrap:anywhere;z-index:5}
 
 /* AG-135 readonly instances share geometry and markup with the main canvas. */
 .concept-preview-shell{height:420px;min-height:300px;position:relative;border:1px solid var(--line);border-radius:var(--control-radius);touch-action:none;isolation:isolate;overflow:hidden;cursor:grab}

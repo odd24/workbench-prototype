@@ -214,6 +214,28 @@ class ConceptMapHTTPVersionTests(unittest.TestCase):
     request = test_http.HTTPIntegrationTests.request
     request_json = test_http.HTTPIntegrationTests.request_json
 
+    def test_denied_replace_can_retry_with_latest_input_and_one_snapshot(self):
+        _, _, item = self.request_json('POST', '/api/concept-maps', {'title':'开始'})
+        endpoint = '/api/concept-maps/' + item['id']
+        payload = {'title':'第一次编辑', 'expected_revision':item['revision']}
+
+        def deny(path, content):
+            error = PermissionError('test replacement denied')
+            error.winerror = 5
+            error.filename2 = str(path)
+            raise error
+
+        with patch('workbench.concept_maps.atomic_write_bytes', side_effect=deny):
+            for _ in range(2):
+                status, _, error = self.request_json('PATCH', endpoint, payload)
+                self.assertEqual(status, 503)
+                self.assertEqual(error['code'], 'concept_map_replace_denied')
+                self.assertRegex(error['attempted_revision'], r'^[0-9a-f]{64}$')
+        self.assertEqual(self.request_json('GET', endpoint)[2]['revision'], item['revision'])
+        status, _, result = self.request_json('PATCH', endpoint, {**payload, 'title':'后续输入'})
+        self.assertEqual((status, result['title']), (200, '后续输入'))
+        self.assertEqual(len(self.request_json('GET', endpoint + '/history')[2]), 1)
+
     def test_cas_upgrade_history_restore_and_missing_resource(self):
         status,_,item=self.request_json('POST','/api/concept-maps',{'title':'HTTP图'})
         self.assertEqual(status,201)

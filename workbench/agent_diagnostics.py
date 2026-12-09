@@ -114,9 +114,14 @@ class AgentDiagnostics:
             value[key] = timestamp()
             value["source_verified"] = False
 
-    def observed(self, client_id):
+    def observed(self, client_id, workspace_id=None):
         with self.lock:
-            return dict(self.observations.get(client_id, {}))
+            value = dict(self.observations.get(client_id, {}))
+            latest = next((job for job in reversed(self.jobs.values())
+                           if job['client_id'] == client_id and job['workspace_id'] == workspace_id), None)
+            if latest is not None:
+                value['last_diagnostic'] = {'result': latest['result'], 'started_at': latest['started_at']}
+            return value
 
     def get(self, operation_id):
         with self.lock:
@@ -150,7 +155,7 @@ class AgentDiagnostics:
                 del self.jobs[oldest]
                 self.requests = {key: value for key, value in self.requests.items() if value[0] != oldest}
             operation_id = str(uuid.uuid4())
-            self.jobs[operation_id] = {"operation_id": operation_id, "client_id": client_id, "workspace_id": security.workspace_id, "state": "running", "started_at": timestamp(), "steps": []}
+            self.jobs[operation_id] = {"operation_id": operation_id, "client_id": client_id, "workspace_id": security.workspace_id, "state": "running", "result": "running", "started_at": timestamp(), "steps": []}
             self.requests[request_id] = (operation_id, client_id)
             threading.Thread(target=self._run, args=(operation_id, security), daemon=True).start()
             return self.get(operation_id)
@@ -214,4 +219,6 @@ class AgentDiagnostics:
                     step(name, "skipped", "前置检查未通过，本项未执行")
             with self.lock:
                 self.nonces.pop(nonce, None)
-                self.jobs[operation_id].update(state="completed", steps=steps, finished_at=timestamp())
+                states = {item['state'] for item in steps}
+                result = next((state for state in ('failed', 'warning') if state in states), 'passed')
+                self.jobs[operation_id].update(state="completed", result=result, steps=steps, finished_at=timestamp())

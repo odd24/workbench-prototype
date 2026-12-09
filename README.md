@@ -70,7 +70,7 @@ python server.py
 
 高级手工接入仍可选择 CMD 或 PowerShell；检测到 Codex 后使用绝对路径生成命令，避免终端 PATH 差异。Windows 默认 CMD；通用 MCP 可复制程序与参数。
 
-通用 AI Agent 接入支持通过 MCP 在 Codex 中整理问题和知识文档，新建、追加和修改均先生成完整预览，用户确认当前版本后再正式入库，并返回网页打开链接。启用、授权与登记步骤见 [接入说明](docs/AGENT_INTEGRATION.md)，Agent 操作规则见 [使用指引](docs/AGENT_USAGE.md)，验证证据见 [业务验收](docs/AI_AGENT_ACCEPTANCE.md) 和 [管理 UI 验收](docs/AGENT_SETTINGS_ACCEPTANCE.md)。Codex 配置仅在页面明确确认接入后写入。
+长期整理可在客户端授权中选择“整个工作台”和“日常整理”，覆盖现有及未来新增项目和知识库分类中的问题、待办、结构化信息和知识文档。已获授权的新建、追加和修改默认直接入库，并保留完整提案和回执。只读客户端和指定范围可单独设置。启用与登记见 [接入说明](docs/AGENT_INTEGRATION.md)，操作规则见 [使用指引](docs/AGENT_USAGE.md)，验证记录见 [管理 UI 验收](docs/AGENT_SETTINGS_ACCEPTANCE.md)。
 
 前期 AI 接入扩展见 [详细执行方案](docs/AI_AGENT_EXTENSION_PLAN.md)：AG-116～121、AG-126 已完成，覆盖待办/结构化信息、提案管理、网页独立批准和本机客户端兼容；远程 AG-122～125 已取消且未实现。当前状态以 [实施台账](docs/AI_AGENT_PROGRESS.md) 和 [扩展验收](docs/AI_AGENT_EXTENSION_ACCEPTANCE.md) 为准。
 

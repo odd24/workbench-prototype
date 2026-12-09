@@ -24,6 +24,10 @@
 
 /* max-width 920px */
 @media (max-width:920px) {
+.agent-client-layout.has-clients{grid-template-columns:minmax(0,1fr)}
+.agent-client-layout:not(.show-client-detail):not(.has-agent-task) .agent-client-main{display:none}
+.agent-client-layout.show-client-detail .agent-client-sidebar,.agent-client-layout.has-agent-task .agent-client-sidebar{display:none}
+.agent-back-to-clients{display:block;margin-bottom:12px}
 .document-category-file-tools{min-width:0}.document-category-file-tools label{width:115px}.category-file-sort{min-width:34px}.category-file-sort span{display:none}
 .document-category-actions{order:4;margin-left:auto}.document-category-file-tools{order:5}
 .category-entry>.category-entry-summary{flex-wrap:wrap}.category-entry .document-category-file-tools{width:auto;min-width:0;margin-left:auto;order:10}.category-entry .category-entry-actions{margin-left:0;order:20}.category-entry .document-category-drop-hint{order:15}

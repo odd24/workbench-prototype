@@ -337,3 +337,7 @@ v3 保留 v2 字段，并要求 `boundaries` 数组，最多 500 项，可为空
 `version: 1` 保持可读写，布局为 `balanced`、`right`。使用格式设置或新布局的候选须为 `version: 2`，新增布局为 `left`、`down`，一级节点的 `side` 仍为 `left` 或 `right`。可选 `theme` 为 `classic`、`ocean`、`forest`、`ink` 或 `sunset`，可选 `font` 为 `sans`、`serif` 或 `mono`。可选 `palette` 保存六项 `colors` 和 `background`，省略或传入 `null` 使用主题配色。节点可选 `style` 独立覆盖文字色 `text_color`、填充色 `fill_color` 及 12～36 的正整数字号 `font_size`、形状 `shape`（`rounded`、`pill`、`box`、`underline`，缺省时由主题样式决定）、粗体 `bold` 和斜体 `italic`（布尔值），可只指定其中需要覆盖的项。颜色使用六位十六进制，写入时统一为小写。普通更新拒绝把 v2 图保存为 v1，显式历史恢复可写回 v1 快照。旧图无需批量迁移。
 
 创建键与根身份共同识别原创建；已回收图的占用标记位于 `config/mind-map-retired/`。更新、整图删除和历史恢复需要原始文件字节的 `expected_revision`。版本冲突返回 409。更新前的字节快照保存在 `history/MMAP-…/*.json`，分类配置位于 `config/mind-map-categories.json`。未知版本的图保留在原处。
+
+### AG-146 日常授权预设
+
+设置页将“整个工作台”保存为既有项目、知识库分类两个通配范围，日常整理使用 issue、todo、info、document 和 read/propose/commit。预设名称由字段组合推导，不持久化。显式类型配合两个空范围表示无可访问对象。管理编辑可保留已有非标准操作组合、失效范围与原有混合通配；新加入的范围仍需校验。客户端版本变化可使绑定原版本的附件策略失效。管理列表的可选 last_diagnostic 仅汇总当前工作空间和客户端在本进程保留的最近诊断结果与开始时间。

@@ -75,6 +75,35 @@ class AgentManagementTests(unittest.TestCase):
         with self.assertRaises(AgentError):
             self.security.authenticate("Bearer " + token, self.security.workspace_id)
 
+    def test_daily_edit_preserves_legacy_values_without_authorizing_new_invalid_ranges(self):
+        client = self.security.add_client("旧客户端", ["read", "propose"], ["*", self.project["id"]],
+                                          ["已失效分类"], self.runtime.origin, kinds=["issue"])
+        key = client["client_id"]
+        config_path = self.security.config_dir / f"{key}.json"
+        token = read_json(config_path)["token"]
+        base = {"workspace_id": self.security.workspace_id, "expected_version": client["version"],
+                "request_id": "keep-legacy", "name": "旧客户端改名", "scopes": ["read", "propose"],
+                "kinds": ["issue"], "project_ids": ["*", self.project["id"]], "categories": ["已失效分类"]}
+        for changed in ({"scopes": ["read", "commit"]}, {"categories": ["新增失效分类"]},
+                        {"project_ids": ["*", "不存在"]}):
+            with self.assertRaises(ValueError):
+                self.management.mutate("edit", base | changed, key)
+        edited = self.management.mutate("edit", base, key)
+        expanded = base | {"expected_version": edited["version"], "request_id": "expand", "project_ids": ["*"], "categories": ["*"]}
+        self.management.mutate("edit", expanded, key)
+        fresh = AgentSecurity(self.repo.root, self.base / "private")
+        saved = fresh.authenticate("Bearer " + token, fresh.workspace_id)
+        self.assertEqual((saved["scopes"], saved["kinds"]), (["propose", "read"], ["issue"]))
+        self.assertEqual((saved["project_ids"], saved["categories"]), (["*"], ["*"]))
+
+    def test_daily_create_can_explicitly_choose_no_projects_or_categories(self):
+        payload = {"workspace_id": self.security.workspace_id, "request_id": "explicit-empty", "name": "暂不授权范围",
+                   "scopes": ["read"], "kinds": ["issue"], "project_ids": [], "categories": []}
+        result = self.management.mutate("create", payload)
+        fresh = AgentSecurity(self.repo.root, self.base / "private")
+        saved = fresh.clients()[result["client_id"]]
+        self.assertEqual((saved["project_ids"], saved["categories"]), ([], []))
+
     def test_invalid_inputs_missing_old_format_and_receipt_redaction(self):
         base = {"workspace_id": self.security.workspace_id, "request_id": "bad", "name": "Codex", "scopes": ["read"], "project_ids": [self.project["id"]], "categories": []}
         for changes in ({"scopes": ["commit"]}, {"project_ids": [], "categories": []}, {"categories": ["不存在"]}, {"project_ids": ["*", self.project["id"]]}, {"workspace_id": "other"}, {"extra": True}):

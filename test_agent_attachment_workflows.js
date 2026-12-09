@@ -78,7 +78,7 @@ async function main() {
       await fill('#agentAttachmentConfirmation', 'local_web');
       await click('[data-agent-action=upload-preview]'); await waitForPage(client, "!!$('#agentUploadPreview')");
       await click('[data-agent-action=upload-confirm]'); await confirm();
-      await waitForPage(client, `!agentSettingsFeature.isBusy() && !$('#agentUploadPreview') && !document.querySelector('[data-agent-action=upload-resolve]') && $('#agentUploadPanel')?.textContent.includes(${JSON.stringify(` · ${kind} / ${ownerId} · 当前有效`)})`);
+      await waitForPage(client, `!agentSettingsFeature.isBusy() && !$('#agentUploadPreview') && !document.querySelector('[data-agent-action=upload-resolve]') && $('#agentUploadPanel')?.textContent.includes(${JSON.stringify(` · ${kind} / ${ownerId} · 已批准，使用时校验目标及来源 · 含正式附件创建许可`)})`);
       const policies = await agent('capabilities');
       assert.equal(policies.attachment_write.policies.length, 1);
       assert.equal(policies.attachment_write.policies[0].owner_id, ownerId);

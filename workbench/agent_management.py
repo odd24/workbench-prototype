@@ -868,7 +868,7 @@ class AgentManagement:
         items = []
         for client in security.clients().values():
             items.append({**clean_client(client), "recovery_required": client["client_id"] in blocked,
-                          **self.runtime.diagnostics.observed(client["client_id"]),
+                          **self.runtime.diagnostics.observed(client["client_id"], security.workspace_id),
                           "invalid_project_ids": [key for key in client["project_ids"] if key != "*" and key not in project_ids],
                           "invalid_categories": [key for key in client["categories"] if key != "*" and key not in categories]})
         return {"items": items, "projects": [{"id": p["id"], "name": p["name"]} for p in self.repository.list_projects()], "categories": list(self.repository.document_categories()),
@@ -920,14 +920,20 @@ class AgentManagement:
                 params["file_access_only"] = True
                 if params.get("kinds") != [] or params["scopes"] != ["read"]:
                     raise ValueError("文件专用客户端只允许只读和空条目类型")
-            if sorted(params["scopes"]) not in (["read"], ["commit", "propose", "read"]) or not (params["project_ids"] or params["categories"] or configured or current.get("authorization_schema_version") in (3, 4, 5, 6, 7, 8, 9, 10) or params.get("file_access_only")):
-                raise ValueError("请选择只读或整理入库，并至少授权一个范围")
+            standard_scopes = sorted(params["scopes"]) in (["read"], ["commit", "propose", "read"])
+            preserved_scopes = action == "edit" and set(params["scopes"]) == set(current.get("scopes", []))
+            explicit_empty_range = "kinds" in params and bool(params["kinds"])
+            if not (standard_scopes or preserved_scopes) or not (params["project_ids"] or params["categories"] or explicit_empty_range or configured or current.get("authorization_schema_version") in (3, 4, 5, 6, 7, 8, 9, 10) or params.get("file_access_only")):
+                raise ValueError("请选择只读、日常整理或保留已有权限，并明确选择类型与范围")
             projects = {item["id"] for item in self.repository.list_projects()}
             categories = set(self.repository.document_categories())
-            if any(key != "*" and key not in projects for key in params["project_ids"]) or any(key != "*" and key not in categories for key in params["categories"]):
-                raise ValueError("授权项目或分类不存在，请刷新范围")
-            if any("*" in params[key] and params[key] != ["*"] for key in ("project_ids", "categories")):
-                raise ValueError("全部范围不能与指定范围混用")
+            for field, available in (("project_ids", projects), ("categories", categories)):
+                previous = current.get(field, []) if action == "edit" else []
+                values = params[field]
+                if set(values) - {"*"} - available - set(previous):
+                    raise ValueError("授权项目或分类不存在，请刷新范围")
+                if "*" in values and values != ["*"] and values != previous:
+                    raise ValueError("全部范围不能与指定范围混用")
         if action == "create":
             params["base_url"] = self.runtime.origin
         if action == "repair":

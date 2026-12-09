@@ -18,7 +18,10 @@ async function main() {
   const port = await freePort();
   const debugPort = await freePort();
   const origin = `http://127.0.0.1:${port}`;
-  const server = childProcess.spawn(process.env.PYTHON || 'python', ['server.py', '--data-dir', data, '--agent-config-dir', credentials, '--seed-demo', '--port', String(port)], {cwd:__dirname, stdio:'ignore', windowsHide:true, env:{...process.env, CODEX_HOME:codexHome}});
+  const startServer = seed => childProcess.spawn(process.env.PYTHON || 'python', ['server.py', '--data-dir', data,
+    '--agent-config-dir', credentials, ...(seed ? ['--seed-demo'] : []), '--port', String(port)],
+    {cwd:__dirname, stdio:'ignore', windowsHide:true, env:{...process.env, CODEX_HOME:codexHome}});
+  let server = startServer(true);
   let browser;
   let client;
   try {
@@ -41,9 +44,11 @@ async function main() {
     await waitForPage(client, "$('#agentRuntimeState')?.textContent === '尚未初始化'");
     assert.equal(fs.existsSync(path.join(data, '.agent', 'workspace.json')), false);
     assert.equal(fs.existsSync(credentials), false);
-    await click('[data-agent-action="toggle"]');
+    await click('[data-agent-action="new"]');
     await confirm();
-    await waitForPage(client, "$('#agentRuntimeState')?.textContent === '已开启'");
+    await waitForPage(client, "$('#agentRuntimeState')?.textContent === '已开启' && !!$('#agentClientForm')");
+    await click('[data-agent-action="cancel-form"]');
+    await waitForPage(client, "!$('#agentClientForm')");
     await click('#agentStartupPreference');
     await click('[data-agent-action="preference"]');
     await waitForPage(client, "$('#agentStartupPreference')?.checked && !agentSettingsFeature.isBusy()");
@@ -51,19 +56,23 @@ async function main() {
     assert.equal(JSON.parse(fs.readFileSync(path.join(credentials, workspace, 'runtime.json'), 'utf8')).startup_enabled, true);
     await click('[data-agent-action="new"]');
     await waitForPage(client, "!!$('#agentClientName')");
-    assert.deepEqual(await client.evaluate("[...document.querySelectorAll('[data-agent-kind]:checked')].map(node => node.dataset.agentKind)"), ['issue', 'document']);
-    await click('[data-agent-kind=todo]');
+    assert.equal(await client.evaluate("$('#agentScopeMode').value"), 'whole');
+    assert.equal(await client.evaluate("$('#agentClientPermission').value"), 'write');
+    assert.deepEqual((await client.evaluate("[...document.querySelectorAll('[data-agent-kind]:checked')].map(node => node.dataset.agentKind)")).sort(), ['document', 'info', 'issue', 'todo']);
+    assert.match(await client.evaluate("$('#agentAuthorizationSummary').textContent"), /未来新增/);
     const longName = 'Codex 接入与长中文授权名称'.repeat(4);
     await fill('#agentClientName', longName);
-    await fill('#agentClientPermission', 'write', 'change');
-    await fill('#agentMinimumConfirmation', 'local_web', 'change');
-    await click('[data-agent-all="project_ids"]');
-    await click('[data-agent-all="categories"]');
     // Persist the operation, then drop only its browser response.
     await client.evaluate(`window.__originalSettingsFetch = window.fetch.bind(window); window.fetch = async (...args) => { const response = await window.__originalSettingsFetch(...args); if (String(args[0]).endsWith('/agent-management/clients') && args[1]?.method === 'POST') { window.fetch = window.__originalSettingsFetch; throw new Error('injected lost response'); } return response; };`);
     await client.evaluate("$('#agentClientForm').requestSubmit()");
-    await confirm();
+    await client.evaluate("$('#agentClientForm')?.requestSubmit()");
     await waitForPage(client, "$('#agentFeedback')?.textContent.includes('查询上次操作') && agentSettingsFeature.isBusy()");
+    await stopProcess(server);
+    server = startServer(false);
+    await waitForHttp(`${origin}/api/health`);
+    const beforeRestartReload = await client.evaluate('performance.timeOrigin');
+    await client.call('Page.reload');
+    await waitForPage(client, `performance.timeOrigin !== ${beforeRestartReload} && !!document.querySelector('[data-agent-action=resolve]')`);
     await click('[data-agent-action="resolve"]');
     await waitForPage(client, "!!$('#agentSetupCommand') && !agentSettingsFeature.isBusy()");
     const registryPath = path.join(credentials, workspace, 'clients.json');
@@ -71,10 +80,44 @@ async function main() {
     const clientId = Object.keys(registry)[0];
     assert.equal(Object.keys(registry).length, 1);
     assert.equal(registry[clientId].name, longName);
-    assert.deepEqual(registry[clientId].kinds, ['issue', 'document', 'todo']);
-    assert.equal(registry[clientId].minimum_confirmation_mode, 'local_web');
+    assert.deepEqual([...registry[clientId].kinds].sort(), ['document', 'info', 'issue', 'todo']);
+    assert.deepEqual(registry[clientId].project_ids, ['*']);
+    assert.deepEqual(registry[clientId].categories, ['*']);
     const config = JSON.parse(fs.readFileSync(path.join(credentials, workspace, `${clientId}.json`), 'utf8'));
     assert.equal(await client.evaluate(`document.body.innerText.includes(${JSON.stringify(config.token)})`), false);
+    const uiRequest = async (resource, method = 'GET', payload) => {
+      const response = await fetch(`${origin}/api${resource}`, {method, headers:{'Content-Type':'application/json'}, body:payload === undefined ? undefined : JSON.stringify(payload)});
+      assert.ok(response.ok, resource);
+      return response.json();
+    };
+    const newProject = await uiRequest('/projects', 'POST', {name:'授权后新建的项目'});
+    const newCategory = '授权后新建的分类';
+    const allCategories = await uiRequest('/config').then(value => value.document_categories);
+    await uiRequest('/document-categories', 'PUT', {categories:[...allCategories, newCategory]});
+    const agentRequest = (token, resource, method = 'GET', payload) => fetch(`${origin}/api/agent/v1/${resource}`, {
+      method, headers:{Authorization:`Bearer ${token}`, 'X-Workbench-Workspace':workspace, 'Content-Type':'application/json'},
+      body:payload === undefined ? undefined : JSON.stringify(payload),
+    });
+    const issueContent = {project_id:newProject.id, title:'未来项目写入验收', body:'在保存授权后新增项目'};
+    const documentContent = {category:newCategory, title:'未来分类写入验收', body:'在保存授权后新增知识分类'};
+    const directIds = {};
+    for (const [kind, content] of [['issue', issueContent], ['document', documentContent]]) {
+      const payload = {kind, operation:'create', request_id:`authorization-future-${kind}`, content};
+      const response = await agentRequest(config.token, 'proposals', 'POST', payload);
+      const result = await response.json();
+      assert.equal(response.status, 200, JSON.stringify(result));
+      assert.equal(result.state, 'committed');
+      assert.equal(result.review_state, 'not_requested');
+      directIds[kind] = result.receipt.item_id;
+      const lookup = await agentRequest(config.token, `proposals/${result.proposal_id}`);
+      assert.equal(lookup.status, 200);
+      assert.deepEqual((await lookup.json()).receipt, result.receipt);
+      const persisted = await uiRequest(`/${kind === 'issue' ? 'records' : 'documents'}/${result.receipt.item_id}`);
+      assert.equal(persisted.body, content.body);
+    }
+    const privateGraph = await uiRequest('/concept-maps', 'POST', {title:'日常权限未授权图', project_id:newProject.id});
+    const graphRead = await agentRequest(config.token, `concept-maps/${privateGraph.id}`);
+    assert.ok([403, 404].includes(graphRead.status), `概念图不能被日常权限隐式授权，收到 ${graphRead.status}`);
     await click('[data-agent-action="registration-preview"]');
     await waitForPage(client, "!!$('#agentRegistrationPreview') && !agentSettingsFeature.isBusy()");
     assert.equal(await client.evaluate("$('#agentRegistrationPreview').textContent.includes('同名登记不同')"), true);
@@ -151,7 +194,7 @@ async function main() {
         await client.evaluate(`document.body.classList.toggle('dark', ${theme === 'dark'})`);
         await delay(100);
         assert.equal(await client.evaluate('document.documentElement.scrollWidth > innerWidth + 1'), false, `${theme}/${width} overflow`);
-        assert.equal(await client.evaluate("[...document.querySelectorAll('.agent-settings button')].every(node => node.scrollWidth <= node.clientWidth + 1)"), true);
+        assert.equal(await client.evaluate("[...document.querySelectorAll('.agent-settings button')].every(node => node.scrollWidth <= node.clientWidth + 1 && node.scrollHeight <= node.clientHeight + 1)"), true, `${theme}/${width} button content overflow`);
         await client.evaluate("document.querySelector('[data-agent-action=edit]').focus()");
         assert.equal(await client.evaluate('document.activeElement.dataset.agentAction'), 'edit');
         await client.evaluate('window.scrollTo(0, 0)');
@@ -186,7 +229,6 @@ async function main() {
     assert.equal(await client.evaluate("$('#agentClientName').value"), '未保存的名称');
     await client.evaluate(`window.__originalSettingsFetch = window.fetch.bind(window); window.fetch = async (...args) => { if (String(args[0]).includes('/agent-management/clients/') && args[1]?.method === 'PATCH') { window.fetch = window.__originalSettingsFetch; return new Response(JSON.stringify({message:'管理会话已失效，请刷新后重试'}), {status:403, headers:{'Content-Type':'application/json'}}); } return window.__originalSettingsFetch(...args); };`);
     await client.evaluate("$('#agentClientForm').requestSubmit()");
-    await confirm();
     await waitForPage(client, "$('#agentFeedback')?.textContent.includes('管理会话已失效')");
     assert.equal(await client.evaluate("$('#agentClientName').value"), '未保存的名称');
     assert.equal(JSON.parse(fs.readFileSync(registryPath, 'utf8')).clients[clientId].name, longName);
@@ -198,32 +240,28 @@ async function main() {
     const external = await fetch(`${origin}/api/local/agent-management/clients/${clientId}/rotate`, {method:'POST', headers:{...authorizedHeaders, Origin:origin, 'Content-Type':'application/json'}, body:JSON.stringify({workspace_id:workspace, request_id:'browser-external-rotate', expected_version:listing.items[0].version})});
     assert.equal(external.status, 200);
     await client.evaluate("$('#agentClientForm').requestSubmit()");
-    await confirm();
-    await waitForPage(client, "$('#agentFeedback')?.textContent.includes('已变化')");
+    await waitForPage(client, "$('#agentClientForm')?.textContent.includes('已载入最新授权') && !$('#agentClientForm button[type=submit]').disabled");
     assert.equal(await client.evaluate("$('#agentClientName').value"), '未保存的名称');
-    await click('[data-agent-action="cancel-form"]');
-    await confirm();
-    await waitForPage(client, "!$('#agentClientName') && !$('#appDialog').open");
-    await click('[data-agent-action="refresh"]');
-    await waitForPage(client, "!agentSettingsFeature.isBusy() && !$('#agentClientName')");
-    await click('[data-agent-action="edit"]');
-    await waitForPage(client, "!!$('#agentClientName')");
+    await waitForPage(client, "$('#agentAuthorizationDiff')?.textContent.includes('未保存的名称')");
+    assert.equal(JSON.parse(fs.readFileSync(registryPath, 'utf8')).clients[clientId].name, longName);
     await fill('#agentClientName', '成功修改的授权');
     await client.evaluate("$('#agentClientForm').requestSubmit()");
-    await confirm();
     await waitForPage(client, "!$('#agentClientName') && !agentSettingsFeature.isBusy()");
     assert.equal(JSON.parse(fs.readFileSync(registryPath, 'utf8')).clients[clientId].name, '成功修改的授权');
     const previousToken = JSON.parse(fs.readFileSync(path.join(credentials, workspace, `${clientId}.json`), 'utf8')).token;
     await click('[data-agent-action="rotate"]');
     await confirm();
     await waitForPage(client, "$('#agentFeedback')?.textContent.includes('客户端设置已更新') && !agentSettingsFeature.isBusy()");
-    assert.notEqual(JSON.parse(fs.readFileSync(path.join(credentials, workspace, `${clientId}.json`), 'utf8')).token, previousToken);
+    const rotatedToken = JSON.parse(fs.readFileSync(path.join(credentials, workspace, `${clientId}.json`), 'utf8')).token;
+    assert.notEqual(rotatedToken, previousToken);
+    assert.ok([401, 403].includes((await agentRequest(previousToken, 'capabilities')).status));
+    assert.equal((await agentRequest(rotatedToken, 'capabilities')).status, 200);
     await click('[data-agent-action="diagnose"]');
     await waitForPage(client, "document.querySelector('.agent-diagnostic')?.textContent.includes('自检 capabilities 只读请求成功')");
     assert.equal(await client.evaluate("document.querySelector('.agent-diagnostic').textContent.includes('22 个工具')"), true);
     await click('[data-agent-action="refresh"]');
-    await waitForPage(client, "!agentSettingsFeature.isBusy() && document.querySelector('.agent-client')?.textContent.includes('最近自检请求：')");
-    assert.equal(await client.evaluate("document.querySelector('.agent-client').textContent.includes('最近客户端请求：暂无记录')"), true);
+    await waitForPage(client, "!agentSettingsFeature.isBusy() && document.querySelector('.agent-client')?.textContent.includes('最近连接检查请求')");
+    assert.equal(await client.evaluate("document.querySelector('.agent-client').textContent.includes('最近客户端请求')"), true);
     for (const theme of ['light', 'dark']) {
       for (const width of [1440, 390]) {
         await client.call('Emulation.setDeviceMetricsOverride', {width, height:1000, deviceScaleFactor:1, mobile:false});
@@ -248,6 +286,129 @@ async function main() {
     await waitForPage(client, "document.querySelector('.agent-client-state')?.textContent === '已撤销'");
     registry = JSON.parse(fs.readFileSync(registryPath, 'utf8')).clients;
     assert.equal(registry[clientId].enabled, false);
+    assert.ok([401, 403].includes((await agentRequest(rotatedToken, 'capabilities')).status));
+
+    // A mixed-range client created with the pre-existing management contract keeps its identity and read-only operations.
+    const scopedProject = (await uiRequest('/projects')).find(project => project.id !== newProject.id);
+    const legacyResponse = await fetch(`${origin}/api/local/agent-management/clients`, {
+      method:'POST', headers:{...authorizedHeaders, Origin:origin, 'Content-Type':'application/json'},
+      body:JSON.stringify({workspace_id:workspace, request_id:'old-mixed-read', name:'旧版混合范围只读', kinds:['issue'], scopes:['read'],
+        project_ids:[scopedProject.id], categories:['*']}),
+    });
+    assert.equal(legacyResponse.status, 200);
+    const legacyClient = await legacyResponse.json();
+    const legacyConfigPath = path.join(credentials, workspace, `${legacyClient.client_id}.json`);
+    const legacyToken = JSON.parse(fs.readFileSync(legacyConfigPath, 'utf8')).token;
+    const legacySelector = `[data-agent-action=select-client][data-client-id="${legacyClient.client_id}"]`;
+    const openLegacy = async action => {
+      const selector = `[data-agent-action=${action}][data-client-id="${legacyClient.client_id}"]`;
+      await click(legacySelector);
+      await waitForPage(client, `!!document.querySelector(${JSON.stringify(selector)})`);
+      await click(selector);
+      await waitForPage(client, "!!$('#agentClientForm') && !agentSettingsFeature.isBusy()");
+    };
+    await click('[data-agent-action="refresh"]');
+    await waitForPage(client, `!!document.querySelector(${JSON.stringify(legacySelector)}) && !agentSettingsFeature.isBusy()`);
+    const legacyBefore = fs.readFileSync(registryPath, 'utf8');
+    const projectVisible = async projectId => {
+      const response = await agentRequest(legacyToken, 'projects');
+      assert.equal(response.status, 200);
+      return (await response.json()).items.some(project => project.id === projectId);
+    };
+    assert.equal(await projectVisible(scopedProject.id), true);
+    assert.equal(await projectVisible(newProject.id), false);
+    await openLegacy('edit');
+    assert.equal(await client.evaluate("$('#agentScopeMode').value"), 'custom');
+    assert.equal(await client.evaluate("$('#agentAuthorizationPreset').textContent"), '自定义');
+    assert.equal(await client.evaluate("$('#agentClientForm button[type=submit]').disabled"), true);
+    await click('[data-agent-action=cancel-form]');
+    assert.equal(fs.readFileSync(registryPath, 'utf8'), legacyBefore);
+    await openLegacy('expand-scope');
+    await waitForPage(client, "$('#agentAuthorizationDiff').textContent.includes('项目') && $('#agentAuthorizationDiff').textContent.includes('分类') && !$('#agentClientForm button[type=submit]').disabled");
+    await click('[data-agent-action=cancel-form]');
+    await confirm();
+    await waitForPage(client, "!$('#agentClientForm')");
+    assert.equal(fs.readFileSync(registryPath, 'utf8'), legacyBefore);
+    await openLegacy('expand-scope');
+    await waitForPage(client, "!$('#agentClientForm button[type=submit]').disabled");
+    await client.evaluate("$('#agentClientForm').requestSubmit()");
+    await waitForPage(client, "!$('#agentClientForm') && !agentSettingsFeature.isBusy()");
+    const legacyAfter = JSON.parse(fs.readFileSync(registryPath, 'utf8')).clients[legacyClient.client_id];
+    assert.deepEqual(legacyAfter.kinds, ['issue']);
+    assert.deepEqual(legacyAfter.scopes, ['read']);
+    assert.deepEqual(legacyAfter.project_ids, ['*']);
+    assert.deepEqual(legacyAfter.categories, ['*']);
+    assert.equal(JSON.parse(fs.readFileSync(legacyConfigPath, 'utf8')).token, legacyToken);
+    assert.equal(await projectVisible(newProject.id), true);
+    assert.equal((await agentRequest(legacyToken, 'proposals', 'POST', {kind:'issue', operation:'create', request_id:'read-only-denied', content:issueContent})).status, 403);
+    assert.ok([403, 404].includes((await agentRequest(legacyToken, `items/document/${directIds.document}`)).status));
+    await openLegacy('edit');
+    await fill('#agentScopeMode', 'specified', 'change');
+    await fill('[data-agent-search=project_ids]', scopedProject.name);
+    assert.equal(await client.evaluate("[...document.querySelectorAll('[data-agent-scope=project_ids]')].filter(input => input.getClientRects().length > 0).length"), 1);
+    await click('label:not([hidden]) > [data-agent-scope=project_ids]');
+    await client.evaluate("$('#agentClientForm').requestSubmit()");
+    await waitForPage(client, "!$('#agentClientForm') && !agentSettingsFeature.isBusy()");
+    assert.equal(await projectVisible(newProject.id), false);
+    assert.deepEqual(JSON.parse(fs.readFileSync(registryPath, 'utf8')).clients[legacyClient.client_id].categories, []);
+    await client.call('Emulation.setDeviceMetricsOverride', {width:390, height:1000, deviceScaleFactor:1, mobile:false});
+    await click('[data-agent-action=back-to-clients]');
+    assert.equal(await client.evaluate(`document.activeElement.matches(${JSON.stringify(legacySelector)})`), true);
+    assert.equal(await client.evaluate(`(() => {
+      const rows = [...document.querySelectorAll('[data-agent-action=select-client]')];
+      return rows.length > 1 && rows.every((row, index) => {
+        const bounds = row.getBoundingClientRect();
+        const next = rows[index + 1];
+        return bounds.height >= 40 && [...row.children].every(child => {
+          const content = child.getBoundingClientRect();
+          return content.top >= bounds.top && content.bottom <= bounds.bottom;
+        }) && (!next || bounds.bottom < next.getBoundingClientRect().top);
+      });
+    })()`), true, 'narrow client names and statuses fit their own buttons');
+    await click(legacySelector);
+    assert.equal(await client.evaluate("document.activeElement.id"), 'agentClientDetailTitle');
+    assert.equal(await client.evaluate("document.querySelector('.agent-client').getClientRects().length > 0"), true);
+    await client.call('Emulation.setDeviceMetricsOverride', {width:1440, height:1000, deviceScaleFactor:1, mobile:false});
+    const staleRoute = `/clients/${legacyClient.client_id}/files`;
+    await client.evaluate(`window.__settingsFetchBeforeDelay = window.fetch; window.fetch = async (...args) => {
+      const response = await window.__settingsFetchBeforeDelay(...args);
+      if (!String(args[0]).endsWith(${JSON.stringify(staleRoute)})) return response;
+      await new Promise(resolve => { window.__releaseOldClientResponse = resolve; });
+      return response;
+    };`);
+    await click(`[data-agent-action=files][data-client-id="${legacyClient.client_id}"]`);
+    await waitForPage(client, 'typeof window.__releaseOldClientResponse === "function"');
+    await click(`[data-agent-action=select-client][data-client-id="${clientId}"]`);
+    await client.evaluate('window.__releaseOldClientResponse(); window.fetch = window.__settingsFetchBeforeDelay;');
+    await delay(200);
+    assert.equal(await client.evaluate("!!$('#agentFilesPanel')"), false);
+    assert.equal(await client.evaluate(`document.querySelector('[data-agent-action="select-client"][aria-current]').dataset.clientId`), clientId);
+
+    const beforeMissingRequest = fs.readFileSync(registryPath, 'utf8');
+    await click('[data-agent-action=new]');
+    await waitForPage(client, "!!$('#agentClientName')");
+    await fill('#agentClientName', '未发送的授权请求');
+    await client.evaluate(`window.__beforeMissingFetch = window.fetch; window.fetch = async (...args) => {
+      if (String(args[0]).endsWith('/agent-management/clients') && args[1]?.method === 'POST') {
+        window.fetch = window.__beforeMissingFetch;
+        throw new Error('request never reached the server');
+      }
+      return window.__beforeMissingFetch(...args);
+    }; $('#agentClientForm').requestSubmit();`);
+    await waitForPage(client, "!!document.querySelector('[data-agent-action=resolve]') && agentSettingsFeature.isBusy()");
+    assert.equal(await client.evaluate("!!document.querySelector('[data-agent-action=dismiss-missing-management]')"), false);
+    const beforeMissingReload = await client.evaluate('performance.timeOrigin');
+    await client.call('Page.reload');
+    await waitForPage(client, `performance.timeOrigin !== ${beforeMissingReload} && !!document.querySelector('[data-agent-action=resolve]')`);
+    await click('[data-agent-action=resolve]');
+    await waitForPage(client, "!!document.querySelector('[data-agent-action=dismiss-missing-management]')");
+    assert.equal(await client.evaluate("!!document.querySelector('[data-agent-action=retry-pending]')"), false);
+    await click('[data-agent-action=dismiss-missing-management]');
+    await waitForPage(client, "$('#appDialog').open");
+    assert.match(await client.evaluate("$('#appDialog').textContent"), /仍可能完成/);
+    await confirm();
+    await waitForPage(client, "!document.querySelector('[data-agent-action=resolve]') && !agentSettingsFeature.isBusy()");
+    assert.equal(fs.readFileSync(registryPath, 'utf8'), beforeMissingRequest);
     await click('[data-agent-action="toggle"]');
     await confirm();
     await waitForPage(client, "$('#agentRuntimeState')?.textContent === '已关闭'");
@@ -256,12 +417,8 @@ async function main() {
     await waitForPage(client, "!window.__agentSettingsBeforeReload && $('#agentRuntimeState')?.textContent === '已关闭'");
     assert.equal(await client.evaluate("$('#agentStartupPreference').checked"), true);
     // Empty and many-scope layouts use this disposable service's real UI APIs.
-    const uiRequest = async (resource, method = 'GET', payload) => {
-      const response = await fetch(`${origin}/api${resource}`, {method, headers:{'Content-Type':'application/json'}, body:payload === undefined ? undefined : JSON.stringify(payload)});
-      assert.ok(response.ok, resource);
-      return response.json();
-    };
     for (const project of await uiRequest('/projects')) await uiRequest(`/projects/${encodeURIComponent(project.id)}`, 'DELETE');
+    await uiRequest(`/documents/${directIds.document}`, 'DELETE');
     await uiRequest('/document-categories', 'PUT', {categories:[]});
     await click('[data-agent-action="new"]');
     await waitForPage(client, "!!$('#agentClientName')");
@@ -270,14 +427,19 @@ async function main() {
     await waitForPage(client, "!agentSettingsFeature.isBusy()");
     await click('[data-agent-action="new"]');
     await waitForPage(client, "!!$('#agentClientForm')");
+    await fill('#agentScopeMode', 'specified', 'change');
     assert.equal(await client.evaluate("document.querySelectorAll('[data-agent-scope]').length"), 0);
     assert.equal(await client.evaluate("document.querySelector('.agent-client-form').textContent.includes('暂无可选内容')"), true);
     await click('[data-agent-action="cancel-form"]');
+    await confirm();
+    await waitForPage(client, "!$('#agentClientForm')");
     for (let index = 0; index < 60; index += 1) await uiRequest('/projects', 'POST', {name:`大量范围项目 ${index} ${'长中文'.repeat(8)}`});
     await uiRequest('/document-categories', 'PUT', {categories:Array.from({length:100}, (_, index) => `知识分类 ${index} ${'长中文'.repeat(6)}`)});
     await click('[data-agent-action="refresh"]');
     await waitForPage(client, "!agentSettingsFeature.isBusy()");
     await click('[data-agent-action="new"]');
+    await waitForPage(client, "!!$('#agentScopeMode')");
+    await fill('#agentScopeMode', 'specified', 'change');
     await waitForPage(client, "document.querySelectorAll('[data-agent-scope]').length === 160");
     for (const theme of ['light', 'dark']) {
       for (const width of [1440, 390]) {
@@ -291,11 +453,17 @@ async function main() {
       }
     }
     await click('[data-agent-action="cancel-form"]');
+    await confirm();
+    await waitForPage(client, "!$('#agentClientForm')");
     // AG-128: save a dormant client with no legacy type or scope, then query a lost response.
     await click('[data-agent-action="new"]');
     await waitForPage(client, "!!$('#agentClientName')");
     await fill('#agentClientName', '休眠独立客户端与长中文说明'.repeat(4));
-    await client.evaluate("document.querySelectorAll('[data-agent-kind]:checked').forEach(node => node.click())");
+    await fill('#agentScopeMode', 'specified', 'change');
+    await fill('#agentClientPermission', 'read', 'change');
+    await click('#agentAuthorizationKinds > summary');
+    for (const kind of ['issue', 'todo', 'info', 'document']) await click(`[data-agent-kind=${kind}]`);
+    await click('#agentAuthorizationAdvanced > summary');
     await fill('#agentGrantCapability', 'projects.create', 'change');
     await click('[data-agent-action="add-grant"]');
     await waitForPage(client, "$('#agentFeedback').textContent.includes('请选择操作')");
@@ -314,14 +482,8 @@ async function main() {
         fs.writeFileSync(path.join(screenshots, `dormant-${theme}-${width}.png`), Buffer.from(screenshot.data, 'base64'));
       }
     }
-    await client.evaluate("$('#agentClientForm').requestSubmit()");
-    await waitForPage(client, "$('#appDialog').open");
-    assert.equal(await client.evaluate("$('#appDialog').textContent.includes('旧版不能管理授权')"), true);
-    assert.equal(await client.evaluate("$('#appDialog').textContent.includes('创建项目：新建')"), true);
-    await client.evaluate("new Promise(resolve => { $('#appDialog').addEventListener('close', () => resolve(true), {once:true}); $('#appDialog button[value=cancel]').click(); })");
     await client.evaluate(`window.__dormantCalls = []; window.__dormantFetch = window.fetch.bind(window); window.fetch = async (...args) => { window.__dormantCalls.push([String(args[0]), args[1]?.method]); const response = await window.__dormantFetch(...args); if (String(args[0]).endsWith('/agent-management/clients') && args[1]?.method === 'POST') { window.fetch = window.__dormantFetch; throw new Error('dormant response loss'); } return response; };`);
     await client.evaluate("$('#agentClientForm').requestSubmit()");
-    await confirm();
     await waitForPage(client, "$('#agentFeedback').textContent.includes('查询上次操作') && agentSettingsFeature.isBusy()");
     await click('[data-agent-action="resolve"]');
     await waitForPage(client, "!$('#agentClientName') && !agentSettingsFeature.isBusy()");
@@ -335,13 +497,13 @@ async function main() {
     const dormantConfig = JSON.parse(fs.readFileSync(path.join(credentials, workspace, `${dormant.client_id}.json`), 'utf8'));
     assert.equal(dormantConfig.schema_version, 2);
     assert.equal('capability_grants' in dormantConfig, false);
-    assert.equal(await client.evaluate("document.querySelector('.agent-client-list').textContent.includes('无旧业务条目权限；概念图按单独批准范围和基本权限使用，连接成功仅表示接入可达。')"), true);
+    await click(`[data-agent-action=select-client][data-client-id="${dormant.client_id}"]`);
+    assert.equal(await client.evaluate("document.querySelector('.agent-client').textContent.includes('休眠配置')"), true);
     await click(`[data-agent-action="edit"][data-client-id="${dormant.client_id}"]`);
     await waitForPage(client, "!!$('#agentClientName')");
     assert.equal(await client.evaluate("document.querySelectorAll('[data-agent-kind]:checked').length"), 0);
     await click('[data-agent-action="remove-grant"]');
     await client.evaluate("$('#agentClientForm').requestSubmit()");
-    await confirm();
     await waitForPage(client, "!$('#agentClientName') && !agentSettingsFeature.isBusy()");
     assert.deepEqual(JSON.parse(fs.readFileSync(registryPath, 'utf8')).clients[dormant.client_id].capability_grants.grants, []);
     // AG-130: no source bytes before consent; explicit file-only client,
@@ -353,7 +515,6 @@ async function main() {
     assert.equal(await client.evaluate("document.querySelectorAll('[data-agent-kind]:checked').length"), 0);
     await fill('#agentClientName', '文件专用验收');
     await client.evaluate("$('#agentClientForm').requestSubmit()");
-    await confirm();
     await waitForPage(client, "!$('#agentClientName') && !agentSettingsFeature.isBusy()");
     registry = JSON.parse(fs.readFileSync(registryPath, 'utf8')).clients;
     const fileClient = Object.values(registry).find(item => item.name === '文件专用验收');
@@ -361,6 +522,7 @@ async function main() {
     assert.deepEqual(fileClient.project_ids, []);
     assert.deepEqual(fileClient.active_file_ids, []);
     assert.equal(fileClient.authorization_schema_version, 4);
+    await click(`[data-agent-action=select-client][data-client-id="${fileClient.client_id}"]`);
     await click(`[data-agent-action="files"][data-client-id="${fileClient.client_id}"]`);
     await waitForPage(client, "!!$('#agentFilePath')");
     await fill('#agentFilePath', source);
@@ -391,6 +553,8 @@ async function main() {
     await client.evaluate('window.__stagingReloadPending = true');
     await client.call('Page.reload');
     await waitForPage(client, "window.__stagingReloadPending !== true && !!document.querySelector('[data-agent-action=file-resolve]')");
+    assert.equal(await client.evaluate("document.querySelector('[data-agent-action=select-client][aria-current]').dataset.clientId"), fileClient.client_id);
+    assert.equal(await client.evaluate("document.querySelector('.agent-client-layout').classList.contains('show-client-detail')"), true);
     await click('[data-agent-action="file-resolve"]');
     await waitForPage(client, "!!document.querySelector('[data-agent-action=file-revoke]') && !document.querySelector('[data-agent-action=file-resolve]')");
     assert.equal(Object.keys(JSON.parse(fs.readFileSync(path.join(credentials, workspace, 'file-grants.json'), 'utf8')).files).length, 1);
@@ -402,6 +566,9 @@ async function main() {
     // AG-131: independent policy approval does not grant an implicit owner
     // scope; file source intention is explicitly reapproved per policy.
     const uploadProject = await client.evaluate("fetch('/api/projects').then(response => response.json()).then(items => items[0].id)");
+    await client.call('Emulation.setDeviceMetricsOverride', {width:1440, height:1000, deviceScaleFactor:1, mobile:false});
+    const fileClientSelector = `[data-agent-action=select-client][data-client-id="${fileClient.client_id}"]`;
+    await click(fileClientSelector);
     await click(`[data-agent-action="upload-policy"][data-client-id="${fileClient.client_id}"]`);
     await waitForPage(client, "!!$('#agentUploadOwner')");
     await fill('#agentUploadOwner', uploadProject);
@@ -412,8 +579,8 @@ async function main() {
     await waitForPage(client, "!!$('#agentClientName')");
     await click('[data-agent-kind=issue]');
     await click('[data-agent-all="project_ids"]');
+    await waitForPage(client, "!$('#agentClientForm button[type=submit]').disabled");
     await client.evaluate("$('#agentClientForm').requestSubmit()");
-    await confirm();
     await waitForPage(client, "!$('#agentClientName') && !agentSettingsFeature.isBusy()");
     await click(`[data-agent-action="files"][data-client-id="${fileClient.client_id}"]`);
     await waitForPage(client, "!!$('#agentFilePath')");
@@ -460,6 +627,7 @@ async function main() {
     await waitForPage(client, "window.__stagingReloadPending !== true && !!document.querySelector('[data-agent-action=upload-resolve]')");
     await click('[data-agent-action="upload-resolve"]');
     await waitForPage(client, "!!$('#agentUploadPanel') && !document.querySelector('[data-agent-action=upload-resolve]') && !agentSettingsFeature.isBusy()");
+    await client.call('Emulation.setDeviceMetricsOverride', {width:1440, height:1000, deviceScaleFactor:1, mobile:false});
     const policy = Object.values(JSON.parse(fs.readFileSync(uploadPolicyPath, 'utf8')).policies)[0];
     assert.equal(policy.enabled, true);
     assert.equal(policy.owner_id, uploadProject);
@@ -485,10 +653,36 @@ async function main() {
     await click('[data-agent-action="upload-report"]');
     await waitForPage(client, "$('#agentUploadSessions')?.textContent.includes('暂存已校验')");
     assert.equal(await client.evaluate(`document.body.textContent.includes(${JSON.stringify(stageConfig.token)})`), false);
+    const beforePolicyEdit = fs.readFileSync(registryPath, 'utf8');
+    const privatePolicy = fs.readFileSync(uploadPolicyPath, 'utf8');
+    await click(`[data-agent-action=expand-scope][data-client-id="${fileClient.client_id}"]`);
+    await waitForPage(client, `$('#agentAuthorizationImpact')?.textContent.includes(${JSON.stringify(policy.policy_id)})`);
+    await click('[data-agent-action=cancel-form]');
+    await confirm();
+    await waitForPage(client, "!$('#agentClientForm')");
+    assert.equal(fs.readFileSync(registryPath, 'utf8'), beforePolicyEdit);
+    assert.equal(fs.readFileSync(uploadPolicyPath, 'utf8'), privatePolicy);
+    await click(`[data-agent-action=expand-scope][data-client-id="${fileClient.client_id}"]`);
+    await waitForPage(client, `$('#agentAuthorizationImpact')?.textContent.includes(${JSON.stringify(policy.policy_id)})`);
+    await client.evaluate("$('#agentClientForm').requestSubmit()");
+    await waitForPage(client, "!$('#agentClientForm') && !agentSettingsFeature.isBusy()");
+    const editedFileClient = JSON.parse(fs.readFileSync(registryPath, 'utf8')).clients[fileClient.client_id];
+    assert.deepEqual(editedFileClient.categories, ['*']);
+    assert.deepEqual(editedFileClient.kinds, ['issue']);
+    assert.deepEqual(editedFileClient.active_file_ids, [stageSource.file_id]);
+    assert.equal(fs.readFileSync(uploadPolicyPath, 'utf8'), privatePolicy);
+    await click(`[data-agent-action=upload-policy][data-client-id="${fileClient.client_id}"]`);
+    await waitForPage(client, "$('#agentUploadPanel')?.textContent.includes('待重新批准')");
+    const obsoletePolicyResponse = await fetch(`${origin}/api/agent/v1/uploads`, {method:'POST', headers:stageHeaders,
+      body:JSON.stringify({request_id:'policy-obsolete-after-scope-edit', policy_id:policy.policy_id,
+        source:{mode:'file', file_id:stageSource.file_id, source_revision:stageSource.source_revision}, owner_kind:'project',
+        owner_id:uploadProject, filename:stageSource.display_name, bytes:stageSource.identity.size, sha256:stageSource.sha256})});
+    assert.equal(obsoletePolicyResponse.status, 403);
+    assert.match((await obsoletePolicyResponse.json()).message, /暂存授权无效或已变化/);
     await click('[data-agent-action="upload-revoke"]');
     await confirm();
     await waitForPage(client, "!agentSettingsFeature.isBusy() && !document.querySelector('[data-agent-action=upload-resolve]')");
-    await waitForPage(client, "$('#agentUploadPanel')?.textContent.includes('已失效')");
+    await waitForPage(client, "$('#agentUploadPanel')?.textContent.includes('已撤销')");
     assert.equal(Object.values(JSON.parse(fs.readFileSync(uploadPolicyPath, 'utf8')).policies)[0].enabled, false);
     assert.deepEqual(JSON.parse(fs.readFileSync(registryPath, 'utf8')).clients[fileClient.client_id].kinds, ['issue']);
     // Fresh graph permission is separate from every dormant/file/upload grant.
@@ -558,6 +752,7 @@ async function main() {
     assert.equal(graphRegistry.schema_version, 4);
     assert.deepEqual(graphRegistry.clients[fileClient.client_id].concept_map_grants.grants, []);
     assert.deepEqual(graphRegistry.clients[fileClient.client_id].kinds, ['issue', 'concept_map']);
+    console.log('AG-146 authorization browser tests passed: first grant, future scopes, direct receipts, restart recovery, mixed read-only expansion, narrowing, independent specialties, stale upload-policy version');
     console.log('AG-135 graph grant browser tests passed: explicit fresh scope,complete resource preview,cancel,no-write-before-consent,lost-response,reload-query,withdraw,dormant-preserved,light/dark,desktop/narrow');
     console.log('AG-131 browser tests passed: independent-policy,owner-scope-rejection,explicit-source-reapproval,cancel,consent,response-loss,reload-query,report,revoke,light/dark,desktop/narrow');
     console.log('AG-130 browser tests passed: file-only,metadata-preview,cancel,explicit-consent,lost-response,refresh-query,revoke,light/dark,desktop/narrow');

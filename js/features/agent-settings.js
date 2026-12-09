@@ -4,11 +4,39 @@
   function create({root, api, escapeHtml:esc, confirm, notify, isActive}) {
     let status = null;
     let catalog = {items:[], projects:[], categories:[]};
+    let selectedClientId = '';
+    let showClientDetail = false;
     let draft = null;
     let original = '';
+    let draftPolicies = [];
+    let specifiedDraft = {};
+    let draftConflict = '';
+    let draftUnavailable = '';
+    let advancedOpen = false;
+    let kindsOpen = false;
     let epoch = 0;
     let busy = false;
     let pending = null;
+    let pendingNotFound = false;
+    const managementPendingKey = () => `workbench.agentManagement.pending.${status?.workspace_id}`;
+    function rememberManagement(value) {
+      pending = value;
+      pendingNotFound = false;
+      if (!status?.workspace_id) return;
+      try {
+        if (value) {
+          const {route, method, authorization, guide, payload:{request_id}} = value;
+          global.sessionStorage.setItem(managementPendingKey(), JSON.stringify({route, method, authorization, guide, payload:{request_id}, queryOnly:true}));
+        }
+        else global.sessionStorage.removeItem(managementPendingKey());
+      } catch { /* The original request remains in this page. */ }
+    }
+
+    function managementPendingHtml() {
+      if (!pending) return '';
+      const next = pending.queryOnly ? button('dismiss-missing-management', '核对后结束查询') : button('retry-pending', '按原请求编号重试');
+      return `<section class="settings-card"><p>授权管理操作结果待查询。请求编号 ${esc(pending.payload.request_id)}</p><div class="settings-actions">${button('resolve', '查询上次操作')}${pendingNotFound ? next : ''}</div></section>`;
+    }
     let setup = null;
     let setupRequest = 0;
     let diagnostic = null;
@@ -89,7 +117,14 @@
     const id = () => global.crypto.randomUUID();
     const errorText = error => error.payload?.message || error.message;
     const permissionName = scopes => scopes.length === 1 && scopes[0] === 'read' ? '只读查询' : scopes.length === 3 ? '整理并写入' : `旧版权限：${scopes.join(' / ')}`;
-    const isDirty = () => Boolean(draft && JSON.stringify(draft) !== original);
+    const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+    const authorizationFields = ['name', 'permission', 'minimum_confirmation_mode', 'kinds', 'project_ids', 'categories', 'grants'];
+    const fieldChanged = (value, key) => {
+      if (key === 'name') return value.name.trim() !== original.name.trim();
+      if (['kinds', 'project_ids', 'categories'].includes(key)) return !sameMembers(value[key], original[key]);
+      return !same(value[key], original[key]);
+    };
+    const isDirty = () => Boolean(draft && (!draft.client_id && draft.guide !== original.guide || authorizationFields.some(key => fieldChanged(draft, key))));
     const isBusy = () => busy || registrationConfirming || Boolean(pending) || Boolean(registrationPending) || Boolean(filePending) || Boolean(uploadPending) || Boolean(graphPending) || Boolean(deletePending) || Boolean(projectCreationPending) || projectCreationConfirming;
     const valid = version => isActive() && version === epoch;
 
@@ -110,17 +145,46 @@
       return `<button type="button" class="secondary-button" data-agent-action="${action}" ${busy ? 'disabled' : ''} ${extra}>${label}</button>`;
     }
 
-    function scopeField(key, title, items) {
+    const dailyKinds = ['issue', 'todo', 'info', 'document'];
+    const scopeKeys = ['project_ids', 'categories'];
+    const scopeTitles = {project_ids:'项目范围', categories:'知识库分类'};
+    const writeScopes = ['read', 'propose', 'commit'];
+    const scopeMode = value => scopeKeys.every(key => same(value[key], ['*'])) ? 'whole'
+      : scopeKeys.every(key => !value[key].includes('*')) ? 'specified' : 'custom';
+    const sameMembers = (left, right) => same([...left].sort(), [...right].sort());
+    function dailyPreset(value) {
+      if (!sameMembers(value.kinds, dailyKinds) || scopeMode(value) === 'custom' || !['read', 'write'].includes(value.permission)) return 'custom';
+      const hasInvalidScope = scopeKeys.some(key => {
+        const available = new Set(scopeItems(key).map(item => item.value));
+        return value[key].some(id => id !== '*' && !available.has(id));
+      });
+      return hasInvalidScope ? 'custom' : value.permission;
+    }
+
+    function scopeItems(key) {
+      return key === 'project_ids' ? catalog.projects.map(item => ({value:item.id, label:item.name}))
+        : catalog.categories.map(name => ({value:name, label:name}));
+    }
+
+    function formRange(key, values) {
+      const names = new Map(scopeItems(key).map(item => [item.value, item.label]));
+      const all = key === 'project_ids' ? '全部项目（含未来新增）' : '全部分类（含未来新增）';
+      return values.map(value => value === '*' ? all : names.get(value) || `${value}（已失效）`).join('、') || '未授权';
+    }
+
+    function scopeField(key) {
       const values = draft[key];
       const all = values.includes('*');
+      let items = scopeItems(key);
       const known = new Set(items.map(item => item.value));
-      items = [...items, ...values.filter(value => value !== '*' && !known.has(value)).map(value => ({value, label:`${value}（已失效，请取消选择）`}))];
-      return `<fieldset class="agent-scope"><legend>${title}</legend><label><input type="checkbox" data-agent-all="${key}" ${all ? 'checked' : ''}>全部（包括未来新增）</label><div class="agent-scope-options">${items.map(item => `<label><input type="checkbox" data-agent-scope="${key}" value="${esc(item.value)}" ${values.includes(item.value) ? 'checked' : ''} ${all ? 'disabled' : ''}>${esc(item.label)}</label>`).join('') || '<p class="settings-hint">暂无可选内容，请先建立项目或知识库分类。</p>'}</div></fieldset>`;
+      items = [...items, ...values.filter(value => value !== '*' && !known.has(value)).map(value => ({value, label:`${value}（已失效）`}))];
+      const searchLabel = key === 'project_ids' ? '搜索项目' : '搜索分类';
+      return `<fieldset class="agent-scope"><legend>${scopeTitles[key]}</legend><label><input type="checkbox" data-agent-all="${key}" ${all ? 'checked' : ''}>全部（包括未来新增）</label><label>${searchLabel}<input type="search" data-agent-search="${key}"></label><div class="agent-scope-options">${items.map(item => `<label><input type="checkbox" data-agent-scope="${key}" value="${esc(item.value)}" ${values.includes(item.value) ? 'checked' : ''} ${all ? 'disabled' : ''}>${esc(item.label)}</label>`).join('') || '<p class="settings-hint">暂无可选内容。</p>'}</div></fieldset>`;
     }
 
     const kindNames = {issue:'问题', document:'知识文档', todo:'待办', info:'结构化信息', concept_map:'概念图'};
     function kindsField() {
-      return `<fieldset class="agent-scope"><legend>条目类型（仅显式选择的类型）</legend><div class="agent-scope-options">${Object.entries(kindNames).filter(([kind]) => kind !== 'concept_map').map(([kind, label]) => `<label><input type="checkbox" data-agent-kind="${kind}" ${draft.kinds.includes(kind) ? 'checked' : ''}>${label}</label>`).join('')}</div><p>概念图通过单独的“概念图授权”完整预览批准。</p></fieldset>`;
+      return `<fieldset class="agent-scope"><legend>条目类型</legend><div class="agent-scope-options">${dailyKinds.map(kind => `<label><input type="checkbox" data-agent-kind="${kind}" ${draft.kinds.includes(kind) ? 'checked' : ''}>${kindNames[kind]}</label>`).join('')}</div></fieldset>`;
     }
 
     const capabilityNames = {'attachments.read':'读取附件', 'attachments.write':'新增附件', 'concept_maps.read':'读取概念图', 'concept_maps.write':'新建/更新概念图', 'items.delete':'删除条目', 'projects.create':'创建项目', 'projects.delete':'删除项目', 'categories.write':'修改分类', 'workflows.write':'修改工作流'};
@@ -135,48 +199,158 @@
       const spec = catalog.capability_catalog?.[selected];
       if (!spec) return '';
       const type = spec.resource_types.includes(draft.grantResource) ? draft.grantResource : spec.resource_types[0];
-      return `<fieldset class="agent-scope"><legend>后续能力（休眠配置）</legend><p class="settings-hint">已配置、尚未实现、不可使用。未来首次启用必须重新授权；不会读取文件或开展业务。具体文件授权待后续开放。只保存休眠配置时可取消全部旧条目类型与范围。</p><ul>${draft.grants.map((grant, index) => `<li>${esc(grantSummary(grant))} ${button('remove-grant', '移除', `data-grant-index="${index}"`)}</li>`).join('') || '<li>尚未配置</li>'}</ul><label>能力<select id="agentGrantCapability">${entries.map(([name]) => `<option value="${esc(name)}" ${name === selected ? 'selected' : ''}>${esc(capabilityNames[name])}</option>`).join('')}</select></label><div class="agent-scope-options">${spec.operations.map(operation => `<label><input type="checkbox" data-grant-operation="${esc(operation)}">${esc(operationNames[operation] || operation)}</label>`).join('')}</div><label>资源范围<select id="agentGrantResource">${spec.resource_types.map(name => `<option value="${esc(name)}" ${name === type ? 'selected' : ''}>${esc(resourceNames[name])}</option>`).join('')}</select></label>${type === 'item' ? `<label>条目类型<select id="agentGrantKind">${Object.entries(kindNames).map(([kind, label]) => `<option value="${kind}">${label}</option>`).join('')}</select></label>` : ''}${type === 'project_attachment_category' ? '<label>项目 ID<input id="agentGrantProject" maxlength="200"></label>' : ''}${type !== 'workspace' ? `<label>${type.includes('category') ? '分类名称' : '稳定 ID'}<input id="agentGrantValue" maxlength="200"></label>` : ''}<label>最低确认<select id="agentGrantMode"><option value="local_web">本机网页独立批准</option><option value="agent_attested">对话确认（删除及配置变更不可选）</option></select></label>${button('add-grant', '加入休眠配置')}</fieldset>`;
+      return `<fieldset class="agent-scope"><legend>后续能力（休眠配置）</legend><p class="settings-hint">休眠配置仅供保留。实际办理请使用对应专项入口。只保存休眠配置时可清空日常条目类型与范围。</p><ul>${draft.grants.map((grant, index) => `<li>${esc(grantSummary(grant))} ${button('remove-grant', '移除', `data-grant-index="${index}"`)}</li>`).join('') || '<li>尚未配置</li>'}</ul><label>能力<select id="agentGrantCapability">${entries.map(([name]) => `<option value="${esc(name)}" ${name === selected ? 'selected' : ''}>${esc(capabilityNames[name])}</option>`).join('')}</select></label><div class="agent-scope-options">${spec.operations.map(operation => `<label><input type="checkbox" data-grant-operation="${esc(operation)}">${esc(operationNames[operation] || operation)}</label>`).join('')}</div><label>资源范围<select id="agentGrantResource">${spec.resource_types.map(name => `<option value="${esc(name)}" ${name === type ? 'selected' : ''}>${esc(resourceNames[name])}</option>`).join('')}</select></label>${type === 'item' ? `<label>条目类型<select id="agentGrantKind">${Object.entries(kindNames).map(([kind, label]) => `<option value="${kind}">${label}</option>`).join('')}</select></label>` : ''}${type === 'project_attachment_category' ? '<label>项目 ID<input id="agentGrantProject" maxlength="200"></label>' : ''}${type !== 'workspace' ? `<label>${type.includes('category') ? '分类名称' : '稳定 ID'}<input id="agentGrantValue" maxlength="200"></label>` : ''}<label>最低确认<select id="agentGrantMode"><option value="local_web">本机网页独立批准</option><option value="agent_attested">对话确认（删除及配置变更不可选）</option></select></label>${button('add-grant', '加入休眠配置')}</fieldset>`;
+    }
+
+    function authorizationSummary() {
+      const projects = draft.kinds.filter(kind => ['issue', 'todo', 'info'].includes(kind)).map(kind => kindNames[kind]);
+      const targets = [
+        draft.project_ids.length && projects.length ? `${formRange('project_ids', draft.project_ids)}中的${projects.join('、')}` : '',
+        draft.categories.length && draft.kinds.includes('document') ? `${formRange('categories', draft.categories)}中的知识文档` : '',
+      ].filter(Boolean);
+      if (!targets.length) return '日常条目范围为空。';
+      if (draft.permission === 'legacy') return `${permissionName(draft.originalScopes)}，范围为${targets.join('，以及')}。`;
+      return `可${draft.permission === 'write' ? '查看、新建、追加和修改' : '查看'}${targets.join('，以及')}。`;
+    }
+
+    function diffHtml() {
+      if (!draft.client_id) return '';
+      if (!isDirty()) return '<p class="settings-hint">授权无变化。</p>';
+      const rows = scopeKeys.map(key => [scopeTitles[key], formRange(key, original[key]), formRange(key, draft[key])]);
+      const kindsText = kinds => kinds.map(kind => kindNames[kind]).join('、') || '无';
+      if (!same(draft.kinds, original.kinds)) rows.push(['条目类型', kindsText(original.kinds), kindsText(draft.kinds)]);
+      if (draft.permission !== original.permission) rows.push(['操作权限', permissionName(formScopes(original)), permissionName(formScopes(draft))]);
+      if (draft.name.trim() !== original.name) rows.push(['名称', original.name, draft.name.trim()]);
+      if (draft.minimum_confirmation_mode !== original.minimum_confirmation_mode) {
+        const names = {agent_attested:'对话确认', local_web:'本机网页独立批准'};
+        rows.push(['最低确认', names[original.minimum_confirmation_mode], names[draft.minimum_confirmation_mode]]);
+      }
+      if (!same(draft.grants, original.grants)) rows.push(['休眠配置', original.grants.map(grantSummary).join('；') || '无', draft.grants.map(grantSummary).join('；') || '无']);
+      return `<h3>保存前核对变化</h3><dl class="agent-status">${rows.map(([label, before, after]) => `<dt>${esc(label)}</dt><dd>${esc(before === after ? before : `${before} → ${after}`)}</dd>`).join('')}</dl>`;
+    }
+
+    function policyImpactHtml() {
+      if (!draft.client_id || !isDirty()) return '';
+      if (draftPolicies === null && !draftUnavailable) return '<p class="settings-hint" role="status">正在核对附件许可。</p>';
+      if (!draftPolicies?.length) return '';
+      return `<div class="agent-authorization-impact"><p>保存会使以下绑定当前授权版本的许可失效，继续使用须重新批准。</p><ul>${draftPolicies.map(policy => `<li>${esc(`${kindNames[policy.owner_kind] || '项目'} ${policy.owner_id}：${policy.attachment_write ? '附件暂存与正式上传' : '附件暂存'}`)} <small>${esc(policy.policy_id)}</small></li>`).join('')}</ul></div>`;
+    }
+
+    const formScopes = value => value.permission === 'write' ? writeScopes : value.permission === 'read' ? ['read'] : value.originalScopes;
+    const saveLabel = () => draft.client_id ? '保存授权' : draft.fileAccessOnly ? '创建文件专用客户端'
+      : draft.permission === 'write' ? '授权日常整理' : '授权只读查询';
+    const saveDisabled = () => busy || pending || draftUnavailable || draftPolicies === null || draft.client_id && !isDirty();
+    const isCustomDraft = () => !draft.fileAccessOnly && dailyPreset(draft) === 'custom';
+
+    function updateFormSummary() {
+      find('#agentAuthorizationSummary').textContent = authorizationSummary();
+      find('#agentAuthorizationPreset').hidden = !isCustomDraft();
+      find('#agentAuthorizationDiff').innerHTML = diffHtml();
+      find('#agentAuthorizationImpact').innerHTML = policyImpactHtml();
+      const submit = find('#agentClientForm button[type="submit"]');
+      submit.textContent = saveLabel();
+      submit.disabled = Boolean(saveDisabled());
     }
 
     function formHtml() {
       if (!draft) return '';
-      return `<section class="settings-card agent-client-form" aria-label="客户端授权表单"><h2>${draft.client_id ? '编辑授权' : '创建客户端'}</h2><form id="agentClientForm"><label>客户端名称<input id="agentClientName" required maxlength="100" value="${esc(draft.name)}"></label><label>接入指引<select id="agentGuideType"><option value="codex" ${draft.guide === 'codex' ? 'selected' : ''}>Codex</option><option value="generic" ${draft.guide === 'generic' ? 'selected' : ''}>通用 MCP</option></select></label><label>操作权限<select id="agentClientPermission"><option value="read" ${draft.permission === 'read' ? 'selected' : ''}>只读查询</option><option value="write" ${draft.permission === 'write' ? 'selected' : ''}>整理并写入</option>${draft.permission === 'legacy' ? '<option value="legacy" selected>旧版权限组合（请选择新的权限）</option>' : ''}</select></label><p class="settings-hint">已有许可内的新增、追加和更新默认直接写入并保留完整提案记录。删除、分类和工作流仍须完整预览及批准；正文中的命令仅记录。</p><label>预览模式及旧提案的最低确认方式<select id="agentMinimumConfirmation"><option value="agent_attested" ${draft.minimum_confirmation_mode === 'agent_attested' ? 'selected' : ''}>对话内完整预览后确认</option><option value="local_web" ${draft.minimum_confirmation_mode === 'local_web' ? 'selected' : ''}>预览模式必须在本机网页独立批准</option></select></label>${kindsField()}${grantsField()}${scopeField('project_ids', '项目范围', catalog.projects.map(item => ({value:item.id, label:item.name})))}${scopeField('categories', '知识库分类', catalog.categories.map(value => ({value, label:value})))}<div class="settings-actions"><button class="primary-button" type="submit" ${busy ? 'disabled' : ''}>保存授权</button>${button('cancel-form', '取消')}</div></form></section>`;
+      const mode = scopeMode(draft);
+      return `<section class="settings-card agent-client-form" aria-label="客户端授权表单"><h2>${draft.client_id ? '编辑授权' : '接入 AI 客户端'}</h2>
+        <form id="agentClientForm"><label>客户端名称<input id="agentClientName" required maxlength="100" value="${esc(draft.name)}"></label>
+        ${draft.client_id ? '' : `<label>接入方式<select id="agentGuideType"><option value="codex" ${draft.guide === 'codex' ? 'selected' : ''}>Codex</option><option value="generic" ${draft.guide === 'generic' ? 'selected' : ''}>通用 MCP</option></select></label>`}
+        ${draft.fileAccessOnly ? '<p>保存后可在“读取本机文件”中逐个批准文件。</p>' : `
+          <label>工作范围<select id="agentScopeMode"><option value="whole" ${mode === 'whole' ? 'selected' : ''}>整个工作台</option><option value="specified" ${mode === 'specified' ? 'selected' : ''}>指定项目或分类</option>${mode === 'custom' ? '<option value="custom" selected>自定义范围</option>' : ''}</select></label>
+          <div class="agent-authorization-scopes" ${mode === 'whole' ? 'hidden' : ''}>${scopeKeys.map(scopeField).join('')}</div>
+          <label>允许操作<select id="agentClientPermission"><option value="write" ${draft.permission === 'write' ? 'selected' : ''}>日常整理</option><option value="read" ${draft.permission === 'read' ? 'selected' : ''}>只读查询</option>${original.permission === 'legacy' ? `<option value="legacy" ${draft.permission === 'legacy' ? 'selected' : ''}>保留旧版权限组合</option>` : ''}</select></label>
+          ${isCustomDraft() ? kindsField() : `<details id="agentAuthorizationKinds" ${kindsOpen ? 'open' : ''}><summary>自定义条目类型</summary>${kindsField()}</details>`}
+          <details id="agentAuthorizationAdvanced" ${advancedOpen ? 'open' : ''}><summary>高级授权详情</summary><p class="settings-hint">日常编辑默认直接写入，并保留提案和回执。专项能力各自授权。</p><label>预览模式及旧提案的最低确认方式<select id="agentMinimumConfirmation"><option value="agent_attested" ${draft.minimum_confirmation_mode === 'agent_attested' ? 'selected' : ''}>对话内完整预览后确认</option><option value="local_web" ${draft.minimum_confirmation_mode === 'local_web' ? 'selected' : ''}>本机网页独立批准</option></select></label>${grantsField()}</details>`}
+        <p class="agent-authorization-summary"><strong id="agentAuthorizationPreset" ${isCustomDraft() ? '' : 'hidden'}>自定义</strong> <span id="agentAuthorizationSummary" role="status">${esc(authorizationSummary())}</span></p>
+        <div id="agentAuthorizationDiff" tabindex="-1">${diffHtml()}</div>
+        <div id="agentAuthorizationImpact">${policyImpactHtml()}</div>
+        ${draftConflict ? `<p role="status">${esc(draftConflict)}</p>` : ''}
+        ${draftUnavailable ? `<p class="agent-error" role="alert">${esc(draftUnavailable)}</p>${button('reload-authorization', '重新载入授权')}` : ''}
+        <div class="settings-actions"><button class="primary-button" type="submit" ${saveDisabled() ? 'disabled' : ''}>${saveLabel()}</button>${button('cancel-form', '取消')}</div></form></section>`;
+    }
+
+    const clientButton = (client, action, label) => button(action, label, `data-client-id="${esc(client.client_id)}"`);
+    const formatTime = value => value ? new Date(value).toLocaleString() : '暂无记录';
+    const diagnosticResultText = value => value ? `${{running:'检查中', failed:'检查失败', warning:'需要核对', passed:'检查通过'}[value.result]} · ${formatTime(value.started_at)}` : '尚无检查结果';
+
+    function clientState(client) {
+      if (client.recovery_required) return '需要恢复';
+      if (!client.enabled) return '已撤销';
+      return status.enabled ? '授权有效' : '接入已关闭';
+    }
+
+    function clientRange(values, isProject) {
+      if (values.includes('*')) return '全部（含未来新增）';
+      const names = isProject ? new Map(catalog.projects.map(item => [item.id, item.name])) : new Map(catalog.categories.map(name => [name, name]));
+      return values.map(value => names.get(value) ?? `${value}（已失效）`).join('、') || '未授权';
+    }
+
+    function clientDetailHtml(client) {
+      if (!client) return '';
+      const canManage = client.enabled && !client.recovery_required;
+      const hadPending = [registrationPending, filePending, uploadPending, graphPending, deletePending, projectCreationPending].some(operation => operation?.client_id === client.client_id);
+      const graphGrants = client.concept_map_grants?.grants || [];
+      const dormantGrants = client.capability_grants?.grants || [];
+      const task = (action, title, text) => `<article class="agent-task">${clientButton(client, action, title)}<p class="settings-hint">${esc(text)}</p></article>`;
+      return `<section class="settings-card agent-client" aria-labelledby="agentClientDetailTitle">
+        <div class="agent-back-to-clients">${button('back-to-clients', '返回客户端列表')}</div>
+        <div class="agent-section-head"><h2 id="agentClientDetailTitle" tabindex="-1">${esc(client.name)}</h2><span class="agent-client-state">${clientState(client)}</span></div>
+        <section class="agent-detail-section"><h3>当前权限</h3><dl class="agent-status">
+          <dt>项目范围</dt><dd>${esc(clientRange(client.project_ids, true))}</dd>
+          <dt>知识库分类</dt><dd>${esc(clientRange(client.categories, false))}</dd>
+          <dt>条目类型</dt><dd>${esc(client.kinds.map(kind => kindNames[kind] || kind).join('、') || '未授权')}</dd>
+          <dt>允许操作</dt><dd>${esc(permissionName(client.scopes))}${client.scopes.includes('read') && client.scopes.includes('propose') && client.scopes.includes('commit') ? ' · 查看、新建、追加和更新' : ''}</dd>
+          <dt>预览模式及旧提案</dt><dd>${client.minimum_confirmation_mode === 'local_web' ? '本机网页独立批准' : '对话内完整预览后确认'}</dd>
+        </dl>${client.invalid_categories.length || client.invalid_project_ids.length ? '<p class="agent-error">部分授权范围已失效，请编辑授权重新核对。</p>' : ''}
+        ${canManage ? `<div class="settings-actions">${clientButton(client, 'edit', '编辑授权')}${client.kinds.length && scopeMode(client) !== 'whole' ? clientButton(client, 'expand-scope', '改为整个工作台') : ''}</div>` : ''}</section>
+        ${canManage ? `<section class="agent-detail-section"><h3>添加能力</h3><div class="agent-task-grid">
+          ${task('upload-policy', '上传附件', '查看已登记的目标、暂存策略和正式附件许可。')}
+          ${task('graph-grants', '编辑概念图', graphGrants.length ? `已批准 ${graphGrants.length} 项范围，打开查看详情。` : '待办理。选择图或分类后完整预览并批准。')}
+          ${task('files', '读取本机文件', client.active_file_ids.length ? `已登记 ${client.active_file_ids.length} 个文件，打开查看用途及期限。` : '待办理。逐个选择文件、用途和期限。')}
+          ${task('delete-grants', '删除条目', '选择目标范围。每次移入回收站都需要本机网页批准。')}
+          ${task('project-creation-open', '创建项目', client.project_create_grant?.enabled ? '已独立批准。新项目访问取决于当前项目范围。' : '待办理。单独授权创建项目。')}
+          ${task('project-creation-delete', '删除项目', '针对完整项目范围及独立附件办理。')}
+          ${task('project-creation-category', '修改分类', '按分类和操作办理，变更时须完整预览及批准。')}
+          ${task('project-creation-workflow', '修改工作流', '按模板和操作办理，变更时须完整预览及批准。')}
+        </div></section>` : ''}
+        <section class="agent-detail-section"><h3>待处理事项</h3>
+          ${client.recovery_required ? '<p class="agent-error">该客户端有待恢复的管理操作。请按维护说明检查管理日志。</p>' : ''}
+          ${hadPending || pending ? '<p>原操作结果待查询。使用本页的查询按钮查看原请求。</p>' : ''}
+          ${!status.enabled && client.enabled ? '<p>接入已关闭。开启后，客户端可按当前许可访问工作台。</p>' : ''}
+          <button type="button" class="secondary-button" data-page="agent_proposals">查看待批准提案和恢复报告</button>
+        </section>
+        <section class="agent-detail-section"><h3>接入与维护</h3><dl class="agent-status">
+          <dt>客户端标识</dt><dd>${esc(client.client_id)}</dd>
+          <dt>最近客户端请求</dt><dd>${esc(formatTime(client.last_client_request_at))}${client.last_client_request_at ? '（来源未独立验证）' : ''}</dd>
+          <dt>最近连接检查</dt><dd id="agentLastDiagnostic">${esc(diagnosticResultText(client.last_diagnostic))}</dd>
+          <dt>最近连接检查请求</dt><dd>${esc(formatTime(client.last_diagnostic_request_at))}</dd>
+        </dl><div class="settings-actions">${canManage ? [['setup','接入向导'], ['diagnose','检查连接'], ['rotate','轮换凭据'], ['repair','更新服务地址'], ['revoke','撤销授权']].map(([name, label]) => clientButton(client, name, label)).join('') : ''}</div>
+        ${dormantGrants.length ? `<details><summary>高级详情 · ${dormantGrants.length} 项休眠配置</summary><p>这些历史配置当前不生效。实际使用需要单独批准。</p><ul>${dormantGrants.map(grant => `<li>${esc(grantSummary(grant))}</li>`).join('')}</ul></details>` : ''}</section>
+      </section>`;
     }
 
     function paint() {
-      const names = new Map(catalog.projects.map(item => [item.id, item.name]));
-      const rangeText = (values, projects = false) => values.includes('*') ? '全部（含未来新增）' : values.map(value => projects ? names.get(value) || `${value}（已失效）` : value).join('、') || '未授权';
+      const client = catalog.items.find(item => item.client_id === selectedClientId) || catalog.items[0];
+      selectedClientId = client?.client_id || '';
       const stateText = {enabled:'已开启', disabled:'已关闭', uninitialized:'尚未初始化'}[status.runtime_state] || '异常';
-      root.innerHTML = `<div class="settings-stack agent-settings"><section class="settings-card"><div class="agent-section-head"><div><h2>AI Agent 接入</h2><p>当前状态：<strong id="agentRuntimeState">${stateText}</strong></p></div>${button('refresh', '刷新')}</div><dl class="agent-status"><dt>工作空间</dt><dd>${esc(status.workspace_id || '开启接入后初始化')}</dd><dt>服务地址</dt><dd>${esc(status.origin)}</dd><dt>运行设置来源</dt><dd>${esc({cli:'启动参数（本次覆盖）', preference:'本机启动偏好', ui:'本次界面设置'}[status.effective_source] || status.effective_source)}</dd></dl><div class="settings-actions">${button('toggle', status.enabled ? '关闭接入' : '开启接入')}<label><input id="agentStartupPreference" type="checkbox" ${status.startup_preference ? 'checked' : ''}>下次普通启动时开启</label>${button('preference', '保存启动偏好')}</div><p class="settings-hint">关闭接入保留授权与提案。显式启动参数只影响本次，保存的偏好用于下次普通启动。</p>${status.preference_error ? `<p class="agent-error">${esc(status.preference_error)}</p>` : ''}</section><p id="agentFeedback" class="agent-feedback" role="status" aria-live="polite"></p>${pending ? `<section class="settings-card"><p>上次操作结果尚未确定，请先查询，避免重复创建授权。</p>${button('resolve', '查询上次操作')}</section>` : ''}<section class="settings-card"><div class="agent-section-head"><h2>客户端授权</h2>${button('new', '添加客户端', !status.workspace_id ? 'disabled' : '')}</div><p class="settings-hint">授权只作用于当前工作空间；令牌保存在本机私人目录，页面不显示。</p><div class="agent-client-list">${catalog.items.map(client => `<article class="agent-client"><div><strong>${esc(client.name)}</strong><span class="agent-client-state">${client.recovery_required ? '需要恢复' : client.enabled ? '授权有效' : '已撤销'}</span><small>${esc(client.client_id)}</small><p>权限：${esc(permissionName(client.scopes))}</p><p>预览模式及旧提案最低确认：${client.minimum_confirmation_mode === 'local_web' ? '本机网页独立批准' : '对话确认'}</p><p>类型：${esc((client.kinds || ['issue', 'document']).map(kind => kindNames[kind]).join('、'))}</p><p>后续能力：${esc(client.capability_grants?.grants?.map(grantSummary).join('；') || '未配置')}（尚未实现、不可使用）</p>${!client.kinds.length || !(client.project_ids.length || client.categories.length) ? '<p class="settings-hint">无旧业务条目权限；概念图按单独批准范围和基本权限使用，连接成功仅表示接入可达。</p>' : ''}<p>项目：${esc(rangeText(client.project_ids, true))}</p><p>知识库：${esc(rangeText(client.categories))}</p><p>最近客户端请求：${esc(client.last_client_request_at ? new Date(client.last_client_request_at).toLocaleString() : "暂无记录")}（来源未独立验证）</p><p>最近自检请求：${esc(client.last_diagnostic_request_at ? new Date(client.last_diagnostic_request_at).toLocaleString() : "暂无记录")}</p>${client.invalid_categories.length || client.invalid_project_ids.length ? '<p class="agent-error">部分授权范围已失效，请编辑后重新核对。</p>' : ''}</div><div class="settings-actions">${client.enabled && !client.recovery_required ? `${button('edit', '编辑', `data-client-id="${esc(client.client_id)}"`)}${button('setup', '接入向导', `data-client-id="${esc(client.client_id)}"`)}${button('diagnose', '检查连接', `data-client-id="${esc(client.client_id)}"`)}${button('rotate', '轮换凭据', `data-client-id="${esc(client.client_id)}"`)}${button('repair', '更新服务地址', `data-client-id="${esc(client.client_id)}"`)}${button('revoke', '撤销', `data-client-id="${esc(client.client_id)}"`)}` : ''}</div></article>`).join('') || '<p class="empty-state">暂无客户端。先开启接入，再添加并选择授权范围。</p>'}</div></section>${formHtml()}<div id="agentSetupPanel"></div><div id="agentDiagnosticsPanel"></div></div>`;
+      const hasTask = Boolean(setup || diagnostic || files || uploadPanel || graphPanel || deletePanel || projectCreation || projectCreationPending);
+      root.innerHTML = `<div class="settings-stack agent-settings"><section class="settings-card"><div class="agent-section-head"><div><h2>AI Agent 接入</h2><p>当前状态：<strong id="agentRuntimeState">${stateText}</strong></p></div>${button('refresh', '刷新')}</div>
+        <div class="settings-actions">${button('toggle', status.enabled ? '关闭接入' : '开启接入')}<label><input id="agentStartupPreference" type="checkbox" ${status.startup_preference ? 'checked' : ''}>下次普通启动时开启</label>${button('preference', '保存启动偏好')}</div>
+        <details><summary>接入设置详情</summary><dl class="agent-status"><dt>工作空间</dt><dd>${esc(status.workspace_id || '开启接入后初始化')}</dd><dt>服务地址</dt><dd>${esc(status.origin)}</dd><dt>运行设置来源</dt><dd>${esc({cli:'启动参数（本次覆盖）', preference:'本机启动偏好', ui:'本次界面设置'}[status.effective_source] || status.effective_source)}</dd></dl><p class="settings-hint">关闭接入保留授权与提案。显式启动参数只影响本次，保存的偏好用于下次普通启动。</p></details>${status.preference_error ? `<p class="agent-error">${esc(status.preference_error)}</p>` : ''}</section>
+        <p id="agentFeedback" class="agent-feedback" role="status" aria-live="polite"></p>
+        ${managementPendingHtml()}
+        ${registrationPending ? `<section class="settings-card"><p>Codex 接入结果待查询。请求编号：${esc(registrationPending.request_id)}</p>${button('registration-resolve', '查询上次接入结果')}</section>` : ''}
+        <div class="agent-client-layout ${client ? 'has-clients' : ''} ${showClientDetail || hasTask ? 'show-client-detail' : ''} ${draft || hasTask ? 'has-agent-task' : ''}">
+          <section class="settings-card agent-client-sidebar"><div class="agent-section-head"><h2>客户端</h2><button type="button" class="${client ? 'secondary-button' : 'primary-button'}" data-agent-action="new" ${busy ? 'disabled' : ''}>接入 AI 客户端</button></div>
+          <div class="agent-client-list">${catalog.items.map(item => button('select-client', `<strong>${esc(item.name)}</strong><small>${clientState(item)}</small>`, `data-client-id="${esc(item.client_id)}" ${item.client_id === selectedClientId ? 'aria-current="true"' : ''}`)).join('') || '<p class="empty-state">暂无客户端。接入时可以一起选择工作范围和用途。</p>'}</div>
+          ${status.workspace_id ? button('new-file', '添加文件专用客户端') : ''}</section>
+          <div class="agent-client-main">${formHtml()}${clientDetailHtml(client)}<div id="agentSetupPanel"></div><div id="agentDiagnosticsPanel"></div><div class="agent-task-panels settings-stack">${files ? filePanelHtml() : ''}${uploadPanel ? uploadPanelHtml() : ''}${graphPanel ? graphPanelHtml() : ''}${deletePanel ? deletePanelHtml() : ''}${projectCreation || projectCreationPending ? projectCreationHtml() : ''}</div></div>
+        </div></div>`;
       if (setup) paintSetup();
-      const clientHead = root.querySelector('.agent-client-list')?.parentElement.querySelector('.agent-section-head');
-      if (clientHead && status.workspace_id) clientHead.insertAdjacentHTML('beforeend', button('new-file', '添加文件专用客户端'));
-      root.querySelectorAll('.agent-client').forEach((node, index) => {
-        const client = catalog.items[index];
-        if (client.enabled && !client.recovery_required) node.querySelector('.settings-actions')?.insertAdjacentHTML('beforeend', button('files', '具体文件授权', `data-client-id="${esc(client.client_id)}"`));
-        if (client.enabled && !client.recovery_required) node.querySelector('.settings-actions')?.insertAdjacentHTML('beforeend', button('upload-policy', '上传暂存授权', `data-client-id="${esc(client.client_id)}"`));
-        if (client.enabled && !client.recovery_required) node.querySelector('.settings-actions')?.insertAdjacentHTML('beforeend', button('graph-grants', '概念图授权', `data-client-id="${esc(client.client_id)}"`));
-        if (client.enabled && !client.recovery_required) node.querySelector('.settings-actions')?.insertAdjacentHTML('beforeend', button('delete-grants', '删除授权', `data-client-id="${esc(client.client_id)}"`));
-        if (client.enabled && !client.recovery_required) node.querySelector('.settings-actions')?.insertAdjacentHTML('beforeend', button('project-creation-open', '项目创建授权', `data-client-id="${esc(client.client_id)}"`));
-        if (client.enabled && !client.recovery_required) node.querySelector('.settings-actions')?.insertAdjacentHTML('beforeend', button('project-creation-delete', '项目级联删除授权', `data-client-id="${esc(client.client_id)}"`));
-        if (client.enabled && !client.recovery_required) node.querySelector('.settings-actions')?.insertAdjacentHTML('beforeend', button('project-creation-category', '分类变更授权', `data-client-id="${esc(client.client_id)}"`));
-        if (client.enabled && !client.recovery_required) node.querySelector('.settings-actions')?.insertAdjacentHTML('beforeend', button('project-creation-workflow', '工作流变更授权', `data-client-id="${esc(client.client_id)}"`));
-        if (client.project_create_grant) node.querySelector('div')?.insertAdjacentHTML('beforeend', `<p>项目创建权限：${client.project_create_grant.enabled ? '已独立批准（每次仍须网页批准）' : '未启用'}</p>`);
-        if ([5, 6, 7, 8].includes(client.authorization_schema_version)) node.querySelector('div')?.insertAdjacentHTML('beforeend', `<p>已批准图权限：${esc(client.concept_map_grants?.grants?.map(grantSummary).join('；') || '无')}</p>`);
-        if ([6, 7, 8].includes(client.authorization_schema_version)) node.querySelector('div')?.insertAdjacentHTML('beforeend', `<p>已批准删除权限：${esc(client.delete_grants?.grants?.map(grantSummary).join('；') || '无')}（每次仍须本机网页独立批准）</p>`);
-      });
-      if (files) root.querySelector('.agent-settings').insertAdjacentHTML('beforeend', filePanelHtml());
-      if (uploadPanel) root.querySelector('.agent-settings').insertAdjacentHTML('beforeend', uploadPanelHtml());
-      if (graphPanel) root.querySelector('.agent-settings').insertAdjacentHTML('beforeend', graphPanelHtml());
-      if (deletePanel) root.querySelector('.agent-settings').insertAdjacentHTML('beforeend', deletePanelHtml());
-      if (projectCreation || projectCreationPending) root.querySelector('.agent-settings').insertAdjacentHTML('beforeend', projectCreationHtml());
       if (diagnostic) paintDiagnostic();
-      if (registrationPending) {
-        const panel = global.document.createElement('section');
-        panel.className = 'settings-card';
-        panel.innerHTML = `<p>Codex 接入结果待查询；请求编号：${esc(registrationPending.request_id)}</p>${button('registration-resolve', '查询上次接入结果')}`;
-        root.prepend(panel);
-      }
       if (busy) root.querySelectorAll('input, select, textarea, button').forEach(node => { node.disabled = true; });
     }
 
@@ -188,6 +362,7 @@
         const loaded = await request('status');
         if (!valid(version)) return false;
         if (status && status.workspace_id !== loaded.workspace_id) {
+          selectedClientId = ''; showClientDetail = false;
           draft = null; original = ''; setup = null; pending = null; diagnostic = null;
           files = null; filePreview = null; filePending = null;
           uploadPanel = null; uploadPreview = null; uploadPending = null;
@@ -198,6 +373,9 @@
           root.innerHTML = '<div class="empty-state">工作空间已变化，正在重新加载授权…</div>';
         }
         status = loaded;
+        if (!pending && status.workspace_id) {
+          try { pending = JSON.parse(global.sessionStorage.getItem(managementPendingKey()) || 'null'); } catch { pending = null; }
+        }
         projectCreationPreview = null;
         if (!projectCreationPending && status.workspace_id) {
           try { projectCreationPending = JSON.parse(global.sessionStorage.getItem(projectCreationKey()) || 'null'); } catch { projectCreationPending = null; }
@@ -222,6 +400,12 @@
         const clients = await request('clients');
         if (!valid(version)) return false;
         catalog = clients;
+        const recovering = [projectCreationPending, deletePending, graphPending, uploadPending, filePending, registrationPending].find(operation =>
+          operation && catalog.items.some(client => client.client_id === operation.client_id));
+        if (recovering) {
+          selectedClientId = recovering.client_id;
+          showClientDetail = true;
+        }
         if (!preserveDraft) { draft = null; original = ''; }
         busy = false;
         paint();
@@ -244,59 +428,161 @@
       return !isDirty() || confirm({title:'放弃尚未保存的授权？', message:'当前表单尚未保存，继续后将丢弃这些修改。', confirmText:'放弃修改'});
     }
 
-    async function openForm(client = null) {
+    function clientDraft(client, fileOnly = false) {
+      const scopes = client?.scopes || (fileOnly ? ['read'] : writeScopes);
+      return {client_id:client?.client_id || '', expected_version:client?.version || '', name:client?.name || '', guide:'codex',
+        permission:sameMembers(scopes, writeScopes) ? 'write' : sameMembers(scopes, ['read']) ? 'read' : 'legacy',
+        originalScopes:[...scopes], minimum_confirmation_mode:client?.minimum_confirmation_mode || 'agent_attested',
+        kinds:[...(client?.kinds || (fileOnly ? [] : dailyKinds))], project_ids:[...(client?.project_ids || (fileOnly ? [] : ['*']))],
+        categories:[...(client?.categories || (fileOnly ? [] : ['*']))], grants:structuredClone(client?.capability_grants?.grants || []),
+        authorizationSchema:client?.authorization_schema_version || 0, fileAccessOnly:fileOnly};
+    }
+
+    function rememberSpecifiedScopes(value) {
+      specifiedDraft = Object.fromEntries(scopeKeys.map(key => [key, value[key].filter(id => id !== '*')]));
+    }
+
+    function setAllScope(key, all) {
+      if (!draft[key].includes('*')) specifiedDraft[key] = draft[key];
+      draft[key] = all ? ['*'] : specifiedDraft[key];
+    }
+
+    async function readPolicyImpact(value) {
+      if (value.authorizationSchema < 4) return;
+      const version = epoch;
+      draftPolicies = null;
+      try {
+        const policies = await request(`clients/${encodeURIComponent(value.client_id)}/upload-policy`);
+        if (!valid(version) || draft !== value) return;
+        if (policies.expected_version !== value.expected_version) {
+          draftUnavailable = '客户端授权已变化，请重新载入并核对差异。';
+          paint();
+          return;
+        }
+        draftPolicies = policies.items.filter(policy => policy.enabled && policy.client_version === value.expected_version && policy.expires_at * 1000 > Date.now());
+        updateFormSummary();
+      } catch (error) {
+        if (!valid(version) || draft !== value) return;
+        draftUnavailable = `暂时无法核对专项授权。 ${errorText(error)}`;
+        paint();
+      }
+    }
+
+    async function openForm(client = null, {expand = false, fileOnly = false} = {}) {
       if (!await canReplaceForm()) return;
-      draft = {client_id:client?.client_id || '', expected_version:client?.version || '', name:client?.name || '', guide:'codex',
-        permission:client ? client.scopes.length === 1 && client.scopes[0] === 'read' ? 'read' : client.scopes.length === 3 ? 'write' : 'legacy' : 'read',
-        minimum_confirmation_mode:client?.minimum_confirmation_mode || 'agent_attested', kinds:[...(client?.kinds || ['issue', 'document'])], project_ids:[...(client?.project_ids || [])], categories:[...(client?.categories || [])], grants:structuredClone(client?.capability_grants?.grants || []), newAuthorization:client?.authorization_schema_version >= 3};
-      original = JSON.stringify(draft);
+      draft = clientDraft(client, fileOnly);
+      original = structuredClone(draft);
+      rememberSpecifiedScopes(draft);
+      if (expand) for (const key of scopeKeys) draft[key] = ['*'];
+      draftPolicies = draft.authorizationSchema >= 4 ? null : [];
+      draftConflict = '';
+      draftUnavailable = '';
+      advancedOpen = false;
+      kindsOpen = false;
       setup = null;
       paint();
-      find('#agentClientName')?.focus();
+      find(expand ? '#agentScopeMode' : '#agentClientName')?.focus();
+      await readPolicyImpact(draft);
       return true;
     }
 
-    async function perform(route, method, payload) {
+    async function reloadAuthorization() {
+      if (!draft?.client_id) return;
+      const before = draft;
+      const edits = Object.fromEntries(authorizationFields.filter(key => fieldChanged(before, key)).map(key => [key, before[key]]));
+      if (!await load({preserveDraft:true}) || draft !== before) return;
+      const latest = catalog.items.find(client => client.client_id === before.client_id);
+      if (!latest?.enabled || latest.recovery_required) {
+        draftUnavailable = '当前客户端已撤销或需要恢复，表单输入已保留。';
+        paint();
+        return;
+      }
+      original = clientDraft(latest);
+      draft = {...structuredClone(original), ...edits};
+      rememberSpecifiedScopes(draft);
+      draftUnavailable = '';
+      draftConflict = '客户端授权已变化。已载入最新授权并保留本次修改，请重新核对差异。';
+      draftPolicies = draft.authorizationSchema >= 4 ? null : [];
+      paint();
+      find('#agentAuthorizationDiff')?.focus();
+      await readPolicyImpact(draft);
+    }
+
+    async function sendManagement(operation) {
       if (pending) { message('请先查询上次操作结果。', true); return null; }
       const version = epoch;
       let failure = '';
+      let conflict = false;
       busy = true;
-      pending = {route, method, payload:{...payload, request_id:id()}};
+      rememberManagement(operation);
       paint();
       try {
-        const result = await request(route, {method, body:JSON.stringify(pending.payload)});
+        const result = await request(operation.route, {method:operation.method, body:JSON.stringify(operation.payload)});
         if (!valid(version)) return null;
-        pending = null;
+        rememberManagement(null);
         return result;
       } catch (error) {
         if (valid(version)) {
-          if (error.status && error.status < 500) pending = null;
-          failure = `${errorText(error)}${pending ? '；请查询上次操作结果。' : '；输入已保留。'}`;
+          if (error.status && error.status < 500) rememberManagement(null);
+          conflict = operation.authorization && operation.method === 'PATCH' && error.status === 409 && draft?.client_id;
+          failure = `${errorText(error)}。 ${pending ? '请查询上次操作结果。' : '输入已保留。'}`;
         }
         return null;
       } finally {
         if (valid(version)) {
           busy = false;
+          if (conflict) draftUnavailable = '授权已变化，请重新载入授权。';
           paint();
           if (failure) message(failure, true);
+          if (conflict) await reloadAuthorization();
         }
       }
     }
 
+    const perform = (route, method, payload) => sendManagement({route, method, payload:{...payload, request_id:id()}});
+
+    async function finishAuthorization(operation, result) {
+      const created = operation.method === 'POST';
+      selectedClientId = result.client_id;
+      showClientDetail = true;
+      const impacted = draftPolicies?.map(policy => policy.policy_id) || [];
+      const workspace = status.workspace_id;
+      if (!await load() || status.workspace_id !== workspace || selectedClientId !== result.client_id) return;
+      if (created) {
+        notify('授权已保存', '客户端配置已保存到本机私人目录');
+        await showSetup(result.client_id, operation.guide);
+        return;
+      }
+      if (impacted.length) {
+        const version = epoch;
+        try {
+          const policies = await request(`clients/${encodeURIComponent(result.client_id)}/upload-policy`);
+          if (!valid(version) || selectedClientId !== result.client_id) return;
+          const obsolete = policies.items.some(policy => impacted.includes(policy.policy_id) && policy.client_version !== policies.expected_version);
+          message(obsolete ? '授权已保存，原附件许可已失效，可在“上传附件”中重新批准。' : '授权已保存。');
+        } catch (error) {
+          if (valid(version) && selectedClientId === result.client_id) message(`授权已保存。附件许可状态查询失败。 ${errorText(error)}`, true);
+        }
+      } else message('授权已保存。');
+    }
+
     async function saveClient() {
-      if (!draft || busy) return false;
-      if (!draft.name.trim() || draft.permission === 'legacy' || (!draft.newAuthorization && !draft.grants.length && (!draft.kinds.length || !(draft.project_ids.length || draft.categories.length)))) { message('请填写名称、选择权限及旧业务范围，或配置休眠能力。', true); return false; }
-      if (!await confirm({title:'保存当前授权？', message:`${draft.name.trim()}：${draft.permission === 'write' ? '整理并写入' : '只读查询'}`, detail:`确认方式：${draft.minimum_confirmation_mode === 'local_web' ? '本机网页独立批准' : '对话确认'}；类型：${draft.kinds.map(kind => kindNames[kind]).join('、')}；项目：${draft.project_ids.join('、') || '未授权'}；分类：${draft.categories.join('、') || '未授权'}。休眠配置：${draft.grants.map(grantSummary).join('；') || '无'}。休眠能力尚未实现，不可使用，首次启用需重新授权。保存新格式后旧版不能管理授权，降级须停服恢复匹配备份。范围变更会对后续请求和提交生效。`, confirmText:'保存授权'})) return false;
-      const guide = draft.guide;
-      const result = await perform(draft.client_id ? `clients/${draft.client_id}` : 'clients', draft.client_id ? 'PATCH' : 'POST', {
-        workspace_id:status.workspace_id, ...(draft.client_id ? {expected_version:draft.expected_version} : {}), name:draft.name.trim(),
+      if (!draft || saveDisabled()) return false;
+      if (!draft.name.trim() || (!draft.client_id && !draft.fileAccessOnly && !draft.grants.length && !draft.kinds.length)) {
+        message('请填写名称并选择条目类型，或配置休眠能力。', true);
+        return false;
+      }
+      const payload = {
+        request_id:id(), workspace_id:status.workspace_id, ...(draft.client_id ? {expected_version:draft.expected_version} : {}), name:draft.name.trim(),
         ...(draft.fileAccessOnly && !draft.client_id ? {file_access_only:true} : {}),
-        ...((draft.grants.length || draft.newAuthorization) ? {capability_grants:{schema_version:1, grants:draft.grants}} : {}), minimum_confirmation_mode:draft.minimum_confirmation_mode, kinds:draft.kinds, scopes:draft.permission === 'write' ? ['read', 'propose', 'commit'] : ['read'], project_ids:draft.project_ids, categories:draft.categories,
-      });
+        ...(!same(draft.grants, original.grants) ? {capability_grants:{schema_version:1, grants:draft.grants}} : {}),
+        minimum_confirmation_mode:draft.minimum_confirmation_mode, scopes:formScopes(draft),
+        ...Object.fromEntries(['kinds', ...scopeKeys].map(key => [key, fieldChanged(draft, key) ? draft[key] : original[key]])),
+      };
+      const operation = {route:draft.client_id ? `clients/${encodeURIComponent(draft.client_id)}` : 'clients', method:draft.client_id ? 'PATCH' : 'POST', payload, authorization:true, guide:draft.guide};
+      const result = await sendManagement(operation);
       if (!result) return false;
-      await load();
-      notify('授权已保存', '客户端配置已保存到本机私人目录');
-      await showSetup(result.client_id, guide);
+      await finishAuthorization(operation, result);
       return true;
     }
 
@@ -314,7 +600,14 @@
       const stateNames = {created:'待传输', receiving:'传输/校验中', ready:'暂存已校验', consumed:'已消费', expired:'已过期', failed:'已终结'};
       const errorNames = {interrupted:'传输中断', cancelled:'已取消', expired:'已过期', verification_failed:'校验未通过', authorization_changed:'授权已变化', recovery_required:'需核查'};
       const sources = uploadPanel.files.filter(item => item.status === 'active' && item.purposes.includes('attachment_source') && item.expires_at * 1000 > Date.now());
-      return `<section class="settings-card agent-setup" id="agentUploadPanel"><h2>上传暂存授权 · ${esc(uploadPanel.name)}</h2><p>仅允许私人暂存，不创建正式附件、不改正文或附件索引。旧附件来源意向和休眠配置不会自动获得权限。客户端必须同时已有具体目标的业务读取范围。</p><p>每客户端仅一个有效策略；新批准替代旧策略。任何客户端权限修改或凭据轮换都会使策略失效，需重新批准。</p><label>目标类型<select id="agentUploadOwnerKind">${Object.entries({project:'项目独立附件', issue:'问题', todo:'待办', info:'结构化信息', document:'知识文档'}).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label><label>目标稳定ID<input id="agentUploadOwner" maxlength="100" placeholder="填写已有项目或条目的稳定ID"></label><label><input id="agentUploadStream" type="checkbox" checked>允许专用loopback原始字节流（客户端须具备HTTP认证能力）</label><fieldset class="agent-scope"><legend>再次明确允许的本机附件来源</legend>${sources.map(item => `<label><input type="checkbox" data-agent-upload-source="${esc(item.file_id)}">${esc(item.display_name)}（${esc(item.file_id)}）</label>`).join('') || '<p>无有效附件来源。可先逐文件批准attachment_source用途；text_read不属于此用途。</p>'}</fieldset><label>单文件上限（MiB，最高100）<input id="agentUploadMax" type="number" min="1" max="100" value="100"></label><label>策略期限（小时，最长24）<input id="agentUploadDuration" type="number" min="1" max="24" value="1"></label><label><input id="agentAttachmentWrite" type="checkbox">同时明确授权此目标的正式附件创建（记录/项目/文档；仍须完整提案确认）</label><label>正式附件最低确认方式<select id="agentAttachmentConfirmation"><option value="agent_attested">对话内明确确认</option><option value="local_web">本机网页独立批准</option></select></label><p>共同授权后再建立新暂存，然后生成附件提案。重批或修改客户端会使旧策略失效，不迁移旧ready；客户端须已有读取、提案及提交权限。</p>${button('upload-preview', '预览暂存及附件授权')}${preview ? `<div id="agentUploadPreview"><h3>完整暂存授权预览</h3><p>客户端：${esc(preview.client_name)}（${esc(preview.client_id)}）</p><p>目标：${esc(preview.owner.title)}（${esc(preview.owner.kind)} / ${esc(preview.owner.id)}）</p><p>字节流：${preview.policy.stream ? '允许' : '不允许'}；大小上限：${preview.policy.max_bytes / 1048576} MiB；到期：${esc(new Date(preview.policy.expires_at * 1000).toLocaleString())}</p><p>本机来源：${esc(preview.sources.map(item => `${item.display_name} / ${item.file_id} / ${item.source_revision}`).join('；') || '未授权')}</p><p>${preview.policy.attachment_write ? `正式附件：允许此目标 create；预览模式及旧提案最低确认：${preview.policy.attachment_write.minimum_confirmation_mode === 'local_web' ? '本机网页独立批准' : '对话内明确确认'}` : '正式附件：未授权'}</p><p>${esc(preview.disclosure)}</p><details><summary>完整字段和版本依据</summary><pre>${esc(JSON.stringify({policy:preview.policy, owner:preview.owner, expected_version:preview.expected_version, preview_digest:preview.preview_digest}, null, 2))}</pre></details>${button('upload-confirm', '明确批准此暂存策略')}${button('upload-cancel-preview', '取消预览')}</div>` : ''}${uploadPending ? `<p>原操作结果待查询：${esc(uploadPending.request_id)}</p>${button('upload-resolve', '查询原暂存授权结果')}` : ''}<h3>已登记策略</h3>${uploadPanel.items.map(policy => `<p>${esc(policy.policy_id)} · ${esc(policy.owner_kind)} / ${esc(policy.owner_id)} · ${policy.enabled && policy.client_version === uploadPanel.expected_version && policy.expires_at * 1000 > Date.now() ? '当前有效' : '已失效'} · ${policy.attachment_write ? '含正式附件创建许可' : '仅暂存'} · ${esc(new Date(policy.expires_at * 1000).toLocaleString())}</p>`).join('') || '<p>尚无策略。</p>'}${button('upload-revoke', '撤销此客户端暂存策略')}<p>单文件100MiB、客户端500MiB、空间1GiB；并发2/客户端、4/空间。会话保留24小时；失败或删除未完成的占用不提前释放。原始流空闲5秒、总60秒；本机源仍有操作系统等待边界。</p><div class="settings-actions">${button('upload-report', '查看当前空间暂存状态')}${button('upload-recover', '恢复已接受暂存')}${button('upload-cleanup', '清理过期或已消费暂存')}</div>${uploadPanel.sessions ? `<div id="agentUploadSessions">${uploadPanel.sessions.map(item => `<p>${esc(item.filename)} · ${esc(item.upload_id)} · ${esc(stateNames[item.state] || item.state)} · ${item.sealed?.bytes ?? 0}/${item.declared_bytes} 字节 · ${item.binding ? '已绑定，受保护' : '未绑定'} · ${item.removed ? '已安全回收字节' : '仍计入预算'}${item.error ? ` · ${esc(errorNames[item.error] || item.error)}` : ''}</p>`).join('') || '<p>没有暂存会话。</p>'}</div>` : ''}${button('upload-close', '关闭暂存授权')}</section>`;
+      const policyState = policy => {
+        if (!policy.enabled) return '已撤销';
+        if (policy.expires_at * 1000 <= Date.now()) return '已过期';
+        if (policy.client_version !== uploadPanel.expected_version) return '授权已变化，待重新批准';
+        if (!status.enabled) return '接入已关闭';
+        return '已批准，使用时校验目标及来源';
+      };
+      return `<section class="settings-card agent-setup" id="agentUploadPanel"><h2>上传附件 · ${esc(uploadPanel.name)}</h2><p>暂存策略允许上传到私人暂存区。创建正式附件需同时批准指定目标的附件许可，并具备该目标的业务读取权限。文件来源还须有对应的有效文件授权。</p><p>每客户端仅一个有效策略；新批准替代旧策略。任何客户端权限修改或凭据轮换都会使策略失效，需重新批准。</p><label>目标类型<select id="agentUploadOwnerKind">${Object.entries({project:'项目独立附件', issue:'问题', todo:'待办', info:'结构化信息', document:'知识文档'}).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label><label>目标稳定ID<input id="agentUploadOwner" maxlength="100" placeholder="填写已有项目或条目的稳定ID"></label><label><input id="agentUploadStream" type="checkbox" checked>允许专用loopback原始字节流（客户端须具备HTTP认证能力）</label><fieldset class="agent-scope"><legend>再次明确允许的本机附件来源</legend>${sources.map(item => `<label><input type="checkbox" data-agent-upload-source="${esc(item.file_id)}">${esc(item.display_name)}（${esc(item.file_id)}）</label>`).join('') || '<p>无有效附件来源。可先逐文件批准attachment_source用途；text_read不属于此用途。</p>'}</fieldset><label>单文件上限（MiB，最高100）<input id="agentUploadMax" type="number" min="1" max="100" value="100"></label><label>策略期限（小时，最长24）<input id="agentUploadDuration" type="number" min="1" max="24" value="1"></label><label><input id="agentAttachmentWrite" type="checkbox">同时明确授权此目标的正式附件创建（记录、项目或文档）</label><label>正式附件最低确认方式<select id="agentAttachmentConfirmation"><option value="agent_attested">对话内明确确认</option><option value="local_web">本机网页独立批准</option></select></label><p>共同授权后建立新的暂存，再提交附件提案。默认直接写入并保留完整提案及回执。显式预览按最低确认方式批准。客户端须有读取、提案和提交权限。</p>${button('upload-preview', '预览暂存及附件授权')}${preview ? `<div id="agentUploadPreview"><h3>完整暂存授权预览</h3><p>客户端：${esc(preview.client_name)}（${esc(preview.client_id)}）</p><p>目标：${esc(preview.owner.title)}（${esc(preview.owner.kind)} / ${esc(preview.owner.id)}）</p><p>字节流：${preview.policy.stream ? '允许' : '不允许'}；大小上限：${preview.policy.max_bytes / 1048576} MiB；到期：${esc(new Date(preview.policy.expires_at * 1000).toLocaleString())}</p><p>本机来源：${esc(preview.sources.map(item => `${item.display_name} / ${item.file_id} / ${item.source_revision}`).join('；') || '未授权')}</p><p>${preview.policy.attachment_write ? `正式附件：允许此目标 create；预览模式及旧提案最低确认：${preview.policy.attachment_write.minimum_confirmation_mode === 'local_web' ? '本机网页独立批准' : '对话内明确确认'}` : '正式附件：未授权'}</p><p>${esc(preview.disclosure)}</p><details><summary>完整字段和版本依据</summary><pre>${esc(JSON.stringify({policy:preview.policy, owner:preview.owner, expected_version:preview.expected_version, preview_digest:preview.preview_digest}, null, 2))}</pre></details>${button('upload-confirm', '明确批准此暂存策略')}${button('upload-cancel-preview', '取消预览')}</div>` : ''}${uploadPending ? `<p>原操作结果待查询：${esc(uploadPending.request_id)}</p>${button('upload-resolve', '查询原暂存授权结果')}` : ''}<h3>已登记策略</h3>${uploadPanel.items.map(policy => `<p>${esc(policy.policy_id)} · ${esc(policy.owner_kind)} / ${esc(policy.owner_id)} · ${policyState(policy)} · ${policy.attachment_write ? '含正式附件创建许可' : '仅暂存'} · ${esc(new Date(policy.expires_at * 1000).toLocaleString())}</p>`).join('') || '<p>尚无策略。</p>'}${button('upload-revoke', '撤销此客户端暂存策略')}<p>单文件100MiB、客户端500MiB、空间1GiB；并发2/客户端、4/空间。会话保留24小时；失败或删除未完成的占用不提前释放。原始流空闲5秒、总60秒；本机源仍有操作系统等待边界。</p><div class="settings-actions">${button('upload-report', '查看当前空间暂存状态')}${button('upload-recover', '恢复已接受暂存')}${button('upload-cleanup', '清理过期或已消费暂存')}</div>${uploadPanel.sessions ? `<div id="agentUploadSessions">${uploadPanel.sessions.map(item => `<p>${esc(item.filename)} · ${esc(item.upload_id)} · ${esc(stateNames[item.state] || item.state)} · ${item.sealed?.bytes ?? 0}/${item.declared_bytes} 字节 · ${item.binding ? '已绑定，受保护' : '未绑定'} · ${item.removed ? '已安全回收字节' : '仍计入预算'}${item.error ? ` · ${esc(errorNames[item.error] || item.error)}` : ''}</p>`).join('') || '<p>没有暂存会话。</p>'}</div>` : ''}${button('upload-close', '关闭暂存授权')}</section>`;
     }
 
     async function uploadAction(name, key) {
@@ -386,7 +679,7 @@
       if (projectCreation?.category || projectCreationPending?.category) return categoryGrantHtml();
       if (projectCreation?.deletion || projectCreationPending?.deletion) return projectDeletionHtml();
       const client = catalog.items.find(item => item.client_id === projectCreation?.client_id);
-      return `<section class="settings-card agent-setup" id="agentProjectCreationPanel"><h2>项目创建授权${client ? ' · ' + esc(client.name) : ''}</h2><p>仅本机独立批准后允许生成单个新项目提案；不会自动授予访问新项目的权限。</p>${projectCreation ? `<p>当前：${projectCreation.grant.enabled ? '已启用' : '未启用'}</p>${button('project-creation-preview', '查看完整项目创建授权预览')}${projectCreation.grant.enabled ? button('project-creation-revoke','撤销项目创建授权') : ''}` : ''}${projectCreationPreview ? `<h3>完整项目创建授权预览</h3><p>${esc(projectCreationPreview.disclosure)}</p><pre id="agentProjectCreationFull">${esc(JSON.stringify(projectCreationPreview,null,2))}</pre>${button('project-creation-confirm','明确批准项目创建授权')}${button('project-creation-cancel','取消预览')}` : ''}${projectCreationPending ? button('project-creation-resolve','查询原项目创建授权结果') : button('project-creation-close','关闭项目创建授权')}</section>`;
+      return `<section class="settings-card agent-setup" id="agentProjectCreationPanel"><h2>项目创建授权${client ? ' · ' + esc(client.name) : ''}</h2><p>本机批准此授权后，客户端可以提交新建项目提案。已授权全部项目的客户端可按原权限访问新项目；使用指定范围的客户端可在项目创建后单独获批访问。</p>${projectCreation ? `<p>当前：${projectCreation.grant.enabled ? '已启用' : '未启用'}</p>${button('project-creation-preview', '查看完整项目创建授权预览')}${projectCreation.grant.enabled ? button('project-creation-revoke','撤销项目创建授权') : ''}` : ''}${projectCreationPreview ? `<h3>完整项目创建授权预览</h3><p>${esc(projectCreationPreview.disclosure)}</p><pre id="agentProjectCreationFull">${esc(JSON.stringify(projectCreationPreview,null,2))}</pre>${button('project-creation-confirm','明确批准项目创建授权')}${button('project-creation-cancel','取消预览')}` : ''}${projectCreationPending ? button('project-creation-resolve','查询原项目创建授权结果') : button('project-creation-close','关闭项目创建授权')}</section>`;
     }
     function categoryGrantHtml() {
       const panel = projectCreation;
@@ -642,8 +935,17 @@
       }
     }
 
+    function fileGrantState(item) {
+      const client = catalog.items.find(record => record.client_id === files.client_id);
+      if (item.status === 'revoked') return '已撤销';
+      if (item.expires_at * 1000 <= Date.now()) return '已过期';
+      if (!client?.active_file_ids.includes(item.file_id)) return '待重新批准';
+      if (!status.enabled || !client.enabled) return '接入暂不可用';
+      return '已批准，读取时校验源文件';
+    }
+
     function filePanelHtml() {
-      return `<section class="settings-card agent-setup" id="agentFilesPanel"><h2>具体文件授权 · ${esc(files.name)}</h2><p>仅支持Windows固定NTFS卷上的普通文件。确认前只查看文件属性，不读取正文。客户端可能把读取内容发送到外部模型服务；文件不会自动入库。附件来源本身仅是意向；上传暂存需另行明确批准，正式附件尚未开放。</p><label>本机文件绝对路径<input id="agentFilePath" placeholder="输入盘符开头的完整文件路径" maxlength="240"></label><label>用途<select id="agentFilePurpose"><option value="text_read">读取文本</option><option value="attachment_source">仅作为后续附件来源</option></select></label><label>编码<select id="agentFileEncoding">${['auto', 'utf-8', 'utf-16-le', 'utf-16-be', 'ascii', 'gb18030', 'cp1252', 'binary'].map(value => `<option>${value}</option>`).join('')}</select></label><label>最大大小（MiB，默认10，最高100）<input id="agentFileMax" type="number" min="1" max="100" value="10"></label><label>期限（小时，默认1，最长24）<input id="agentFileDuration" type="number" min="1" max="24" value="1"></label>${button('file-preview', '检查文件属性并预览授权')}${filePreview ? filePreviewHtml() : ''}${filePending ? `<p>结果待查询，请勿重复授权。请求编号：${esc(filePending.request_id)}</p>${button('file-resolve', '查询文件授权结果')}` : ''}<p>每段最多读取64KiB原始字节，每段都会重新校验完整文件。5秒截止在读块之间检查，操作系统同步等待可能更长。撤销前已获发布许可的响应可能延后到达，已发送内容不能收回。</p>${files.items.map(item => `<article><p>${esc(item.path)} · ${esc(item.purposes.join(' / '))} · ${esc(item.status)} · ${esc(new Date(item.expires_at * 1000).toLocaleString())}</p><small>${esc(item.file_id)} / ${esc(item.source_revision)}</small>${item.status === 'active' ? button('file-revoke', '撤销文件授权', `data-client-id="${esc(item.file_id)}"`) : ''}</article>`).join('') || '<p>尚无具体文件授权。</p>'}${button('files-close', '关闭文件授权')}</section>`;
+      return `<section class="settings-card agent-setup" id="agentFilesPanel"><h2>具体文件授权 · ${esc(files.name)}</h2><p>仅支持Windows固定NTFS卷上的普通文件。确认前只查看文件属性，不读取正文。客户端可能把读取内容发送到外部模型服务；文件不会自动入库。要将文件用于正式附件，请选择附件来源用途，再到“上传附件”办理目标的暂存策略和正式附件许可。</p><label>本机文件绝对路径<input id="agentFilePath" placeholder="输入盘符开头的完整文件路径" maxlength="240"></label><label>用途<select id="agentFilePurpose"><option value="text_read">读取文本</option><option value="attachment_source">仅作为后续附件来源</option></select></label><label>编码<select id="agentFileEncoding">${['auto', 'utf-8', 'utf-16-le', 'utf-16-be', 'ascii', 'gb18030', 'cp1252', 'binary'].map(value => `<option>${value}</option>`).join('')}</select></label><label>最大大小（MiB，默认10，最高100）<input id="agentFileMax" type="number" min="1" max="100" value="10"></label><label>期限（小时，默认1，最长24）<input id="agentFileDuration" type="number" min="1" max="24" value="1"></label>${button('file-preview', '检查文件属性并预览授权')}${filePreview ? filePreviewHtml() : ''}${filePending ? `<p>结果待查询，请勿重复授权。请求编号：${esc(filePending.request_id)}</p>${button('file-resolve', '查询文件授权结果')}` : ''}<p>每段最多读取64KiB原始字节，每段都会重新校验完整文件。5秒截止在读块之间检查，操作系统同步等待可能更长。撤销前已获发布许可的响应可能延后到达，已发送内容不能收回。</p>${files.items.map(item => `<article><p>${esc(item.path)} · ${esc(item.purposes.join(' / '))} · ${fileGrantState(item)} · 到期 ${esc(formatTime(item.expires_at * 1000))}</p><small>${esc(item.file_id)} / ${esc(item.source_revision)}</small>${item.status === 'active' ? button('file-revoke', '撤销文件授权', `data-client-id="${esc(item.file_id)}"`) : ''}</article>`).join('') || '<p>尚无具体文件授权。</p>'}${button('files-close', '关闭文件授权')}</section>`;
     }
 
     async function fileAction(name, key) {
@@ -781,6 +1083,10 @@
     function paintDiagnostic() {
       const panel = find('#agentDiagnosticsPanel');
       if (!panel || !diagnostic) return;
+      const client = catalog.items.find(item => item.client_id === diagnostic.client_id);
+      if (client) client.last_diagnostic = {result:diagnostic.result, started_at:diagnostic.started_at};
+      const summary = find('#agentLastDiagnostic');
+      if (summary && client?.client_id === selectedClientId) summary.textContent = diagnosticResultText(client.last_diagnostic);
       const labels = {service:'服务', authorization:'授权', configuration:'配置', python:'Python 与桥接', codex:'Codex 环境', mcp:'MCP 握手与工具', read:'只读请求'};
       const states = {passed:'通过', failed:'失败', skipped:'未执行', warning:'需核对'};
       panel.innerHTML = `<section class="settings-card agent-diagnostic"><h2>连接检查 · ${diagnostic.state === 'running' ? '检查中…' : '检查完成'}</h2><p class="settings-hint">本机自检不会写入业务内容；握手成功不表示当前 Codex 聊天已加载工具。</p><p>开始时间：${esc(new Date(diagnostic.started_at).toLocaleString())}</p><ol>${diagnostic.steps.map(step => `<li><strong>${esc(labels[step.name] || step.name)}：${esc(states[step.state] || step.state)}</strong><p>${esc(step.message)}</p><small>${esc(new Date(step.checked_at).toLocaleString())}</small></li>`).join('') || '<li>正在运行有超时限制的环境与桥接检查…</li>'}</ol><p id="agentDiagnosticPolling" role="status"></p></section>`;
@@ -806,6 +1112,27 @@
     async function action(name, clientId, grantIndex) {
       if (busy || registrationConfirming) return;
       if (projectCreationConfirming) return;
+      if (name === 'select-client' || name === 'back-to-clients') {
+        if (isBusy()) { message('请先查询原管理操作的结果。', true); return; }
+        if (!await canReplaceForm()) return;
+        if (name === 'select-client' && !catalog.items.some(item => item.client_id === clientId)) return;
+        if (name === 'back-to-clients' || selectedClientId !== clientId) {
+          epoch += 1;
+          global.clearTimeout(pollTimer);
+          draft = null; original = ''; setup = null; diagnostic = null;
+          registration = null; registrationResult = null;
+          files = null; filePreview = null;
+          uploadPanel = null; uploadPreview = null;
+          graphPanel = null; graphPreview = null;
+          deletePanel = null; deletePreview = null;
+          projectCreation = null; projectCreationPreview = null;
+        }
+        showClientDetail = name === 'select-client';
+        if (showClientDetail) selectedClientId = clientId;
+        paint();
+        find(showClientDetail ? '#agentClientDetailTitle' : '[data-agent-action="select-client"][aria-current]')?.focus();
+        return;
+      }
       if (projectCreationPending && !['project-creation-resolve','refresh'].includes(name)) { message('请先查询原项目创建授权操作。',true); return; }
       if (name.startsWith('project-creation-')) {
         if (deletePending || graphPending || uploadPending || filePending || registrationPending || pending) { message('请先查询其他未确认的管理操作。',true); return; }
@@ -820,8 +1147,7 @@
       if (name === 'files' || name.startsWith('file-') || name === 'files-close') return fileAction(name, clientId);
       if (filePending && name !== 'refresh') { message('请先查询文件授权原请求结果。', true); return; }
       if (name === 'new-file') {
-        if (await openForm()) { draft.fileAccessOnly = true; draft.newAuthorization = true; draft.kinds = []; draft.project_ids = []; draft.categories = []; original = JSON.stringify(draft); paint(); message('创建只读文件专用客户端：保持空条目类型和业务范围，保存后通过“具体文件授权”逐个批准文件。'); }
-        return;
+        return openForm(null, {fileOnly:true});
       }
       if (name === 'remove-grant' && draft) {
         draft.grants.splice(Number(grantIndex), 1); paint(); return;
@@ -838,7 +1164,7 @@
         const mode = find('#agentGrantMode').value;
         if (['items.delete', 'projects.create', 'projects.delete', 'categories.write', 'workflows.write'].includes(capability) && mode !== 'local_web') { message('该能力必须在本机网页独立批准。', true); return; }
         draft.grants.push({capability, operations, resources:[resource], minimum_confirmation_mode:mode});
-        draft.newAuthorization = true; paint(); return;
+        paint(); return;
       }
       if (name === 'registration-resolve' && registrationPending) {
         const version = epoch;
@@ -859,8 +1185,16 @@
       if (name === 'registration-confirm') return registerCodex();
       if (name === 'registration-cancel') { registration = null; paintSetup(); return; }
       const client = catalog.items.find(item => item.client_id === clientId);
+      if (name === 'new' && !status.workspace_id) {
+        if (!await confirm({title:'开启 AI Agent 接入？', message:'开启后将在当前工作空间初始化本机接入。启动偏好保持原设置。', confirmText:'开启接入'})) return;
+        const result = await perform('runtime', 'PATCH', {workspace_id:status.workspace_id, expected_version:status.version, enabled:true});
+        if (result && await load()) await openForm();
+        return;
+      }
       if (name === 'new') return openForm();
-      if (name === 'edit') return openForm(client);
+      if (name === 'edit' && client) return openForm(client);
+      if (name === 'expand-scope' && client && scopeMode(client) !== 'whole') return openForm(client, {expand:true});
+      if (name === 'reload-authorization') return reloadAuthorization();
       if (name === 'cancel-form') { if (await canReplaceForm()) { draft = null; original = ''; paint(); } return; }
       if (name === 'refresh') { if (await canReplaceForm()) await load(); return; }
       if (name === 'setup') return showSetup(clientId);
@@ -897,19 +1231,52 @@
       }
       if (name === 'resolve') {
         if (!pending) return;
+        const operation = pending;
+        const version = epoch;
+        busy = true;
+        paint();
         try {
-          const result = await request(`operations/${encodeURIComponent(pending.payload.request_id)}`);
-          if (result.state && result.state !== 'completed') { message('上次操作需要恢复，请按维护说明检查管理日志。', true); return; }
-          const created = pending.route === 'clients' && pending.method === 'POST';
-          const clientId = result.result?.client_id;
-          pending = null;
-          await load({preserveDraft:!created});
-          if (created && clientId) await showSetup(clientId);
-          message('已查到上次操作结果，请核对列表；编辑表单请重新读取客户端后再保存。');
+          const result = await request(`operations/${encodeURIComponent(operation.payload.request_id)}`);
+          if (!valid(version)) return;
+          busy = false;
+          if (result.state && result.state !== 'completed') {
+            paint();
+            message(result.state === 'abandoned' ? '原操作已放弃，请核对当前授权。' : '上次操作需要恢复，请按维护说明检查管理日志。', true);
+            if (result.state === 'abandoned') { rememberManagement(null); await load({preserveDraft:true}); }
+            return;
+          }
+          rememberManagement(null);
+          if (operation.authorization && result.result?.client_id) await finishAuthorization(operation, result.result);
+          else { await load({preserveDraft:true}); message('已查到上次操作结果。'); }
         } catch (error) {
-          if (error.status === 404) { pending = null; message('未找到已接受的操作，可重新核对后提交。'); }
-          else message(errorText(error), true);
+          if (!valid(version)) return;
+          busy = false;
+          if (error.status === 404) {
+            pendingNotFound = true;
+            paint();
+            message(operation.queryOnly ? '暂未找到原操作。请保留请求编号并继续查询。' : '暂未找到原操作。可继续查询或按原请求编号重试。');
+          }
+          else { paint(); message(errorText(error), true); }
         }
+        return;
+      }
+      if (name === 'retry-pending' && pending && pendingNotFound && !pending.queryOnly) {
+        const operation = pending;
+        rememberManagement(null);
+        const result = await sendManagement(operation);
+        if (result && operation.authorization) await finishAuthorization(operation, result);
+        else if (result) { await load({preserveDraft:true}); message('原操作已完成。'); }
+        return;
+      }
+      if (name === 'dismiss-missing-management' && pendingNotFound && pending?.queryOnly) {
+        const operation = pending;
+        const version = epoch;
+        if (!await confirm({title:'结束原操作查询？', message:'请核对客户端列表和当前授权。若原请求仍在服务端处理中，结束查询后它仍可能完成。',
+          detail:`请求编号 ${operation.payload.request_id}`, confirmText:'结束查询'})) return;
+        if (!valid(version) || pending !== operation || !pendingNotFound) return;
+        rememberManagement(null);
+        await load({preserveDraft:true});
+        message('已结束查询，请核对当前授权后再提交。');
         return;
       }
       if (pending) { message('请先查询上次操作结果。', true); return; }
@@ -932,7 +1299,16 @@
     root.addEventListener('click', event => {
       if (!isActive()) return;
       const trigger = event.target.closest('[data-agent-action]');
-      if (trigger) { event.preventDefault(); action(trigger.dataset.agentAction, trigger.dataset.clientId, trigger.dataset.grantIndex).catch(error => message(errorText(error), true)); }
+      if (!trigger) return;
+      event.preventDefault();
+      const {agentAction, clientId, grantIndex} = trigger.dataset;
+      const taskPanels = {files:'#agentFilesPanel', 'upload-policy':'#agentUploadPanel', 'graph-grants':'#agentGraphGrantsPanel', 'delete-grants':'#agentDeleteGrantsPanel',
+        'project-creation-open':'#agentProjectCreationPanel', 'project-creation-delete':'#agentProjectDeletionPanel', 'project-creation-category':'#agentCategoryGrantPanel', 'project-creation-workflow':'#agentWorkflowGrantPanel'};
+      action(agentAction, clientId, grantIndex).then(() => {
+        if (!isActive() || clientId !== selectedClientId || !taskPanels[agentAction]) return;
+        const heading = find(`${taskPanels[agentAction]} h2`);
+        if (heading) { heading.tabIndex = -1; heading.focus(); }
+      }).catch(error => message(errorText(error), true));
     });
     root.addEventListener('submit', event => {
       if (isActive() && event.target.id === 'agentClientForm') { event.preventDefault(); saveClient().catch(error => message(errorText(error), true)); }
@@ -945,10 +1321,22 @@
         find('#agentRegistrationPreview')?.remove();
       }
       if (!draft) return;
-      if (event.target.id === 'agentClientName') draft.name = event.target.value;
+      if (event.target.id === 'agentClientName') {
+        draft.name = event.target.value;
+        updateFormSummary();
+      }
+      if (event.target.dataset.agentSearch) {
+        const key = event.target.dataset.agentSearch;
+        const query = event.target.value.trim().toLocaleLowerCase();
+        for (const input of root.querySelectorAll(`[data-agent-scope="${key}"]`)) {
+          input.parentElement.hidden = !input.parentElement.textContent.toLocaleLowerCase().includes(query);
+        }
+      }
     });
     root.addEventListener('toggle', event => {
       if (setup && event.target.hasAttribute?.('data-agent-manual')) setup.manualOpen = event.target.open;
+      if (draft && event.target.id === 'agentAuthorizationAdvanced') advancedOpen = event.target.open;
+      if (draft && event.target.id === 'agentAuthorizationKinds') kindsOpen = event.target.open;
     }, true);
     root.addEventListener('change', event => {
       if (!isActive() || busy) return;
@@ -996,14 +1384,33 @@
         return;
       }
       if (!draft) return;
+      if (node.id === 'agentScopeMode') {
+        for (const key of scopeKeys) setAllScope(key, node.value === 'whole');
+        paint();
+        find('#agentScopeMode')?.focus();
+        return;
+      }
       if (node.id === 'agentGrantCapability') { draft.grantCapability = node.value; paint(); return; }
       if (node.id === 'agentGrantResource') { draft.grantResource = node.value; paint(); return; }
       if (node.id === 'agentMinimumConfirmation') draft.minimum_confirmation_mode = node.value;
       if (node.id === 'agentClientPermission') draft.permission = node.value;
       if (node.id === 'agentGuideType') draft.guide = node.value;
-      if (node.dataset.agentKind) draft.kinds = [...root.querySelectorAll('[data-agent-kind]:checked')].map(input => input.dataset.agentKind);
-      if (node.dataset.agentAll) { draft[node.dataset.agentAll] = node.checked ? ['*'] : []; paint(); }
-      if (node.dataset.agentScope) draft[node.dataset.agentScope] = [...root.querySelectorAll(`[data-agent-scope="${node.dataset.agentScope}"]:checked`)].map(input => input.value);
+      if (node.dataset.agentKind) {
+        const kind = node.dataset.agentKind;
+        draft.kinds = node.checked ? [...draft.kinds, kind] : draft.kinds.filter(value => value !== kind);
+      }
+      if (node.dataset.agentAll) {
+        const key = node.dataset.agentAll;
+        setAllScope(key, node.checked);
+        paint();
+        find(scopeMode(draft) === 'whole' ? '#agentScopeMode' : `[data-agent-all="${key}"]`)?.focus();
+        return;
+      }
+      if (node.dataset.agentScope) {
+        const key = node.dataset.agentScope;
+        draft[key] = node.checked ? [...draft[key], node.value] : draft[key].filter(value => value !== node.value);
+      }
+      if (node.closest('#agentClientForm')) updateFormSummary();
     });
     return {load, isDirty, isBusy, saveClient, deactivate:() => { epoch += 1; busy = false; global.clearTimeout(pollTimer); }, discard:() => { draft = null; original = ''; }};
   }

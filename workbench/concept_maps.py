@@ -222,7 +222,7 @@ class ConceptMapRepository:
             if not relation_count:
                 relation_count = sum(1 for edge in item.get("edges", []) if isinstance(edge, dict) and edge.get("label"))
             maps.append({key: item.get(key) for key in ("id", "title", "project_id", "focus_question", "category", "created", "updated")} | {"category": str(item.get("category") or "未分类"), "revision": content_revision(raw), "node_count": concept_count, "relation_count": relation_count, "edge_count": len(item.get("edges", []))})
-        return sorted(maps, key=lambda item: item.get("updated", ""), reverse=True)
+        return sorted(maps, key=lambda item: str(item.get("updated") or ""), reverse=True)
 
     def categories(self, *, strict=False) -> list[str]:
         path = self.config_dir / "concept-map-categories.json"
@@ -371,6 +371,11 @@ class ConceptMapRepository:
             if normalized['project_id'] != current.get('project_id'):
                 self._check_project(normalized['project_id'])
             check_map_category(payload, lambda: self.categories(strict=True))
+            if 'project_id' in payload and payload.keys() <= {'project_id', 'expected_revision'}:
+                # A gallery reassignment must not upgrade legacy graphs or rebuild nodes and edges.
+                if current.get('id') != map_id:
+                    raise ValueError('概念图编号与文件不一致，无法变更所属项目')
+                normalized = {'project_id': normalized['project_id']}
         item = {**current, **normalized, 'id':map_id, 'updated':managed_time or now_iso()}
         item.pop('revision', None)
         item.pop('expected_revision', None)

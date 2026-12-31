@@ -11,8 +11,11 @@
 | DG-02b | 已完成 | 两类图库、应用装配、样式和页面资源，迁移浏览器工作流并验证 G01—G09。 |
 | DG-03 | 已完成 | 网格与列表、只读缩略图、按需加载、资源释放、窄屏布局及 G10—G12。 |
 | DG-04 | 已完成 | 综合浏览器验收、全量门禁、文档和发布核对。 |
+| DG-05 | 已完成 | 单张存量概念图修改项目或解除绑定，核对旧图、版本、授权、历史与筛选。 |
 
 ## 实施日志
+
+2026-12-31 在 `16366ce` 上追加 DG-05。用户要求两类图都能从「更多」变更项目，取代初版对存量概念图的限制。D6 复用现有 PATCH 和版本前置条件，仅变更归属时保留旧图的版本与结构。预计修改图库控制器、概念图菜单与仓储、页面资源、使用说明及验收。用隔离 HTTP 和浏览器测试核对绑定、解除、失联、超长 ID、版本冲突、分类、历史和授权。不迁移存量数据。
 
 2026-12-31 启动 DG-01。D1 采用按接口来源标记的只读摘要，项目、分类、类型和搜索相交，管理时保留类型边界。预计修改 `js/features/drawing-gallery-model.js` 和独立测试，暂不加载到页面。风险包括同名跨域、空目录、失联项目、异常占位和排序不稳。并行核对后续写入、浏览器选择器与缩略图依赖，按表中顺序集成。所有验收使用一次性目录及浏览器配置。
 
@@ -28,7 +31,7 @@
 
 `python -m unittest -v test_mind_map_gallery test_mind_maps test_concept_maps test_agent_concept_maps test_concept_map_ids test_category_changes` 86 项通过。补充坏目录及导图长 ID 用例后，`python -m unittest -v test_mind_map_gallery test_concept_maps` 22 项通过。后续接入网页创建及移动。
 
-2026-12-31 DG-02b 完成。接入 `drawing-gallery.js`、`drawing-gallery-dialogs.js`，同步两类图的 JS、应用入口、HTML、样式与资源版本，更新 README、架构和仓库指引。原 API 上增加网页调用条件，导图草稿可保留失效目标的重选状态。G01—G09 的 7 张混合样本、同名目标、取消、重选、分类批准、返回和保存回归通过。浏览器使用临时数据，概念图存量项目不开放改绑。窄屏摘要页面实看 390 和 320 像素，预览集成后继续复查。
+2026-12-31 DG-02b 完成。接入 `drawing-gallery.js`、`drawing-gallery-dialogs.js`，同步两类图的 JS、应用入口、HTML、样式与资源版本，更新 README、架构和仓库指引。原 API 上增加网页调用条件，导图草稿可保留失效目标的重选状态。G01—G09 的 7 张混合样本、同名目标、取消、重选、分类批准、返回和保存回归通过。浏览器使用临时数据，当时未开放存量概念图改绑，后由 DG-05 补齐。窄屏摘要页面实看 390 和 320 像素，预览集成后继续复查。
 
 逐项运行 `node` 加以下脚本通过。`test_drawing_gallery_workflows.js`、`test_mind_map_create_target.js`、`test_mind_map_library_workflows.js`、`test_agent_category_workflows.js`、`test_mind_map_workflows.js`、`test_mind_map_presentation.js`、`test_mind_map_save_workflows.js`、`test_concept_map_frontend.js`、`test_concept_map_workflows.js`、`test_styles.js`。导图库脚本一次并行启动未就绪，独立复跑与六脚本顺序复跑通过。
 
@@ -66,4 +69,15 @@
 
 - 旧工作库无须迁移。网页和后端需配套更新，先重启服务再刷新原页面。旧请求不带新增分类条件时继续兼容。筛选、视图、位置和缩略图仅在当前页面会话中有效。验收中模拟切换工作空间及迟到响应，未操作真实数据目录、凭据或用户运行中的服务。
 - 分类按名称核验，无法辨别删除后同名重建。已有导图空目录管理仍使用目录读取与整表写回，概念图移入回收站沿用原删除接口。创建和移动的条件检查不覆盖这些操作的并发竞态。
-- 存量概念图保留原项目。当前仅思维导图提供改绑。预览读取已保存版本，部分损坏或不支持的图显示提示，不能替代实际画布或 Agent 完整审批预览。摘要接口未列出的文件不会由页面另行发现。
+- DG-05 起允许逐张修改或解除两类图的项目绑定。预览读取已保存版本，部分损坏或不支持的图显示提示，不能替代实际画布或 Agent 完整审批预览。摘要接口未列出的文件不会由页面另行发现。
+
+## DG-05 存量概念图的项目归属
+
+2026-12-31 已完成。服务版本 `2026.12.31.2`。网格和列表均可在概念图「⋯ → 所属项目」中选择项目或「未绑定项目」。项目和分类相互独立。变更后保留原筛选与视图，图留在结果中时定位到该卡片，移出时提示新归属。失联项目显示原 ID 并允许换绑。同名项目显示 ID，概念图不能保存的超长编号不可选。
+
+- 修改 `concept-map.js`、`js/features/drawing-gallery.js`、`css/concept-map.css` 和 `index.html`。概念图改绑复用原 PATCH，只传项目和版本。分类移动保留目录存在条件，思维导图保持完整树提交。
+- 修改 `workbench/concept_maps.py`、`workbench/http_api.py`。旧图缺更新时间仍可混排。校验后只改项目和更新时间，保留原版结构与扩展字段，拒绝文件编号错配。原始字节历史、原子写、版本冲突和 Agent 授权规则不变。同步 README、数据格式、方案与验收记录。
+- `test_concept_maps.py` 实测无版本、v1、v2，改绑归档项目、解绑、原始历史、并发更新及非法 ID。错误请求按 400、404、409 拒绝，无新增历史。隔离库另核对 Agent 列表与详情，A 项目图改绑到 B 再解除后，按 A、B、独立分类授权的可见性依次切换，精确 ID 授权始终可见。
+- Python 按 78 个测试类并行运行 `python -m unittest -v`。初次发现 601 项，执行期间 HTTP 类新增 2 项，分组计数校验提示变化，类内实际 6 项通过。注册并发与图授权 HTTP 各出现一次忙或超时。串行复跑 `test_agent_registration.CodexRegistrationTests test_agent_concept_maps.GraphGrantHTTPTests test_concept_maps.ConceptMapHTTPVersionTests` 共 17 项通过。最终发现 603 项，合计 602 项通过，1 项因 Windows 符号链接权限跳过。另跑 `test_concept_maps test_startup test_agent_concept_maps.GraphGrantTests` 28 项通过。
+- `node test_drawing_gallery_projects.js` 在隔离浏览器和临时工作库验证绑定、解除、目标消失、同名、失联、编号上限、冲突、筛选与重开。三次脚本清理临时配置目录遇到 Windows EPERM，已在 `test_drawing_gallery_workflows.js` 中先请求测试浏览器正常退出，保留超时回收。受影响的项目、布局和导图库脚本复跑通过。实看 1440 像素浅色网格、390 像素深色列表与解绑结果。
+- 另通过 `test_drawing_gallery_{layout,model,preview,workflows}.js`、`test_mind_map_library_workflows.js`、`test_concept_map_{frontend,workflows}.js`、`test_agent_category_workflows.js`、`test_agent_concept_map_workflows.js`、`test_styles.js`。161 个 Python 和 79 个 JavaScript 文件语法检查及 `git diff --check` 通过。没有修改真实工作库。

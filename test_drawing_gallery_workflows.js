@@ -115,11 +115,20 @@ async function withGallery(seed, check, beforeOpen) {
     if (client) console.error(await client.evaluate('document.body.innerText.slice(-1650)').catch(() => ''));
     throw error;
   } finally {
+    // Let the isolated browser release its profile before falling back to process termination.
+    if (client && browser?.exitCode === null && browser.signalCode === null) {
+      await new Promise(resolve => {
+        const finish = () => { clearTimeout(timer); browser.removeListener('close', finish); resolve(); };
+        const timer = setTimeout(finish, 3000);
+        browser.once('close', finish);
+        client.call('Browser.close').catch(finish);
+      });
+    }
     client?.close();
     await stopProcess(browser);
     await stopProcess(server);
     assert.equal(path.dirname(path.resolve(base)), path.resolve(os.tmpdir()));
-    fs.rmSync(base, {recursive:true, force:true, maxRetries:5, retryDelay:200});
+    await fs.promises.rm(base, {recursive:true, force:true, maxRetries:8, retryDelay:250});
   }
 }
 

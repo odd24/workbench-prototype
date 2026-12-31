@@ -1165,7 +1165,17 @@ function showConceptMapCardMenu(button, mapId) {
   const item = conceptState.maps.find(map => map.id === mapId); if (!item) return;
   const rect = button.getBoundingClientRect(), menu = document.createElement('div'); menu.className = 'concept-map-menu concept-map-card-menu';
   menu.style.top = `${rect.bottom + 5}px`; menu.style.left = `${Math.max(8, Math.min(innerWidth - 218, rect.right - 210))}px`;
-  menu.innerHTML = `<button type="button" data-open-concept-map="${escapeHtml(mapId)}">打开概念图</button><button type="button" data-concept-card-menu-categories="${escapeHtml(mapId)}">所属分类</button><button type="button" class="danger" data-delete-concept-card="${escapeHtml(mapId)}">删除概念图</button>`;
+  const card = {...item, kind:'concept'};
+  menu.innerHTML = `<button type="button" data-open-concept-map="${escapeHtml(mapId)}">打开概念图</button>
+    <button type="button" data-concept-card-menu-categories="${escapeHtml(mapId)}">所属分类</button>
+    <div class="concept-map-menu-field"><label>所属项目${gallery.projectSelect(card)}</label></div>
+    <button type="button" class="danger" data-delete-concept-card="${escapeHtml(mapId)}">删除概念图</button>`;
+  $('[data-project]', menu).addEventListener('change', event => {
+    const project_id = event.target.value || null;
+    if (project_id === (card.project_id || null)) return;
+    closeConceptMapMenus();
+    gallery.changeCard(card, {project_id});
+  });
   const detail = document.createElement('p');
   detail.textContent = [item.focus_question, `${item.node_count || 0} 个概念 · ${item.relation_count ?? item.edge_count ?? 0} 个连接词`].filter(Boolean).join(' · ');
   menu.prepend(detail);

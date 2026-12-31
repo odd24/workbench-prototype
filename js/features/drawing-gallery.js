@@ -74,15 +74,23 @@
       }).observe(root);
     }
 
+    function projectSelect(item) {
+      const current = item.project_id || null;
+      const owners = data.projects.filter(p => !p.missing || p.id === current).map(p => {
+        const tooLong = item.kind === 'concept' && [...(p.id || '')].length > 80;
+        const name = p.label + (tooLong ? '（项目编号过长）' : '');
+        return `<option value="${esc(p.id || '')}"${current === p.id ? ' selected' : ''}${p.missing || tooLong ? ' disabled' : ''}>${esc(name)}</option>`;
+      });
+      return `<select data-project aria-label="所属项目">${owners.join('')}</select>`;
+    }
+
     function treeDetails(item) {
       const choices = data.folders.mind.map(name => `<option value="${esc(name)}"${item.category === name ? ' selected' : ''}>${esc(name)}</option>`);
-      const owners = data.projects.filter(p => !p.missing || p.id === item.project_id).map(p =>
-        `<option value="${esc(p.id || '')}"${item.project_id === p.id ? ' selected' : ''}>${esc(p.label)}</option>`);
       return `<details class="mind-map-card-management"><summary class="concept-map-card-more" aria-label="管理思维导图：${esc(item.title)}">⋯</summary>
         <div class="mind-map-card-management-fields">
           <span>${Number(item.node_count)} 个主题 · ${Number(item.edge_count)} 条连线</span>
           <label>分类<select data-move>${choices.join('')}</select></label>
-          <label>项目<select data-project>${owners.join('')}</select></label>
+          <label>项目${projectSelect(item)}</label>
           <button type="button" data-action="trash">移入回收站</button>
         </div></details>`;
     }
@@ -294,12 +302,29 @@
         } else if (tree) {
           await global.Workbench.mindMapLibrary.move(api,item,patch,current);
         } else {
-          await api(url, {method:'PATCH', body:JSON.stringify({...patch, expected_revision:item.revision, require_existing_category:true})});
+          const body = {...patch, expected_revision:item.revision};
+          if ('category' in patch) body.require_existing_category = true;
+          await api(url, {method:'PATCH', body:JSON.stringify(body)});
         }
-        if (current()) await reload();
+        if (!current() || !await reload() || !current()) return;
+        if (patch && 'project_id' in patch) {
+          const card = $$('[data-drawing-id]', results).find(el => el.dataset.drawingId === item.id && el.dataset.kind === item.kind);
+          if (card) {
+            card.scrollIntoView({block:'nearest'});
+            $('.concept-map-card-more', card).focus({preventScroll:true});
+          } else {
+            notice.hidden = false;
+            const target = data.owners.get(patch.project_id)?.label || patch.project_id;
+            const action = patch.project_id ? `已移至项目「${target}」` : '已解除项目绑定';
+            notice.textContent = `「${item.title}」${action}，已移出当前筛选结果。`;
+            $('#clearConceptMapFilters').focus();
+          }
+        }
       } catch (error) {
         if (current()) {
-          dialogs.notify('图库操作未完成', error.message, true);
+          const message = error.status === 404 && patch && 'project_id' in patch
+            ? '图或所属项目已不存在，请核对最新图库后重试。' : error.message;
+          dialogs.notify('图库操作未完成', message, true);
           await reload();
         }
       } finally {
@@ -376,7 +401,7 @@
       if (!live()) return;
       for (const group of $$('details[open]',root)) if (!group.contains(event.target)) group.open = false;
     });
-    return {load, suspend, open, changeCard, categories:() => data?.folders.concept || [],
+    return {load, suspend, open, changeCard, projectSelect, categories:() => data?.folders.concept || [],
       selectKind(kind) {
         if (['mind', 'concept', ''].includes(kind)) { state.kind = kind; render(); }
       }};

@@ -129,7 +129,10 @@
 .gallery-owner,#drawingFolders strong{white-space:pre-wrap}
 .concept-map-card-more{position:absolute;right:7px;top:7px;display:grid;width:29px;height:28px;place-items:center;border:0;border-radius:6px;background:transparent;color:var(--muted);font-weight:750}
 .concept-map-card-more:hover,.concept-map-card-more[aria-expanded="true"],.mind-map-card-management[open]>.concept-map-card-more{background:var(--accent-soft);color:var(--accent)}
-.concept-map-card-menu{width:210px}.concept-map-card-menu button{gap:9px}.concept-map-card-menu button>span{width:18px;color:var(--muted);text-align:center}.concept-map-menu-field{margin:4px 3px;padding:8px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}.concept-map-menu-field label{display:block;margin-bottom:6px;color:var(--muted);font-size:10px;font-weight:650}.concept-map-menu-field select{width:100%;height:32px;border:1px solid var(--line);border-radius:7px;background:var(--surface-2);padding:0 7px;color:var(--text);font-size:11px;outline:0}.concept-map-menu-field select:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.concept-map-card-menu{width:210px}.concept-map-card-menu button{gap:9px}.concept-map-card-menu button>span{width:18px;color:var(--muted);text-align:center}.concept-map-menu-field{margin:4px 3px;padding:8px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.concept-map-menu-field label{display:grid;gap:5px;color:var(--muted);font-size:var(--type-meta)}
+.concept-map-menu-field select{width:100%;min-width:0;height:36px;border:1px solid var(--line);border-radius:7px;background:var(--surface-2);padding:0 7px;color:var(--text);font-size:var(--type-body);outline:0}
+.concept-map-menu-field select:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
 
 #conceptMapResolveConflict[hidden],#conceptMapRetrySave[hidden],#conceptMapExportUnsaved[hidden]{display:none}
 #conceptMapSaveState.saving{display:inline}

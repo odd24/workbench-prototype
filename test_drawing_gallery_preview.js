@@ -131,7 +131,20 @@ async function previewLifecycle() {
 }
 
 function trackRequests() {
-  const send = window.fetch;
+  const original = window.fetch;
+  const send = async (url, init) => {
+    const pending = trace.pendingReads;
+    const response = await original(url, init);
+    if (pending?.has(url)) {
+      const read = response.json.bind(response);
+      response.json = async () => {
+        const result = await read();
+        pending.delete(url);
+        return result;
+      };
+    }
+    return response;
+  };
   const trace = window.previewTest = {
     urls:[], fullReads:0, writes:[], active:0, peak:0, summaries:0, blocked:new Map(),
     visible:() => [...document.querySelectorAll('[data-gallery-results] [data-gallery-preview]')].filter(tile => {
@@ -191,7 +204,7 @@ function trackRequests() {
   };
 }
 
-async function integrated({client, wait, fixture, request, click, change, visible, hidden, value}) {
+async function integrated({client, wait, fixture, request, click, change, visible, hidden, value, key}) {
   const run = code => client.evaluate(code);
   const all = '[data-gallery-results] [data-gallery-preview]';
   const card = id => `[data-gallery-preview="${id}"]`;
@@ -272,6 +285,25 @@ async function integrated({client, wait, fixture, request, click, change, visibl
     input.dispatchEvent(new CompositionEvent('compositionend', {bubbles:true}));
   })()`);
   assert.ok(await run("document.querySelector('[data-gallery-results]').innerText.includes('概念 000 更新')"));
+
+  // A delayed refresh must leave a focused menu intact, then refresh and restore its trigger.
+  const other = await request('concept-maps/CMAP-1001');
+  await request('concept-maps/' + other.id, 'PATCH', {title:'概念 001 更新', expected_revision:other.revision});
+  const count = await run('previewTest.summaries');
+  await run(`previewTest.pendingReads = new Set(['/api/mind-maps','/api/concept-maps','/api/mind-map-categories',
+    '/api/concept-map-categories','/api/projects']); previewTest.block('summary')`);
+  await search('概念 001');
+  await wait(`previewTest.summaries > ${count}`);
+  await click('[data-drawing-more]');
+  await key('Tab', 9);
+  await run("previewTest.release('summary')");
+  await wait('!previewTest.pendingReads.size');
+  assert.ok(await run("document.activeElement.matches('#drawingCardMenu [data-project]')"));
+  await key('Escape', 27);
+  await wait(settled);
+  assert.equal(await run('previewTest.summaries'), count + 2);
+  assert.ok(await run("document.activeElement.matches('[data-drawing-more]')"));
+  assert.ok(await run("document.querySelector('[data-gallery-results]').innerText.includes('概念 001 更新')"));
 
   await run(`previewTest.block('slow')`);
   await search('概念 002');

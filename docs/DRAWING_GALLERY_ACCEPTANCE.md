@@ -1,6 +1,6 @@
 # 绘图图库实施与验收记录
 
-[实施方案与 G01—G12](DRAWING_GALLERY_PLAN.md) · 起点 `76ab1e3` · 2026-12-31
+[实施方案与 G01—G13](DRAWING_GALLERY_PLAN.md) · 起点 `76ab1e3` · 2026-12-31
 
 ## 工作项
 
@@ -12,7 +12,7 @@
 | DG-03 | 已完成 | 网格与列表、只读缩略图、按需加载、资源释放、窄屏布局及 G10—G12。 |
 | DG-04 | 已完成 | 综合浏览器验收、全量门禁、文档和发布核对。 |
 | DG-05 | 已完成 | 单张存量概念图修改项目或解除绑定，核对旧图、版本、授权、历史与筛选。 |
-| DG-06 | 进行中 | 两种图共用「更多」浮层，复查网格、列表、键盘、触控和归属操作。 |
+| DG-06 | 已完成 | 两种图共用「更多」浮层，复查网格、列表、键盘、触控和归属操作。 |
 
 ## 实施日志
 
@@ -88,3 +88,15 @@ DG-06 复核中发现已有概念图单独移动分类也会重建节点和边�
 - Python 按 78 个测试类并行运行 `python -m unittest -v`。初次发现 601 项，执行期间 HTTP 类新增 2 项，分组计数校验提示变化，类内实际 6 项通过。注册并发与图授权 HTTP 各出现一次忙或超时。串行复跑 `test_agent_registration.CodexRegistrationTests test_agent_concept_maps.GraphGrantHTTPTests test_concept_maps.ConceptMapHTTPVersionTests` 共 17 项通过。最终发现 603 项，合计 602 项通过，1 项因 Windows 符号链接权限跳过。另跑 `test_concept_maps test_startup test_agent_concept_maps.GraphGrantTests` 28 项通过。
 - `node test_drawing_gallery_projects.js` 在隔离浏览器和临时工作库验证绑定、解除、目标消失、同名、失联、编号上限、冲突、筛选与重开。三次脚本清理临时配置目录遇到 Windows EPERM，已在 `test_drawing_gallery_workflows.js` 中先请求测试浏览器正常退出，保留超时回收。受影响的项目、布局和导图库脚本复跑通过。实看 1440 像素浅色网格、390 像素深色列表与解绑结果。
 - 另通过 `test_drawing_gallery_{layout,model,preview,workflows}.js`、`test_mind_map_library_workflows.js`、`test_concept_map_{frontend,workflows}.js`、`test_agent_category_workflows.js`、`test_agent_concept_map_workflows.js`、`test_styles.js`。161 个 Python 和 79 个 JavaScript 文件语法检查及 `git diff --check` 通过。没有修改真实工作库。
+
+## DG-06 统一图卡操作
+
+2026-12-31 已完成。D7 两类图在网格和列表里共用「打开」「所属项目」「所属分类」「移入回收站」。D8 的旧图保护见 `3d59e55`。未改动真实工作库。使用旧服务的工作台需重启服务并刷新页面。
+
+- 更新 `js/features/drawing-gallery.js` 和 `concept-map.js`。删除两套卡片菜单和分类子菜单，画布工具保持原有入口。一次只开一个浮层。改归属后保留筛选，仍在结果内时焦点回到原图，移出时显示去向。失联的项目编号保留原值，包括字符串 `None`，可手动改绑或解除。
+- 更新 `css/{components,concept-map,mind-map,responsive}.css`、`index.html` 的资源版本、README、架构与实施方案。实看隔离 Edge 的 1440 像素浅色网格与列表、390 像素深色列表，检查首列对齐、底部向上展开和失联项目提示。
+- `node test_drawing_gallery_layout.js` 在 1440、390 像素和浅深两种主题下测试两类图、两种视图、长中文、空数据、真实点击、触控、键盘和焦点。打开浮层不改变卡片高度，不超出当前列，不遮住触发按钮。再次点击、点击外部、Esc 和切换目标均通过。
+- `node test_drawing_gallery_projects.js` 与 `node test_mind_map_library_workflows.js` 验证改绑、解绑、失联项目、双空格分类、移出筛选、404、409 后重试、取消移入回收站、恢复原 ID 和重新打开。校验实际请求与重读结果。
+- `node test_drawing_gallery_preview.js` 验证迟到的摘要不会中断下拉选择，收起后重读并恢复焦点。首次新增用例只等一路摘要返回就操作，改为等待五路数据读完后连续通过两次。200 张图含两张 500 节点样本，复跑首屏可操作时间 1025 毫秒，可见详情 12 个，峰值并发 3。
+- 另通过 `test_drawing_gallery_{model,workflows}.js`、`test_concept_map_{frontend,workflows}.js`、`test_mind_map_{workflows,presentation}.js`、`test_agent_category_workflows.js` 和 `test_styles.js`。并行检查中一次图库启动缺少前端模块，分类测试两次在退出后清理浏览器配置目录遇到 Windows EPERM。分开复跑均正常退出。两份测试浏览器配置残留在系统临时目录，未纳入仓库。
+- 本轮在 D8 修改前启动全量 Python 门禁，按 78 个测试类运行 `python -m unittest -v`，602 项通过，1 项因 Windows 无符号链接权限跳过。D8 修复后复跑相关 79 项通过。最终 161 个 Python 文件编译、79 个 JavaScript 文件语法检查及 `git diff --check` 通过。

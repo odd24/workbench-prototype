@@ -16,7 +16,7 @@
     let active = false, locked = false, anchor, created = false, composing = false;
     const live = () => active && space === global.workbenchDataDir;
     const read = () => ({data, state, session, active:live(), render});
-    let refreshing = false, refreshAfterDialog = false;
+    let refreshing = false, refreshDeferred = false;
     const preview = global.Workbench.drawingGalleryPreview.create({
       api, conceptMapGeometry, conceptEdgeLanes,
       onStale() {
@@ -84,15 +84,79 @@
       return `<select data-project aria-label="所属项目">${owners.join('')}</select>`;
     }
 
-    function treeDetails(item) {
-      const choices = data.folders.mind.map(name => `<option value="${esc(name)}"${item.category === name ? ' selected' : ''}>${esc(name)}</option>`);
-      return `<details class="mind-map-card-management"><summary class="concept-map-card-more" aria-label="管理思维导图：${esc(item.title)}">⋯</summary>
-        <div class="mind-map-card-management-fields">
-          <span>${Number(item.node_count)} 个主题 · ${Number(item.edge_count)} 条连线</span>
-          <label>分类<select data-move>${choices.join('')}</select></label>
-          <label>项目${projectSelect(item)}</label>
-          <button type="button" data-action="trash">移入回收站</button>
-        </div></details>`;
+    let floating;
+    function closeCardMenu(restoreFocus = false) {
+      if (!floating) return;
+      const {trigger, panel, events} = floating;
+      floating = null;
+      events.abort();
+      panel.remove();
+      trigger.setAttribute('aria-expanded', 'false');
+      trigger.removeAttribute('aria-controls');
+      if (restoreFocus) trigger.focus({preventScroll:true});
+      if (refreshDeferred) queueMicrotask(resumeRefresh);
+    }
+
+    function toggleCardMenu(trigger, item) {
+      if (floating?.trigger === trigger) return closeCardMenu(true);
+      closeCardMenu();
+      if (locked || !item) return;
+      const panel = document.createElement('div');
+      const events = new AbortController(), {signal} = events;
+      floating = {trigger, panel, events, item};
+      panel.id = 'drawingCardMenu';
+      panel.setAttribute('role', 'dialog');
+      panel.setAttribute('aria-label', labels[item.kind] + '操作：' + item.title);
+      const summary = item.kind === 'mind'
+        ? `${Number(item.node_count)} 个主题 · ${Number(item.edge_count)} 条连线`
+        : `${Number(item.node_count)} 个概念 · ${Number(item.relation_count ?? item.edge_count ?? 0)} 个连接词`;
+      const choices = data.folders[item.kind].map(name =>
+        `<option value="${esc(name)}"${item.category === name ? ' selected' : ''}>${esc(name)}</option>`);
+      const missing = data.owners.get(item.project_id)?.missing;
+      panel.innerHTML = `<header>${labels[item.kind]} · ${summary}</header>
+        ${item.focus_question ? `<p>${esc(item.focus_question)}</p>` : ''}
+        <button type="button" data-action="open"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6-10 10m0-9H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5"/></svg>打开</button>
+        <div>
+          <label>所属项目${projectSelect(item)}</label>
+          ${missing ? '<small>可换项目，或选「未绑定项目」解除绑定。</small>' : ''}
+          <label>所属分类<select data-move>${choices.join('')}</select></label>
+        </div>
+        <button type="button" data-action="trash"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15m-8 4v7m4-7v7"/></svg>移入回收站</button>`;
+      for (const select of $$('select', panel)) select.title = select.selectedOptions[0]?.textContent || '';
+      trigger.setAttribute('aria-expanded', 'true');
+      trigger.setAttribute('aria-controls', panel.id);
+      // Keep the tab order next to the trigger and the panel out of the grid layout.
+      trigger.after(panel);
+      if (panel.showPopover) {
+        panel.popover = 'manual';
+        panel.showPopover();
+      }
+      function position() {
+        const rect = trigger.getBoundingClientRect(), viewport = root.getBoundingClientRect();
+        if (rect.bottom <= Math.max(0, viewport.top) || rect.top >= Math.min(innerHeight, viewport.bottom)) {
+          return closeCardMenu();
+        }
+        const gap = 6, edge = 8;
+        const above = rect.top - gap - edge, below = innerHeight - rect.bottom - gap - edge;
+        const card = trigger.parentElement.getBoundingClientRect();
+        panel.style.maxWidth = (rect.right - card.left - edge) + 'px';
+        panel.style.maxHeight = Math.max(above, below) + 'px';
+        const {width, height} = panel.getBoundingClientRect();
+        const top = below >= height || below >= above ? rect.bottom + gap : rect.top - height - gap;
+        panel.style.left = Math.max(edge, Math.min(rect.right - width, innerWidth - width - edge)) + 'px';
+        panel.style.top = top + 'px';
+      }
+      const dismiss = event => {
+        if (!trigger.contains(event.target) && !panel.contains(event.target)) closeCardMenu();
+      };
+      document.addEventListener('pointerdown', dismiss, {signal, capture:true});
+      document.addEventListener('focusin', dismiss, {signal});
+      document.addEventListener('scroll', event => {
+        if (!panel.contains(event.target)) position();
+      }, {signal, capture:true});
+      global.addEventListener('resize', position, {signal});
+      position();
+      $('button', panel).focus({preventScroll:true});
     }
 
     function card(item) {
@@ -100,8 +164,8 @@
       const id = esc(item.id), title = esc(item.title), label = labels[item.kind];
       const date = new Date(item.updated);
       const stamp = Number.isFinite(date.valueOf()) ? date.toLocaleDateString('zh-CN') : '';
-      const more = tree ? treeDetails(item) :
-        `<button type="button" class="concept-map-card-more" data-concept-map-card-more="${id}" aria-label="管理概念图：${title}">⋯</button>`;
+      const more = `<button type="button" class="concept-map-card-more" data-drawing-more aria-haspopup="dialog"
+        aria-expanded="false" aria-label="管理${label}：${title}">⋯</button>`;
       return `<article class="concept-map-card" data-kind="${item.kind}" data-drawing-id="${id}" ${tree ? 'data-tree' : 'data-concept-map-card'}="${id}">
         <button type="button" class="concept-map-card-open" ${tree ? 'data-action="open"' : `data-open-concept-map="${id}"`} title="${title}">
           ${state.view === 'grid' ? `<span data-gallery-preview="${id}" data-kind="${item.kind}" aria-hidden="true">${label}</span>` : ''}
@@ -115,6 +179,7 @@
 
     function render() {
       if (!live() || !data) return;
+      closeCardMenu();
       closeMenus();
       const output = model.query(data, state), {visible, filtered, emptyMatches} = output;
       appState.uiState.conceptMapSearch = state.query;
@@ -173,11 +238,12 @@
       active = false;
       preview.disconnect();
       refreshing = false;
-      refreshAfterDialog = false;
+      refreshDeferred = false;
       generation++;
       session++;
       locked = false;
       forms.close();
+      closeCardMenu();
       closeMenus();
       resetSpace();
     }
@@ -211,9 +277,10 @@
       if (!live()) return false;
       const ticket = ++generation;
       refreshing = true;
-      refreshAfterDialog = false;
+      refreshDeferred = false;
       failure.hidden = true;
       if (!background) {
+        closeCardMenu();
         preview.disconnect();
         $('#newDrawing').disabled = true;
         $('#galleryContent').inert = true;
@@ -225,17 +292,19 @@
           api('/concept-maps'), api('/concept-map-categories'), api('/mind-maps'), api('/mind-map-categories'), api('/projects'),
         ]);
         if (!live() || ticket !== generation) return false;
-        // A preview must not invalidate the title or ownership transaction in an open dialog.
-        if (background && inDialog()) {
-          refreshAfterDialog = true;
+        // A late preview refresh must not dismiss a form or replace its target mid-action.
+        if (background && busy()) {
+          refreshDeferred = true;
           return false;
         }
+        const focused = background && document.activeElement.closest('[data-drawing-more]')?.parentElement.dataset;
         data = model.catalog({concepts, conceptCategories, trees, treeCategories, projects});
         appState.serverData.conceptMaps = concepts;
         $('#galleryContent').hidden = false;
         $('#galleryContent').inert = false;
         $('#newDrawing').disabled = false;
         render();
+        if (focused) findCard(focused.kind, focused.drawingId)?.querySelector('[data-drawing-more]')?.focus({preventScroll:true});
         if (restore) {
           if (anchor) locate(anchor, true);
           anchor = null;
@@ -260,12 +329,16 @@
       search.focus({preventScroll:true});
     }
 
+    function findCard(kind, id) {
+      return $$('[data-drawing-id]', results).find(el => el.dataset.drawingId === id && el.dataset.kind === kind);
+    }
+
     async function open(kind, id, target) {
       if (locked || !live()) return;
       const operation = session;
       locked = true;
       created = Boolean(target);
-      remember($$('[data-drawing-id]',results).find(el => el.dataset.drawingId === id && el.dataset.kind === kind));
+      remember(findCard(kind, id));
       try {
         if (kind === 'concept') {
           await openConceptMap(id, {centerInitial:created});
@@ -284,7 +357,10 @@
           await reload();
         }
       } finally {
-        if (session === operation) locked = false;
+        if (session === operation) {
+          locked = false;
+          resumeRefresh();
+        }
       }
     }
 
@@ -307,15 +383,16 @@
           await api(url, {method:'PATCH', body:JSON.stringify(body)});
         }
         if (!current() || !await reload() || !current()) return;
-        if (patch && 'project_id' in patch) {
-          const card = $$('[data-drawing-id]', results).find(el => el.dataset.drawingId === item.id && el.dataset.kind === item.kind);
+        if (patch) {
+          const card = findCard(item.kind, item.id);
           if (card) {
             card.scrollIntoView({block:'nearest'});
             $('.concept-map-card-more', card).focus({preventScroll:true});
           } else {
             notice.hidden = false;
             const target = data.owners.get(patch.project_id)?.label || patch.project_id;
-            const action = patch.project_id ? `已移至项目「${target}」` : '已解除项目绑定';
+            const action = 'category' in patch ? `已移至分类「${patch.category}」`
+              : patch.project_id ? `已移至项目「${target}」` : '已解除项目绑定';
             notice.textContent = `「${item.title}」${action}，已移出当前筛选结果。`;
             $('#clearConceptMapFilters').focus();
           }
@@ -328,16 +405,19 @@
           await reload();
         }
       } finally {
-        if (session === operation) locked = false;
+        if (session === operation) {
+          locked = false;
+          resumeRefresh();
+        }
       }
     }
 
-    const findTree = el => data.items.find(item => item.kind === 'mind' && item.id === el.closest('[data-tree]')?.dataset.tree);
-    const inDialog = () => $('#drawingDialog').open || $('#drawingCategories').open;
+    const busy = () => locked || floating || $('#drawingDialog').open || $('#drawingCategories').open;
+    function resumeRefresh() {
+      if (refreshDeferred && live() && !busy()) reload(false, true);
+    }
     for (const dialog of [$('#drawingDialog'), $('#drawingCategories')]) {
-      dialog.addEventListener('close', () => {
-        if (refreshAfterDialog && !inDialog() && live() && !locked) reload(false, true);
-      });
+      dialog.addEventListener('close', resumeRefresh);
     }
     function runSearch() {
       if (state.query === search.value) return;
@@ -354,8 +434,14 @@
     };
     root.addEventListener('change', event => {
       const el = event.target;
-      if (el.matches('[data-move]')) return changeCard(findTree(el), {category:el.value});
-      if (el.matches('[data-project]')) return changeCard(findTree(el), {project_id:el.value || null});
+      if (floating?.panel.contains(el)) {
+        const {item} = floating;
+        const project = el.matches('[data-project]');
+        const patch = project ? {project_id:el.value || null} : {category:el.value};
+        closeCardMenu(true);
+        if (project ? patch.project_id === item.project_id : patch.category === item.category) return;
+        return changeCard(item, patch);
+      }
       const cross = el.closest('#drawingFilter');
       if (el === $('#galleryKind')) state.kind = el.value;
       else if (el === $('#conceptMapSortMode')) state.sort = el.value;
@@ -374,8 +460,18 @@
       if (button.id === 'manageDrawingCategories') return forms.manage();
       if ('emptyFolder' in attr) return forms.newDrawing(state.kind, attr.emptyFolder);
       if (button.id === 'clearConceptMapFilters' || 'clearDrawings' in attr) return clear();
-      if (attr.action === 'open') return open('mind',findTree(button).id);
-      if (attr.action === 'trash') return changeCard(findTree(button));
+      if (floating?.panel.contains(button)) {
+        const {item} = floating;
+        closeCardMenu(true);
+        if (attr.action === 'open') return open(item.kind, item.id);
+        if (attr.action === 'trash') return changeCard(item);
+      }
+      const card = button.closest('[data-drawing-id]');
+      if (card) {
+        const {kind, drawingId} = card.dataset;
+        if ('drawingMore' in attr) return toggleCardMenu(button, data.items.find(row => row.kind === kind && row.id === drawingId));
+        return open(kind, drawingId);
+      }
       if (attr.galleryView) {
         if (state.view === attr.galleryView) return;
         remember();
@@ -394,6 +490,10 @@
     });
     root.addEventListener('keydown', event => {
       if (event.key !== 'Escape') return;
+      if (floating) {
+        event.preventDefault();
+        return closeCardMenu(true);
+      }
       const group = event.target.closest('details[open]');
       if (group) { group.open = false; $('summary', group).focus(); }
     });
@@ -401,7 +501,7 @@
       if (!live()) return;
       for (const group of $$('details[open]',root)) if (!group.contains(event.target)) group.open = false;
     });
-    return {load, suspend, open, changeCard, projectSelect, categories:() => data?.folders.concept || [],
+    return {load, suspend,
       selectKind(kind) {
         if (['mind', 'concept', ''].includes(kind)) { state.kind = kind; render(); }
       }};

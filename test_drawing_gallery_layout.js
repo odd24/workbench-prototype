@@ -4,6 +4,9 @@ const {withGallery} = require('./test_drawing_gallery_workflows');
 const root = '#conceptMapLibrary', results = '[data-gallery-results]';
 const project = '[data-gallery-axis=project]', category = '[data-gallery-axis=category]';
 const search = '#conceptMapSearch', count = '#drawingCount', more = '#galleryMore';
+const menu = '#drawingCardMenu';
+const card = item => `[data-drawing-id="${item.id}"]`;
+const trigger = item => card(item) + ' [data-drawing-more]';
 const longTitle = '中文长标题' + '显示接口信号测试'.repeat(12);
 const longProject = '外部屏幕联调项目'.repeat(8);
 const folder = '横向比较' + '系统启动时序'.repeat(9);
@@ -20,7 +23,7 @@ async function seed({request, createTree}) {
   await request('mind-map-categories', 'PUT', {categories:['导图专用', '预留分类', folder]});
   const tree = await createTree('导图分支', second.id, folder);
   const concept = title => request('concept-maps', 'POST', {
-    title, project_id:first.id, category:folder, focus_question:'如何排查长时间运行后出现的信号抖动？'.repeat(6),
+    title, project_id:first.id, category:folder, focus_question:(title === longTitle ? '导图分支' : '') + '如何排查长时间运行后出现的信号抖动？'.repeat(6),
     nodes:[{id:'test', text:'测试', x:40, y:20}],
   });
   const long = await concept(longTitle);
@@ -86,7 +89,7 @@ function controls({client, field, key, click, wait, visible}) {
         const r = el.getBoundingClientRect();
         if (!r.width) continue;
         if (el.scrollWidth > el.clientWidth + 1 || r.left < -1 || r.right > innerWidth + 1 ||
-          (el.matches('dialog,[role=menu],.concept-map-menu,#galleryMore>div') && (r.top < -1 || r.bottom > innerHeight + 1))) {
+          (el.matches('dialog,[role=menu],#drawingCardMenu,#galleryMore>div') && (r.top < -1 || r.bottom > innerHeight + 1))) {
           out.push({element:el.id || el.className || el.tagName, width:el.clientWidth, content:el.scrollWidth, box:r.toJSON()});
         }
       }
@@ -171,12 +174,55 @@ async function checkViews(ctx, width) {
   await activate('#clearConceptMapFilters');
 }
 
+async function checkMenu(ctx, item, tap) {
+  const {field, hidden, key, value, visible} = ctx;
+  const {evaluate, fits, focused, escape} = controls(ctx);
+  const button = trigger(item);
+  const height = () => evaluate(`${field(card(item))}.getBoundingClientRect().height`);
+  const before = await height();
+  await tap(button);
+  await visible(menu);
+  await focused(menu + ' [data-action=open]');
+  assert.equal(await evaluate(`${field(button)}.getAttribute('aria-expanded')`), 'true');
+  assert.equal(await evaluate(`${field(button)}.getAttribute('aria-controls')`), 'drawingCardMenu');
+  await hidden('#conceptMapWorkspace');
+  await hidden('#mindMapOverlay');
+  assert.equal(await height(), before, 'the floating menu must not resize its card');
+  await fits(menu);
+  assert.ok(await evaluate(`(() => {
+    const anchor = ${field(button)}.getBoundingClientRect();
+    const bounds = ${field(card(item))}.getBoundingClientRect();
+    const panel = ${field(menu)}.getBoundingClientRect();
+    return panel.left >= bounds.left && panel.right <= bounds.right &&
+      (panel.bottom <= anchor.top || panel.top >= anchor.bottom);
+  })()`), 'the panel stays within its column without covering the trigger');
+  assert.equal(await value(menu + ' [data-project]'), item.project_id);
+  assert.equal(await value(menu + ' [data-move]'), folder);
+  assert.equal(await evaluate(`${field(menu + ' [data-move]')}.title`), folder);
+  assert.ok(await evaluate(`Array.from(${field(menu + ' [data-project]')}.options).some(o => o.text.includes('${longProject}'))`));
+  assert.deepEqual(await evaluate(`[...${field(menu)}.querySelectorAll('button,select')]
+    .filter(el => el.scrollHeight > el.clientHeight + 1).map(el => el.outerHTML.slice(0,90))`), []);
+  for (const target of ['[data-project]', '[data-move]', '[data-action=trash]']) {
+    await key('Tab', 9);
+    await focused(menu + ' ' + target);
+  }
+  await escape();
+  await hidden(menu);
+  await focused(button);
+  assert.equal(await evaluate(`${field(button)}.getAttribute('aria-expanded')`), 'false');
+  assert.equal(await evaluate(`Boolean(${field(menu)})`), false);
+  await tap(button);
+  await visible(menu);
+  await tap(button);
+  await hidden(menu);
+}
+
 async function exercise(ctx) {
   const {client, fixture, field, change, click, visible, hidden, value, key, wait} = ctx;
   const {first, second, long, tree} = fixture;
   const {evaluate, text, focus, focused, enter, escape, activate, point, screen, fits, tabTo} = controls(ctx);
   const open = `[data-open-concept-map="${long.id}"]`, title = open + ' h3';
-  const trigger = `[data-concept-map-card-more="${long.id}"]`;
+  const longButton = trigger(long);
   for (const owner of [first, second]) {
     assert.equal(await evaluate(`${field(`[data-quick-project="${owner.id}"]`)}.title`), owner.name + ' · ' + owner.id);
   }
@@ -215,37 +261,41 @@ async function exercise(ctx) {
     assert.equal(await evaluate(`${field(open)}.title`), longTitle);
     assert.ok(await evaluate(`${field(title)}.clientHeight <= 2 * parseFloat(getComputedStyle(${field(title)}).lineHeight) + 1`));
     await fits();
-    await tap(trigger);
-    await visible('.concept-map-card-menu');
-    await focused('.concept-map-card-menu [data-open-concept-map]');
-    await hidden('#conceptMapWorkspace');
-    await tap('[data-concept-card-menu-categories]');
-    await visible('.concept-map-card-submenu');
-    await fits('.concept-map-menu');
-    assert.deepEqual(await evaluate(`[...document.querySelectorAll('.concept-map-card-submenu button')]
-      .filter(button => button.scrollHeight > button.clientHeight + 1).map(button => button.textContent)`), []);
-    await escape();
-    await hidden('.concept-map-card-submenu');
-    await focused('[data-concept-card-menu-categories]');
-    await escape();
-    await hidden('.concept-map-card-menu');
-    await focused(trigger);
-    await change(search, '', 'input');
-    await tap(`[data-tree="${tree.id}"] summary`);
-    await visible('.mind-map-card-management-fields');
-    await fits('.mind-map-card-management-fields');
-    await tap(`[data-tree="${tree.id}"] summary`);
+    await checkMenu(ctx, long, tap);
+    await tap('[data-gallery-view=list]');
+    await checkMenu(ctx, long, tap);
+    await change(search, '导图分支', 'input');
+    await checkMenu(ctx, tree, tap);
+    await tap('[data-gallery-view=grid]');
+    await checkMenu(ctx, tree, tap);
+    await tap(trigger(tree));
+    await visible(menu);
+    await tap(count);
+    await hidden(menu);
+    if (width === 1440) {
+      await tap(trigger(tree));
+      await visible(menu);
+      await tap(longButton);
+      await focused(menu + ' [data-action=open]');
+      assert.equal(await evaluate(`document.querySelectorAll('${menu}').length`), 1);
+      assert.equal(await value(menu + ' [data-project]'), first.id);
+      await tap(menu + ' [data-action=open]');
+      await hidden(menu);
+      await wait(`currentConceptMap?.id === '${long.id}'`);
+      await tap('#closeConceptMap');
+      await focused(open);
+    }
     await checkViews(ctx, width);
   }
   await screen(1440, false);
   await click(search);
   await client.call('Input.insertText', {text:'中文长标题'});
   await visible(title);
-  const color = `getComputedStyle(${field(trigger)}).backgroundColor`;
+  const color = `getComputedStyle(${field(longButton)}).backgroundColor`;
   const normal = await evaluate(color);
-  await client.call('Input.dispatchMouseEvent', {type:'mouseMoved', ...await point(trigger)});
-  await wait(`${field(trigger)}.matches(':hover') && ${color} !== ${JSON.stringify(normal)}`);
-  await focus(trigger);
+  await client.call('Input.dispatchMouseEvent', {type:'mouseMoved', ...await point(longButton)});
+  await wait(`${field(longButton)}.matches(':hover') && ${color} !== ${JSON.stringify(normal)}`);
+  await focus(longButton);
   await key('Tab', 9, 8);
   await focused(open + ':focus-visible');
   assert.ok(await evaluate(`parseFloat(getComputedStyle(${field(open)}).outlineWidth) > 0`));

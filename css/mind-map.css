@@ -5,48 +5,6 @@
   overflow-wrap: anywhere;
 }
 
-.mind-map-card-management > summary {
-  cursor: pointer;
-  list-style: none;
-}
-
-.mind-map-card-management > summary::-webkit-details-marker { display: none; }
-
-.mind-map-card-management-fields {
-  display: grid;
-  gap: 6px;
-  padding: 8px 12px;
-  border-top: 1px solid var(--line);
-}
-
-.mind-map-card-management-fields label {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 6px;
-  align-items: center;
-  color: var(--muted);
-  font-size: var(--type-meta);
-}
-
-.mind-map-card-management-fields select,
-.mind-map-card-management-fields button {
-  min-width: 0;
-  padding: 4px 6px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-.mind-map-card-management-fields button {
-  justify-self: start;
-  color: var(--danger);
-}
-
-.mind-map-card-management-fields button:hover {
-  border-color: var(--danger);
-}
-
 .mind-map-overlay,
 [data-gallery-preview][data-kind="mind"] {
   --mind-paper: #fff;

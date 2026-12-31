@@ -33,10 +33,18 @@ async function exercise({client, request, fixture, click, key, change, quick, va
     await click('#drawingCreate');
   };
   const firstPath = 'mind-maps/' + first.id;
+  const menu = '#drawingCardMenu';
+  const trigger = item => `[data-drawing-id="${item.id}"] [data-drawing-more]`;
+  const more = async item => {
+    await click(trigger(item));
+    await visible(menu);
+    await client.evaluate(`window.previousButton = ${field(trigger(item))}; true`);
+  };
   const update = async (selector, text) => {
-    await click(card(first.id) + ' details summary');
-    await change(card(first.id) + ' ' + selector, text);
-    await hidden(card(first.id) + ' details[open]');
+    await more(first);
+    await change(menu + ' ' + selector, text);
+    await hidden(menu);
+    await wait(`!window.previousButton.isConnected && document.activeElement === ${field(trigger(first))}`);
     return request(firstPath);
   };
   await visible(card(first.id));
@@ -148,11 +156,14 @@ async function exercise({client, request, fixture, click, key, change, quick, va
   assert.equal((await update('[data-project]', secondProject.id)).project_id, secondProject.id);
   // An implicit HTML option value collapses the two spaces and can target the other folder.
   assert.equal((await update('[data-move]', '接口  调试')).category, '接口  调试');
-  assert.equal(await value(card(first.id) + ' [data-move]'), '接口  调试');
+  await more(first);
+  assert.equal(await value(menu + ' [data-move]'), '接口  调试');
+  assert.equal(await client.evaluate(`${field(menu + ' [data-move]')}.title`), '接口  调试');
+  await key('Escape', 27);
+  await hidden(menu);
 
   // A second writer commits after the menu opens. A stale move must not overwrite it.
-  await click(`[data-concept-map-card-more="${concept.id}"]`);
-  await click(`[data-concept-card-menu-categories="${concept.id}"]`);
+  await more(concept);
   const path = 'concept-maps/' + concept.id;
   const external = await request(path, 'PATCH', {focus_question:'另一窗口', expected_revision:(await request(path)).revision});
   await client.evaluate(`(() => {
@@ -166,12 +177,33 @@ async function exercise({client, request, fixture, click, key, change, quick, va
       return response;
     };
   })()`);
-  await click(`[data-set-concept-map-category="${concept.id}"][data-category="另一个目录"]`);
-  await wait('window.moveStatus === 409');
+  await change(menu + ' [data-move]', '另一个目录');
+  await wait('window.moveStatus === 409 && !window.previousButton.isConnected');
   assert.equal((await request(path)).revision, external.revision);
-  await hidden('.concept-map-card-submenu');
-  await click(card(first.id) + ' details summary');
-  await click(card(first.id) + ' [data-action=trash]');
+  await hidden(menu);
+  await more(concept);
+  assert.equal(await value(menu + ' [data-move]'), '归档');
+  await change(menu + ' [data-move]', '另一个目录');
+  await hidden(menu);
+  await wait(`!window.previousButton.isConnected && document.activeElement === ${field(trigger(concept))}`);
+  const changed = await request(path);
+  assert.equal(changed.category, '另一个目录');
+  assert.equal(changed.focus_question, external.focus_question);
+  await more(concept);
+  await click(menu + ' [data-action=trash]');
+  await click('#appDialog[open] button[value=cancel]');
+  await hidden('#appDialog[open]');
+  assert.deepEqual(await request(path), changed);
+  await quick('category', '另一个目录');
+  await more(concept);
+  await change(menu + ' [data-move]', '归档');
+  await hidden(graph(concept.id));
+  await wait(`document.activeElement === ${field('#clearConceptMapFilters')}`);
+  assert.match(await client.evaluate(`${field('#drawingNotice')}.textContent`), /已移至分类「归档」，已移出当前筛选结果/);
+  assert.equal((await request(path)).category, '归档');
+  await quick('category', '');
+  await more(first);
+  await click(menu + ' [data-action=trash]');
   await confirm();
   await hidden(card(first.id));
   await click('[data-page=trash]');
@@ -180,7 +212,9 @@ async function exercise({client, request, fixture, click, key, change, quick, va
   await click('[data-restore-trash]');
   await hidden('[data-trash-row]');
   await click('[data-page=concept_maps]');
-  await click(card(first.id) + ' [data-action=open]');
+  await more(first);
+  await click(menu + ' [data-action=open]');
+  await hidden(menu);
   await visible('#mindMapOverlay');
   const restored = await request(firstPath);
   assert.equal(restored.root_id, first.root_id);

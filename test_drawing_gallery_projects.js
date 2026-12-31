@@ -6,7 +6,8 @@ async function seed({request}) {
   const first = await project('同名项目'), second = await project('同名项目');
   const limit = await project('p'.repeat(80)), tooLong = await project(limit.name + 'B');
   assert.equal(tooLong.id, limit.id + '-2');
-  const removed = await project('已经删除的项目');
+  const removed = await project('None');
+  assert.equal(removed.id, 'None');
   const create = (title, project_id = null) => request('concept-maps', 'POST', {
     title, project_id, category:'硬件接口', focus_question:'接口怎样连接？',
     nodes:[{id:'in', text:'输入', x:10, y:50}, {id:'out', text:'输出', x:300, y:50}],
@@ -24,9 +25,10 @@ async function exercise({client, fixture, request, field, click, quick, change, 
   const {first, second, limit, tooLong, bound, independent, orphan} = fixture;
   const path = item => 'concept-maps/' + item.id;
   const card = item => `[data-drawing-id="${item.id}"]`;
-  const select = '.concept-map-card-menu [data-project]';
+  const trigger = item => card(item) + ' [data-drawing-more]';
+  const select = '#drawingCardMenu [data-project]';
   const menu = async item => {
-    await click(`[data-concept-map-card-more="${item.id}"]`);
+    await click(trigger(item));
     await visible(select);
     await hidden('#conceptMapWorkspace');
     assert.equal(await value(select), item.project_id || '');
@@ -53,6 +55,8 @@ async function exercise({client, fixture, request, field, click, quick, change, 
       {body:{project_id:owner, expected_revision:item.revision}, status});
     const saved = await request(path(item));
     if (status === 200) {
+      const target = await client.evaluate(`Boolean(${field(card(item))})`) ? trigger(item) : '#clearConceptMapFilters';
+      await wait(`document.activeElement === ${field(target)}`);
       assert.notEqual(saved.revision, item.revision);
       assert.deepEqual(saved, {...item, project_id:owner, updated:saved.updated, revision:saved.revision});
     }
@@ -87,6 +91,8 @@ async function exercise({client, fixture, request, field, click, quick, change, 
   await quick('project', '');
   await visible('[data-gallery-view=list][aria-pressed=true]');
   await menu(orphan);
+  assert.equal(await client.evaluate(`${field(select)}.selectedOptions[0].text`), '项目不可用 · None');
+  assert.match(await client.evaluate(`${field('#drawingCardMenu small')}.textContent`), /未绑定项目/);
   await assign(orphan, null);
   await menu(independent);
   await request('projects/' + fixture.disappearing.id, 'DELETE');

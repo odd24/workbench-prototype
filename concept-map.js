@@ -1150,71 +1150,12 @@ function exportConceptMapJson() {
 
 function closeConceptMapMenus() {
   $$('.concept-map-menu').forEach(menu => menu.remove());
-  $$('[data-concept-map-card-more]').forEach(item => item.setAttribute('aria-expanded', 'false'));
 }
 
 function showConceptMapMenu(button) {
   closeConceptMapMenus();
   const rect = button.getBoundingClientRect(), menu = document.createElement('div'); menu.className = 'concept-map-menu'; menu.style.top = `${rect.bottom + 5}px`; menu.style.right = `${innerWidth - rect.right}px`;
   menu.innerHTML = '<button type="button" data-start-route>链路上色</button><button type="button" data-concept-history>查看历史</button><button type="button" data-export-concept-json>导出原始 JSON</button><button type="button" class="danger" data-delete-concept-map>删除这张概念图</button>'; document.body.appendChild(menu);
-}
-
-function showConceptMapCardMenu(button, mapId) {
-  closeConceptMapMenus();
-  $$('[data-concept-map-card-more]').forEach(item => item.setAttribute('aria-expanded', 'false')); button.setAttribute('aria-expanded', 'true');
-  const item = conceptState.maps.find(map => map.id === mapId); if (!item) return;
-  const rect = button.getBoundingClientRect(), menu = document.createElement('div'); menu.className = 'concept-map-menu concept-map-card-menu';
-  menu.style.top = `${rect.bottom + 5}px`; menu.style.left = `${Math.max(8, Math.min(innerWidth - 218, rect.right - 210))}px`;
-  const card = {...item, kind:'concept'};
-  menu.innerHTML = `<button type="button" data-open-concept-map="${escapeHtml(mapId)}">打开概念图</button>
-    <button type="button" data-concept-card-menu-categories="${escapeHtml(mapId)}">所属分类</button>
-    <div class="concept-map-menu-field"><label>所属项目${gallery.projectSelect(card)}</label></div>
-    <button type="button" class="danger" data-delete-concept-card="${escapeHtml(mapId)}">删除概念图</button>`;
-  $('[data-project]', menu).addEventListener('change', event => {
-    const project_id = event.target.value || null;
-    if (project_id === (card.project_id || null)) return;
-    closeConceptMapMenus();
-    gallery.changeCard(card, {project_id});
-  });
-  const detail = document.createElement('p');
-  detail.textContent = [item.focus_question, `${item.node_count || 0} 个概念 · ${item.relation_count ?? item.edge_count ?? 0} 个连接词`].filter(Boolean).join(' · ');
-  menu.prepend(detail);
-  document.body.appendChild(menu);
-  const menuRect = menu.getBoundingClientRect(); if (menuRect.bottom > innerHeight - 8) menu.style.top = `${Math.max(8, rect.top - menuRect.height - 5)}px`;
-  menu.addEventListener('keydown', event => {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    closeConceptMapMenus();
-    button.focus({preventScroll:true});
-  });
-  $('button', menu).focus({preventScroll:true});
-}
-
-function showConceptMapCategorySubmenu(trigger, mapId) {
-  const conceptMapCategories = gallery.categories();
-  $('.concept-map-card-submenu')?.remove();
-  $('.concept-map-card-menu [data-concept-card-menu-categories]')?.classList.remove('submenu-open');
-  const item = conceptState.maps.find(map => map.id === mapId), parent = trigger.closest('.concept-map-card-menu');
-  if (!item || !parent) return;
-  trigger.classList.add('submenu-open');
-  const category = item.category || '未分类', submenu = document.createElement('div');
-  submenu.className = 'concept-map-menu concept-map-card-submenu';
-  submenu.innerHTML = `<div class="concept-map-menu-label">选择分类</div>${conceptMapCategories.map(name => `<button type="button" data-set-concept-map-category="${escapeHtml(mapId)}" data-category="${escapeHtml(name)}" ${name === category ? 'disabled' : ''}>${escapeHtml(name)}${name === category ? '<span class="menu-tail">当前</span>' : ''}</button>`).join('')}`;
-  document.body.appendChild(submenu);
-  const parentRect = parent.getBoundingClientRect(), submenuRect = submenu.getBoundingClientRect(), gap = 7;
-  const right = parentRect.right + gap;
-  const left = right + submenuRect.width <= innerWidth - 8 ? right : Math.max(8, parentRect.left - submenuRect.width - gap);
-  const top = Math.max(8, Math.min(parentRect.top, innerHeight - submenuRect.height - 8));
-  submenu.style.left = `${left}px`; submenu.style.top = `${top}px`;
-  submenu.addEventListener('keydown', event => {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    submenu.remove();
-    trigger.classList.remove('submenu-open');
-    trigger.focus({preventScroll:true});
-  });
-  submenu.tabIndex = -1;
-  ($('button:enabled', submenu) || submenu).focus({preventScroll:true});
 }
 
 const conceptMapCanvasShell = document.querySelector('#conceptMapCanvasShell');
@@ -1328,7 +1269,7 @@ document.addEventListener('pointerdown', event => {
   const edgeGroup = event.target.closest('[data-concept-edge]');
   if (route && edgeGroup) return;
   if (edgeGroup && conceptState.current) { event.stopPropagation(); conceptMapMultiSelection.clear(); conceptState.selection = {type:'edge', id:edgeGroup.dataset.conceptEdge}; updateConceptMapSelectionUi(); showConceptEdgeToolbar(edgeGroup.dataset.conceptEdge, event.clientX, event.clientY); }
-  if (!event.target.closest('.concept-map-menu,#conceptMapMore,.concept-map-card-more')) closeConceptMapMenus();
+  if (!event.target.closest('.concept-map-menu,#conceptMapMore')) closeConceptMapMenus();
 });
 
 document.addEventListener('input', event => {
@@ -1352,26 +1293,6 @@ document.addEventListener('click', async event => {
   if (route && event.target.closest('.concept-map-tools, #conceptMapResolveConflict')) endRoute();
   const edgeArrow = event.target.closest('[data-concept-edge-arrow]');
   if (edgeArrow) { setConceptEdgeArrowType(edgeArrow.dataset.edgeId, edgeArrow.dataset.conceptEdgeArrow); return; }
-  const cardMore = event.target.closest('[data-concept-map-card-more]');
-  if (cardMore) { showConceptMapCardMenu(cardMore, cardMore.dataset.conceptMapCardMore); return; }
-  const cardCategories = event.target.closest('[data-concept-card-menu-categories]');
-  if (cardCategories) { showConceptMapCategorySubmenu(cardCategories, cardCategories.dataset.conceptCardMenuCategories); return; }
-  const setCardCategory = event.target.closest('[data-set-concept-map-category]');
-  if (setCardCategory) {
-    const item = conceptState.maps.find(map => map.id === setCardCategory.dataset.setConceptMapCategory);
-    if (item) await gallery.changeCard({...item, kind:'concept'}, {category:setCardCategory.dataset.category});
-    closeConceptMapMenus();
-    return;
-  }
-  const deleteCard = event.target.closest('[data-delete-concept-card]');
-  if (deleteCard) {
-    const item = conceptState.maps.find(map => map.id === deleteCard.dataset.deleteConceptCard);
-    closeConceptMapMenus();
-    if (item) await gallery.changeCard({...item, kind:'concept'});
-    return;
-  }
-  const open = event.target.closest('[data-open-concept-map]');
-  if (open) { closeConceptMapMenus(); await gallery.open('concept', open.dataset.openConceptMap); return; }
   if (event.target.closest('#closeConceptMap')) { if (await flushConceptMapSave()) await renderConceptMapLibrary(); return; }
   if (event.target.closest('#conceptMapRetrySave')) { conceptMapSavePaused = false; await saveConceptMap(); return; }
   if (event.target.closest('#conceptMapExportUnsaved')) { exportConceptMapJson(); return; }

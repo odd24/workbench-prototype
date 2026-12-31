@@ -177,6 +177,7 @@ html{font-size:14px}.page{padding:25px 16px 55px}.page-heading h1,.project-title
 .gallery-views{padding:0;order:-1}
 .gallery-views button{width:42px}
 .concept-map-card-more{width:36px;height:36px}
+#drawingCardMenu button,#drawingCardMenu select{min-height:42px}
 [data-view=grid] .concept-map-card-more{top:7px}
 #drawingFolders button,#drawingOptions button,.concept-map-filter-panel select,.concept-map-filter-panel input,.concept-map-kind-switch button{min-height:42px}
 #drawingFolders [data-folder]>div{width:100%}

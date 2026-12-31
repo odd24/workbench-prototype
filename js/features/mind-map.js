@@ -560,6 +560,7 @@
         if (measuredFont !== font) measuredFont = measure.font = font;
         return measure.measureText(value).width;
       };
+      if (relationSource && (preview || !geometry.boxes.has(relationSource))) setRelationSource(null);
       geometry.groups = groupModule.layout(graph, geometry, measureGroupText);
       if (!preview && selectedSummary && !geometry.groups.summaries.some(item => item.id === selectedSummary)) {
         clearSummarySelection();
@@ -705,6 +706,7 @@
       const from = redo ? state.redo : state.undo, to = redo ? state.undo : state.redo;
       const entry = from.at(-1);
       if (!entry?.graph.title) return;
+      setRelationSource(null);
       from.pop();
       to.push({graph:model.copy(state.graph), selected});
       const {id, created, updated, revision, version, viewport:currentView} = state.graph;
@@ -1246,6 +1248,7 @@
           s.redo = [];
           editor = null;
           clearSummarySelection();
+          setRelationSource(null);
           s.graph = disk;
           s.saved = s.seq;
           selection.clear();
@@ -1972,6 +1975,7 @@
       }
       if (selection.size > 1 && ['relation', 'toolbar-child', 'toolbar-sibling', 'fold'].includes(name)) return;
       if (name === 'relation') {
+        if (!relationSource && (selectionCleared || selectedSummary || !geometry.boxes.has(selected))) return status('请先选择一个主题');
         setRelationSource(relationSource ? null : selected);
         if (relationSource) focusSelected();
         return status(relationSource ? '点击另一个主题建立联系，Esc 取消' : '已取消添加联系');
@@ -1979,6 +1983,8 @@
       if (name === 'select' && relationSource) {
         const from = relationSource;
         setRelationSource(null);
+        const nodes = model.byId(state.graph);
+        if (![from, node].every(id => nodes.has(id) && geometry.boxes.has(id))) return status('主题已变化，请重新选择联系起点');
         const existing = state.graph.relationships || [];
         if (from === node || existing.some(rel => [rel.from, rel.to].includes(from) && [rel.from, rel.to].includes(node))) return status('请选择两个尚未建立联系的不同主题');
         if (existing.length >= 500) return status('每张导图最多 500 条联系线');

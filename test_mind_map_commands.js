@@ -363,6 +363,101 @@ async function main() {
     await load(foldedId);
     assert.equal(await focusedTopic(), 'root');
     assert.deepEqual((await read(foldedId)).nodes, remaining);
+
+    // S5: check the mode before the next click, which could itself cancel a stale source.
+    const relationButton = '#mindMapOverlay [data-action="relation"]';
+    const relationMode = () => execute(`document.querySelector('${relationButton}').getAttribute('aria-pressed')`);
+    async function startRelation(source) {
+      await pick(source);
+      await pointerClick(relationButton);
+      assert.equal(await relationMode(), 'true');
+      assert.equal(await focusedTopic(), source);
+    }
+    async function openRelationFixture(index) {
+      const sample = {...fixture, creation_key:String(700 + index).padEnd(32, '0')};
+      const response = await fetch(origin + '/api/mind-maps', {method:'POST',
+        headers:{'Content-Type':'application/json'}, body:JSON.stringify(sample)});
+      assert.equal(response.status, 201);
+      const graph = await response.json();
+      assert.equal(await load(graph.id), true);
+      return graph;
+    }
+    async function verifyRelations(mapId, nodes, links) {
+      const stored = await read(mapId);
+      assert.deepEqual(stored.nodes, nodes);
+      assert.deepEqual(stored.relationships, links);
+      assert.equal(await load(mapId), true);
+      assert.equal(await relationMode(), 'false');
+      assert.deepEqual(await read(mapId), stored);
+    }
+    for (const [index, operation] of ['delete-click', 'delete-enter', 'cut', 'undo'].entries()) {
+      const sample = await openRelationFixture(index);
+      if (operation === 'undo') {
+        await pick('target');
+        await key('Tab', 9);
+        await type('待撤销的起点');
+        await finish();
+        const addedId = await focusedTopic();
+        assert.ok(addedId && !find(sample, addedId));
+        await startRelation(addedId);
+        await key('z', 90, 2);
+      } else {
+        await startRelation('target');
+        if (operation === 'cut') await key('x', 88, 2);
+        else await key('Delete', 46);
+      }
+      assert.equal(await relationMode(), 'false', operation);
+      if (operation === 'delete-enter') {
+        await key('Enter', 13);
+        assert.equal(await execute("document.activeElement.matches('.mind-map-addition')"), true);
+        await key('Escape', 27);
+      } else await pick('root');
+      const [root, branch, leaf] = sample.nodes;
+      const kept = operation === 'undo' ? sample.nodes : [{...root, children:['branch']}, branch, leaf];
+      await verifyRelations(sample.id, kept, operation === 'undo' ? sample.relationships : [sample.relationships[0]]);
+    }
+
+    const linked = await openRelationFixture(4);
+    for (const destination of ['target', 'leaf']) {
+      await startRelation('target');
+      await pick(destination);
+      assert.equal(await relationMode(), 'false');
+      assert.match(await execute(mapStatus), /尚未建立联系的不同主题/);
+    }
+    const foldLinked = async () => {
+      await pick('branch');
+      await pointerClick('[data-node="branch"] [data-action="fold"]');
+    };
+    const visibleLinks = () => execute("Array.from(document.querySelectorAll('#mindMapOverlay g[data-relation]'), el => el.dataset.relation).sort()");
+    await foldLinked();
+    assert.deepEqual(await visibleLinks(), []);
+    await verifyRelations(linked.id, linked.nodes.map(item => item.id === 'branch' ? {...item, collapsed:true} : item), linked.relationships);
+    assert.deepEqual(await visibleLinks(), []);
+    await foldLinked();
+    assert.deepEqual(await visibleLinks(), ['inside', 'outside']);
+    await verifyRelations(linked.id, linked.nodes, linked.relationships);
+
+    await pick('target');
+    await key('Delete', 46);
+    const deleted = await read(linked.id);
+    await key('z', 90, 2);
+    assert.deepEqual((await read(linked.id)).relationships, linked.relationships);
+    const versions = await fetch(origin + '/api/mind-maps/' + linked.id + '/history').then(result => result.json());
+    const snapshot = versions.find(item => item.revision === deleted.revision);
+    assert.ok(snapshot);
+    await startRelation('target');
+    await pointerClick('#mindMapOverlay .mind-map-toolbar details summary');
+    await pointerClick('#mindMapOverlay [data-action="history"]');
+    await waitForPage(client, `document.querySelector('#appDialog[open] [data-app-dialog-choice="${snapshot.version}"]')`);
+    await pointerClick(`[data-app-dialog-choice="${snapshot.version}"]`);
+    await waitForPage(client, "document.querySelector('#appDialog[open] #appDialogConfirm')?.textContent === '恢复此版本'");
+    assert.equal(await relationMode(), 'false');
+    await pointerClick('#appDialogConfirm');
+    await waitForPage(client, `${mapStatus} === '已恢复历史'`);
+    assert.equal(await relationMode(), 'false');
+    await pick('root');
+    await verifyRelations(linked.id, deleted.nodes, deleted.relationships);
+    console.log('S5: relation source removal, cut, undo, history restore, self/duplicate rejection and folded links passed.');
     console.log('Mind-map keyboard structure, clipboard, branch groups and PNG export passed.');
   } finally {
     client?.close();

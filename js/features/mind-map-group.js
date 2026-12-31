@@ -2,7 +2,6 @@
   'use strict';
   const font = '13px "Microsoft YaHei UI", sans-serif';
   const lineHeight = 18;
-  const maximumLineWidth = 240;
   const svg = type => document.createElementNS('http://www.w3.org/2000/svg', type);
 
   function include(bounds, x, y, right, bottom) {
@@ -12,18 +11,7 @@
     bounds.maxY = Math.max(bounds.maxY, bottom);
   }
 
-  function summaryLines(value, measure) {
-    const lines = [''];
-    for (const character of value) {
-      const current = lines.at(-1);
-      if (character === '\n' || current && measure(current + character, font) > maximumLineWidth) {
-        lines.push(character === '\n' ? '' : character);
-      } else lines[lines.length - 1] += character;
-    }
-    return lines;
-  }
-
-  function layout(graph, geometry, measure) {
+  function layout(graph, geometry) {
     const boundaries = [], summaries = [];
     const parents = new Map(graph.nodes.flatMap(node => node.children.map(id => [id, node.id])));
     const shared = new Map();
@@ -75,13 +63,11 @@
       }
       if (box.node.boundary) addBoundary(id, bounds);
       if (box.node.summary) {
-        const lines = summaryLines(box.node.summary, measure);
-        const width = Math.max(48, ...lines.map(line => measure(line, font) + 16));
-        const height = lines.length * lineHeight + 10;
+        const {lines, width, height} = box.summary;
         const left = box.side === 'left', down = graph.layout === 'down';
-        const x = down ? (bounds.minX + bounds.maxX - width) / 2 : left ? bounds.minX - width - 22 : bounds.maxX + 22;
-        const y = down ? bounds.maxY + 22 : (bounds.minY + bounds.maxY - height) / 2;
-        const middleX = (bounds.minX + bounds.maxX) / 2, middleY = (bounds.minY + bounds.maxY) / 2;
+        const middleX = box.x + box.width / 2, middleY = box.y + box.height / 2;
+        const x = down ? middleX - width / 2 : left ? bounds.minX - width - 22 : bounds.maxX + 22;
+        const y = down ? bounds.maxY + 22 : middleY - height / 2;
         const bracket = down
           ? [[bounds.minX, bounds.maxY + 6], [bounds.minX, bounds.maxY + 12], [bounds.maxX, bounds.maxY + 12], [bounds.maxX, bounds.maxY + 6]]
           : [[left ? bounds.minX - 6 : bounds.maxX + 6, bounds.minY],
@@ -90,7 +76,7 @@
             [left ? bounds.minX - 6 : bounds.maxX + 6, bounds.maxY]];
         const stem = down ? [[middleX, bounds.maxY + 12], [middleX, y]]
           : [[left ? bounds.minX - 12 : bounds.maxX + 12, middleY], [left ? x + width : x, middleY]];
-        summaries.push({id, x, y, width, height, lines, bracket, stem, left:!down && left, value:box.node.summary});
+        summaries.push({id, x, y, width, height, lines, wrapWidth:box.summary.wrapWidth, bracket, stem, left:!down && left, value:box.node.summary});
         include(bounds, x, y, x + width, y + height);
       }
       return bounds;
@@ -151,9 +137,9 @@
           let textWidth = 0;
           for (const line of input.value.split('\n')) {
             textWidth = Math.max(textWidth, measure(line, font));
-            if (textWidth >= maximumLineWidth) break;
+            if (textWidth >= item.wrapWidth) break;
           }
-          const width = Math.max(item.width, Math.ceil(Math.min(textWidth, maximumLineWidth)) + 17);
+          const width = Math.max(item.width, Math.ceil(Math.min(textWidth, item.wrapWidth)) + 17);
           const maximumHeight = Math.max(item.height, 12 * lineHeight + 10);
           field.setAttribute('width', width);
           if (item.left) field.setAttribute('x', item.x + item.width - width);

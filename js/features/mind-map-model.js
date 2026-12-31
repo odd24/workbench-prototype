@@ -164,9 +164,12 @@
     return result;
   }
 
+  const summaryStyle = {font:'13px "Microsoft YaHei UI", sans-serif', wrapWidth:240, lineHeight:18};
+
   function layout(graph, measure, strokeWidth = 2, cache) {
     const nodes = byId(graph), root = nodes.get(graph.root_id), boxes = new Map(), links = [];
     const gap = 22, step = 64;
+    const framed = new Set((graph.boundaries || []).flatMap(item => item.topics));
     function size(node, side, color, level) {
       const style = nodeAppearance(graph, level, node);
       const {lines, width} = measureLines(node.text, style, measure, cache);
@@ -176,6 +179,11 @@
           width + style.padX * 2),
         height:lines.length * style.lineHeight + style.padY * 2,
       };
+      if (node.summary) {
+        const summary = measureLines(node.summary, summaryStyle, measure, cache);
+        box.summary = {lines:summary.lines, wrapWidth:summaryStyle.wrapWidth, width:Math.max(48, summary.width + 16),
+          height:summary.lines.length * summaryStyle.lineHeight + 10};
+      }
       boxes.set(node.id, box);
       return box;
     }
@@ -186,7 +194,12 @@
     function measureBranch(id, side, color, level) {
       const node = nodes.get(id), box = size(node, side, color, level);
       box.children = node.collapsed ? [] : node.children.map(child => measureBranch(child, side, color, 'topic'));
+      // Brackets extend along the growth axis. On the other axis the label
+      // and frame must fit in this subtree's slot, even when it is folded.
       box.total = Math.max(vertical ? box.width : box.height, span(box.children));
+      if (node.boundary) box.total += 16;
+      if (box.summary) box.total = Math.max(box.total, vertical ? box.summary.width : box.summary.height);
+      if (framed.has(id)) box.total += 16;
       return box;
     }
     function connectionY(box) {

@@ -211,6 +211,65 @@ vm.runInNewContext(fs.readFileSync(require.resolve('./js/features/mind-map-group
 const groupLayout = window.Workbench.mindMapGroup.layout;
 const encloses = (frame, box) => frame.x <= box.x && frame.y <= box.y &&
   frame.x + frame.width >= box.x + box.width && frame.y + frame.height >= box.y + box.height;
+
+// L1: space for summaries and nested frames must be reserved before siblings are placed.
+const release = {
+  root_id:'root', layout:'down',
+  nodes:[
+    {...node('root', ['integration', 'test']), text:'上线准备'},
+    {...node('integration', [], 'right'), text:'联调', summary:'确认接口字段以及异常处理'},
+    {...node('test', [], 'left'), text:'测试', summary:'完成全量回归并核对测试报告'},
+  ],
+};
+const separate = (a, b) => a.x + a.width <= b.x || b.x + b.width <= a.x ||
+  a.y + a.height <= b.y || b.y + b.height <= a.y;
+function checkSummaries(graph) {
+  const before = structuredClone(graph);
+  const result = geometry(graph);
+  const {summaries, boundaries} = groupLayout(graph, result);
+  assert.deepEqual(graph, before);
+  assert.equal(summaries.length, 2);
+  assert.ok(separate(...summaries), graph.layout + ' sibling summaries overlap');
+  for (const item of summaries) {
+    assert.equal(item.lines.join(''), result.boxes.get(item.id).node.summary);
+    assert.ok([...result.boxes.values()].every(box => separate(item, box)));
+  }
+  for (const item of [...summaries, ...boundaries]) {
+    assert.ok(result.minX <= item.x && result.minY <= item.y &&
+      result.maxX >= item.x + item.width && result.maxY >= item.y + item.height);
+  }
+  return {result, summaries, boundaries};
+}
+checkSummaries(release);
+const annotated = structuredClone(release);
+for (const branch of annotated.nodes.slice(1)) branch.summary = branch.text.repeat(50);
+checkSummaries({...annotated, layout:'right'});
+annotated.boundaries = [{id:'shared', topics:['integration', 'test']}];
+annotated.nodes[0].children.push('floating');
+annotated.nodes.push({...node('floating', [], 'right'), floating:{x:900, y:900}});
+for (const branch of annotated.nodes.slice(1, 3)) {
+  const id = branch.id + '-detail';
+  branch.boundary = true;
+  branch.children.push(id);
+  annotated.nodes.push({...node(id, [id + '-leaf']), boundary:true}, node(id + '-leaf'));
+}
+for (const layout of ['down', 'right', 'left', 'balanced']) {
+  for (const collapsed of [false, true, false]) {
+    annotated.nodes[1].collapsed = collapsed;
+    const {result, summaries, boundaries} = checkSummaries({...annotated, layout});
+    const shared = boundaries.filter(frame => frame.id === 'shared');
+    assert.equal(shared.length, layout === 'balanced' ? 2 : 1);
+    for (const summary of summaries) assert.ok(shared.some(frame => encloses(frame, summary)));
+    const frame = id => boundaries.find(item => item.id === id);
+    assert.ok(separate(frame('integration'), frame('test')));
+    assert.equal(Boolean(frame('integration-detail')), !collapsed);
+    if (!collapsed) assert.ok(encloses(frame('integration'), frame('integration-detail')));
+    assert.ok(encloses(frame('test'), frame('test-detail')));
+    const {x, y} = result.boxes.get('floating');
+    assert.deepEqual({x, y}, {x:900, y:900});
+  }
+}
+
 for (const {topics, together, split, excluded} of [
   {topics:['right', 'last'], together:'balanced', split:'right', excluded:'left'},
   {topics:['right', 'left'], together:'down', split:'balanced', excluded:'last'},
@@ -218,7 +277,7 @@ for (const {topics, together, split, excluded} of [
   for (const layout of [together, split, together]) {
     const graph = {...tree, layout, boundaries:[{id:'shared', topics}]};
     const result = geometry(graph);
-    const {boundaries} = groupLayout(graph, result, text => text.length * 15);
+    const {boundaries} = groupLayout(graph, result);
     assert.equal(boundaries.length, layout === together ? 1 : 2);
     assert.ok(boundaries.every(frame => frame.id === 'shared' && !encloses(frame, result.boxes.get(excluded))));
     for (const id of topics) {

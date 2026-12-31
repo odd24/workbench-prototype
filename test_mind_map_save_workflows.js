@@ -88,8 +88,7 @@ async function reloadDraft(client, id, legacy = null) {
   await click(client, '#appDialogConfirm');
 }
 
-// S1: keep the format unchanged, so a version upgrade cannot hide an incorrect base.
-async function sameVersionConflict({first, second, origin, read, data}, version) {
+async function createSample(origin, version) {
   const fixture = {
     creation_key:randomUUID().replaceAll('-', ''), kind:'mind_map', version, title:'原图', category:'未分类',
     root_id:'root', layout:'right', viewport:{x:300, y:300, zoom:1},
@@ -104,7 +103,13 @@ async function sameVersionConflict({first, second, origin, read, data}, version)
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(fixture),
   });
   assert.equal(response.status, 201, await response.clone().text());
-  const {id, revision:original} = await response.json();
+  return response.json();
+}
+
+// S1: keep the format unchanged, so a version upgrade cannot hide an incorrect base.
+async function sameVersionConflict({first, second, origin, read, data}, version) {
+  const fixture = await createSample(origin, version);
+  const {id, revision:original} = fixture;
   const resource = '/api/mind-maps/' + id;
   const open = client => client.evaluate(`mindMapFeature.open('${id}')`);
   const patch = (base, status) => ({method:'PATCH', url:resource, base, status});
@@ -199,6 +204,117 @@ async function sameVersionConflict({first, second, origin, read, data}, version)
   assert.deepEqual(reopened.nodes, fixture.nodes.map(node => node.id === 'root' ? {...node, text:title} : node));
   assert.deepEqual(reopened.boundaries, fixture.boundaries);
   console.log(`S1 v${version}: two reloads and continued editing produced no writes, ${firstWrite.history.length} history entry unchanged.`);
+}
+
+async function previewHistory(client, version) {
+  await click(client, `${overlay} details summary`);
+  await click(client, control('history'));
+  await waitForPage(client, "document.querySelector('#appDialog').open && document.querySelector('#appDialogTitle').textContent === '思维导图历史'");
+  await click(client, `[data-app-dialog-choice="${version}"]`);
+  await waitForPage(client, "document.querySelector('#appDialog').open && document.querySelector('#appDialogConfirm').textContent === '恢复此版本'");
+}
+
+// S3: the restore may already be on disk while the canvas still shows the previous tree.
+async function restoreInFlight(client, origin, read, data) {
+  const target = await createSample(origin, 1);
+  const resource = '/api/mind-maps/' + target.id, history = resource + '/history';
+  async function externalEdit(graph, title) {
+    const response = await fetch(origin + resource, {method:'PATCH', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({...graph, title, expected_revision:graph.revision, version:3,
+        nodes:graph.nodes.map(node => node.id === graph.root_id ? {...node, text:title} : node),
+        boundaries:[{id:'frame', topics:['a', 'b']}]}),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  const before = await externalEdit(target, '恢复前');
+  const beforeBytes = fs.readFileSync(path.join(data, 'mind-maps', target.id + '.json'));
+  const [original] = await read(history);
+  assert.equal(await client.evaluate(`mindMapFeature.open('${target.id}')`), true);
+  await client.evaluate(`(() => {
+    const send = window.fetch.bind(window);
+    window.restoreCalls = [];
+    window.fetch = async (url, options) => {
+      if (!String(url).startsWith('${resource}')) return send(url, options);
+      const call = {url, method:options?.method || 'GET', body:options?.body && JSON.parse(options.body)};
+      window.restoreCalls.push(call);
+      if (url.endsWith('/restore') && window.restoreFault === 'offline') {
+        call.status = 'offline';
+        throw new TypeError('restore did not reach the server');
+      }
+      const response = await send(url, options);
+      call.status = response.status;
+      if (url.endsWith('/restore') && response.ok) {
+        if (window.restoreFault === 'lost') throw new TypeError('simulated lost restore response');
+        await new Promise(resolve => { window.releaseRestore = resolve; });
+      }
+      return response;
+    };
+  })()`);
+  await previewHistory(client, original.version);
+  await click(client, '#appDialogConfirm');
+  await waitForPage(client, 'window.releaseRestore');
+  assert.deepEqual((await read(resource)).nodes, target.nodes);
+  await click(client, control('actual-size'));
+  await click(client, control('zoom-in'));
+  const view = `document.querySelector('${overlay} .mind-map-world').style.transform`;
+  const zoomed = await client.evaluate(view);
+  const top = await client.evaluate(`document.querySelector('${overlay} .mind-map-canvas').getBoundingClientRect().top`);
+  for (const [type, x, buttons] of [['mousePressed', 35, 1], ['mouseMoved', 75, 1], ['mouseReleased', 75, 0]]) {
+    await client.call('Input.dispatchMouseEvent', {type, x, y:top + 25, button:'left', buttons, clickCount:1});
+  }
+  const panned = await client.evaluate(view);
+  assert.notEqual(panned, zoomed);
+  await click(client, control('toolbar-child'));
+  await key(client, 'F2', 113);
+  await client.call('Input.insertText', {text:'在途误改'});
+  await click(client, control('history'));
+  assert.equal(await client.evaluate(`document.querySelector('${overlay} .mind-map-input, #appDialog[open]') === null`), true);
+  assert.equal(await client.evaluate('mindMapFeature.close()'), false);
+  await client.evaluate('window.releaseRestore()');
+  const completed = `document.querySelector('${overlay} [data-role=status]').textContent === '已恢复历史'`;
+  await waitForPage(client, `${completed} && ${titleIs(target.title)}`);
+  assert.equal(await client.evaluate(`document.querySelector('${overlay} [data-role=zoom]').textContent`), '120%');
+  assert.equal(await client.evaluate(view), panned);
+  await client.evaluate('new Promise(resolve => setTimeout(resolve, 1250))');
+  assert.equal(await client.evaluate('mindMapFeature.flush()'), true);
+  const restored = await read(resource);
+  assert.deepEqual(restored.nodes, target.nodes);
+  assert.equal(restored.version, 1);
+  const savedBefore = (await read(history)).find(item => item.revision === before.revision);
+  assert.ok(savedBefore);
+  assert.deepEqual(fs.readFileSync(path.join(data, 'history', target.id, savedBefore.version + '.json')), beforeBytes);
+  const calls = await client.evaluate('window.restoreCalls');
+  assert.equal(calls.filter(call => call.method === 'POST').length, 1);
+  for (const call of calls.filter(item => item.method === 'PATCH')) assert.deepEqual(call.body.nodes, target.nodes);
+
+  await previewHistory(client, savedBefore.version);
+  await client.evaluate("window.restoreCalls = []; window.restoreFault = 'lost'");
+  await click(client, '#appDialogConfirm');
+  await waitForPage(client, `window.restoreCalls[0]?.status === 200 && ${completed} && ${titleIs(before.title)}`);
+  const recovered = await read(resource);
+  assert.deepEqual(recovered.boundaries, before.boundaries);
+  assert.deepEqual(recovered.nodes, before.nodes);
+  const retry = await client.evaluate('window.restoreCalls');
+  assert.deepEqual(retry.filter(call => call.method !== 'GET').map(call => call.status), [200]);
+  for (const url of [resource, history]) assert.ok(retry.some(call => call.method === 'GET' && call.url === url));
+
+  for (const status of ['offline', 409]) {
+    await previewHistory(client, original.version);
+    const expected = status === 409 ? await externalEdit(recovered, '外部修改') : recovered;
+    const versions = await read(history);
+    await client.evaluate(`window.restoreCalls = []; window.restoreFault = '${status}'`);
+    await click(client, '#appDialogConfirm');
+    await waitForPage(client, conflicted);
+    assert.equal(await client.evaluate('mindMapFeature.flush()'), false);
+    assert.deepEqual(await client.evaluate("window.restoreCalls.filter(call => call.method !== 'GET').map(call => call.status)"), [status]);
+    assert.deepEqual(await read(resource), expected);
+    assert.deepEqual(await read(history), versions);
+    assert.ok(await client.evaluate(titleIs(before.title)));
+    await chooseConflict(client, 'disk');
+    await waitForPage(client, `!(${conflicted}) && ${titleIs(expected.title)}`);
+  }
+  console.log('S3: delayed v3 to v1 restore, zoom and pan, lost response, offline request and restore conflict passed.');
 }
 
 async function main() {
@@ -325,11 +441,7 @@ async function main() {
     const history = await read(resource + '/history');
     const selected = history.find(item => item.revision === firstWrite.revision);
     assert.ok(selected);
-    await click(second, `${overlay} details summary`);
-    await click(second, control('history'));
-    await waitForPage(second, "document.querySelector('#appDialog').open && document.querySelector('#appDialogTitle').textContent === '思维导图历史'");
-    await click(second, `[data-app-dialog-choice="${selected.version}"]`);
-    await waitForPage(second, "document.querySelector('#appDialog').open && document.querySelector('#appDialogConfirm').textContent === '恢复此版本'");
+    await previewHistory(second, selected.version);
     assert.ok(await second.evaluate(`document.querySelector('${overlay} .mind-map-canvas').textContent.includes('窗口甲保存')`));
     assert.equal((await read(resource)).title, '窗口乙草稿');
     await click(second, '#appDialogConfirm');
@@ -343,6 +455,7 @@ async function main() {
     for (const version of [1, 3]) {
       await sameVersionConflict({first, second, origin, read, data:path.join(base, 'data')}, version);
     }
+    await restoreInFlight(second, origin, read, path.join(base, 'data'));
   } catch (error) {
     for (const client of clients) {
       console.error(await client.evaluate(`({active:document.activeElement.outerHTML.slice(0,180), title:document.querySelector('${overlay} [data-role=title]')?.textContent, status:document.querySelector('${overlay} [data-role=status]')?.textContent, dialog:document.querySelector('#appDialog[open]')?.innerText})`).catch(() => null));

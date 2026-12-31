@@ -284,7 +284,7 @@
       const box = geometry.boxes.get(selected) || geometry.boxes.get(state.graph.root_id);
       state.graph.viewport = {zoom:1, x:canvas.clientWidth / 2 - box.x - box.width / 2, y:canvas.clientHeight / 2 - box.y - box.height / 2};
       viewport();
-      if (state.graph.title) changed();
+      if (state.graph.title && !preview) changed();
     }
 
     function reveal(id = selected) {
@@ -682,6 +682,7 @@
     }
 
     function mutation(update, next = selected, dropAnchor = null, focus = true) {
+      if (preview) return;
       const previous = model.copy(state.graph);
       const previousSelection = selected;
       if (update() === false) return;
@@ -700,7 +701,7 @@
     }
 
     function undo(redo = false) {
-      if (editor) return;
+      if (preview || editor) return;
       const from = redo ? state.redo : state.undo, to = redo ? state.undo : state.redo;
       const entry = from.at(-1);
       if (!entry?.graph.title) return;
@@ -719,6 +720,7 @@
     }
 
     function startEdit(id, add = null, value, summary = false) {
+      if (preview) return;
       const input = document.createElement('textarea');
       input.rows = summary ? 2 : 1;
       input.className = summary ? 'mind-map-summary-input' : add ? 'mind-map-input mind-map-addition' : 'mind-map-input';
@@ -1255,45 +1257,65 @@
       }
     }
 
+    async function restoreSnapshot(s, targetPath, historyPath, snapshot, base) {
+      try {
+        return await api(targetPath + '/restore', request('POST', {expected_revision:base}));
+      } catch (error) {
+        if (!currentSpace(s)) throw error;
+        // A lost reply or a history-only write is not permission to retry.
+        const [disk, versions] = await Promise.all([
+          api(path(s.graph.id)).catch(() => null), api(historyPath).catch(() => null),
+        ]);
+        if (error.status !== 409 && disk?.id === snapshot.id && disk.revision !== base &&
+            disk.version === snapshot.version && sameTree(disk, snapshot) &&
+            versions?.some(item => item.available !== false && item.revision === base)) return disk;
+        throw error;
+      }
+    }
+
     async function history() {
       const s = state;
-      if (!s.graph.id || !await flush() || state !== s) return;
+      if (!s.graph.id || s.viewingHistory || !await flush() || !currentSpace(s) || s.viewingHistory) return;
+      s.viewingHistory = true;
       const base = s.graph.revision, seq = s.seq, historyPath = path(s.graph.id) + '/history';
+      const unchanged = () => currentSpace(s) && seq === s.seq && !editor && !s.conflict;
       try {
         const versions = await api(historyPath);
+        if (!unchanged()) return;
         const choices = versions.filter(item => item.available !== false).map(item => ({value:item.version, label:`${item.version} · ${item.title}`}));
         if (!choices.length) return status('没有可恢复的历史版本');
         const version = await promptDialog({title:'思维导图历史', input:{label:'选择历史版本', readOnly:true, choices}});
-        if (!version || state !== s || seq !== s.seq) return;
+        if (!version || !unchanged()) return;
         const targetPath = historyPath + '/' + encodeURIComponent(version);
         const snapshot = await api(targetPath);
-        if (state !== s || seq !== s.seq || editor) return;
-        const savedView = model.copy(s.graph.viewport);
+        if (!unchanged() || drag || marquee || pan) return;
+        const savedView = s.graph.viewport;
+        let restored, movedView;
         preview = snapshot;
-        render();
-        fit(false);
-        let accepted;
         try {
-          accepted = await confirmDialog({title:`恢复「${snapshot.title}」？`, message:`当前画布显示历史预览，共 ${snapshot.nodes.length} 个主题。恢复前的磁盘版本将进入历史。`, confirmText:'恢复此版本'});
-        } finally {
-          preview = null;
-          s.graph.viewport = savedView;
           render();
+          fit(false);
+          const fitted = JSON.stringify(s.graph.viewport);
+          const accepted = await confirmDialog({title:`恢复「${snapshot.title}」？`, message:`当前画布显示历史预览，共 ${snapshot.nodes.length} 个主题。恢复前的磁盘版本将进入历史。`, confirmText:'恢复此版本'});
+          if (!accepted || !unchanged()) return;
+          s.restoring = true;
+          status('正在恢复历史，可缩放或平移查看');
+          restored = await restoreSnapshot(s, targetPath, historyPath, snapshot, base);
+          if (JSON.stringify(s.graph.viewport) !== fitted) movedView = s.graph.viewport;
+        } finally {
+          if (state === s) {
+            endPan();
+            preview = null;
+            s.graph.viewport = savedView;
+            if (!restored || !unchanged()) render();
+          }
         }
-        if (!accepted || state !== s || seq !== s.seq) return;
-        s.restoring = true;
-        const restored = await api(targetPath + '/restore', request('POST', {expected_revision:base}));
-        if (state !== s) return;
-        if (s.seq !== seq || editor) {
-          s.graph.revision = restored.revision;
-          if (s.seq === seq) s.seq += 1;
-          persistDraft(s);
-          return;
-        }
+        if (!currentSpace(s)) return;
+        if (!unchanged()) return conflict(s);
         s.undo.push({graph:model.copy(s.graph), selected});
         s.redo = [];
         clearSummarySelection();
-        s.graph = restored;
+        s.graph = movedView ? {...restored, viewport:movedView} : restored;
         selection.clear();
         selectionCleared = false;
         selected = restored.root_id;
@@ -1301,11 +1323,14 @@
         status('已恢复历史');
         onSaved?.(restored);
       } catch (error) {
-        if (error.status === 409 && state === s) conflict(s);
-        else status('历史操作失败：' + error.message);
+        if (!currentSpace(s)) return;
+        if (s.restoring) {
+          conflict(s);
+          status('恢复结果需要核对，请处理冲突。当前内容已保留');
+        } else status('历史操作失败：' + error.message);
       } finally {
         s.restoring = false;
-        if (state === s && !s.conflict && s.seq > s.saved) s.timer = setTimeout(save, 80);
+        s.viewingHistory = false;
       }
     }
 
@@ -1878,7 +1903,8 @@
         formatScope = name.slice(7);
         return updateFormat(preview || state.graph);
       }
-      if (preview || (format.contains(event.target) && !['format-theme', 'format-reset', 'format-copy', 'format-paste'].includes(name))) return;
+      if (preview && !['fit', 'actual-size', 'zoom-in', 'zoom-out'].includes(name)) return;
+      if (format.contains(event.target) && !['format-theme', 'format-reset', 'format-copy', 'format-paste'].includes(name)) return;
       const node = event.target.closest('[data-node]')?.dataset.node;
       if (editor && event.target === editor.input) return;
       const menu = nodesHost.querySelector('.mind-map-node-tools details[open]');

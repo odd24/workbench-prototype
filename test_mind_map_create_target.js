@@ -4,7 +4,8 @@ const {withGallery} = require('./test_drawing_gallery_workflows');
 const action = name => `#mindMapOverlay [data-action="${name}"]`;
 const dialog = '#appDialog[open]';
 const saved = "document.querySelector('#mindMapOverlay [data-role=status]').textContent === '已自动保存'";
-const draft = "JSON.parse(localStorage[Object.keys(localStorage).find(k => k.startsWith('workbench-mind-map-draft:') && k.endsWith(':new'))])";
+const draftKey = "Object.keys(localStorage).find(k => k.startsWith('workbench-mind-map-draft:') && k.endsWith(':new'))";
+const draft = `JSON.parse(localStorage[${draftKey}])`;
 
 async function seed({request}) {
   const original = await request('projects', 'POST', {name:'原项目'});
@@ -21,6 +22,11 @@ async function start({panel, change, click, wait, fixture, request, client}) {
   await wait("document.activeElement.matches('.mind-map-input')");
   // A second client renames the category during the initial root edit.
   await request('mind-map-categories/rename', 'PATCH', {old_name:'原分类', new_name:'改名后'});
+  await trackMapRequests(client);
+  await client.call('Input.insertText', {text:'保留输入'});
+}
+
+async function trackMapRequests(client) {
   await client.evaluate(`(() => {
     const send = window.fetch.bind(window);
     window.mapTraffic = [];
@@ -43,7 +49,6 @@ async function start({panel, change, click, wait, fixture, request, client}) {
       return result;
     };
   })()`);
-  await client.call('Input.insertText', {text:'保留输入'});
 }
 
 async function retryAfterCancellation(controls) {
@@ -113,22 +118,27 @@ async function concurrentCreation(controls) {
   assert.deepEqual(await request('mind-maps/' + existing.id), existing);
 }
 
-async function recoverPendingChoice(controls) {
-  const {client, key, panel, click, visible, hidden, wait, request} = controls;
-  await start(controls);
-  await key('Enter', 13, 2);
-  await click(dialog + ' button[value=cancel]');
-  await visible(action('retry'));
-  const creationKey = await client.evaluate(`${draft}.creationKey`);
+async function reloadAndRecover({client, wait, click, panel}) {
   await client.evaluate('window.reloadingMapTargetTest = true');
   await client.call('Page.reload');
   await wait('!window.reloadingMapTargetTest && typeof apiAvailable !== "undefined" && apiAvailable');
   await client.evaluate('applicationFeature.start().then(() => true)');
   await click('[data-page=concept_maps]');
+  await trackMapRequests(client);
   await panel('mind');
   await click('#drawingCreate');
   await wait("document.querySelector('#appDialog').open && document.querySelector('#appDialogTitle').textContent === '恢复思维导图草稿？'");
   await click('#appDialogConfirm');
+}
+
+async function recoverPendingChoice(controls) {
+  const {client, key, click, visible, hidden, request} = controls;
+  await start(controls);
+  await key('Enter', 13, 2);
+  await click(dialog + ' button[value=cancel]');
+  await visible(action('retry'));
+  const creationKey = await client.evaluate(`${draft}.creationKey`);
+  await reloadAndRecover(controls);
   await visible(action('retry'));
   assert.equal(await client.evaluate(`${draft}.creationKey`), creationKey);
   await click(action('retry'));
@@ -148,7 +158,51 @@ async function recoverPendingChoice(controls) {
   assert.deepEqual([created.id, created.title, created.category], ['MMAP-' + creationKey, '保留输入', '可用']);
 }
 
+async function recoverUnconfirmedRoot(controls) {
+  const {client, newMind, wait, key, click, hidden, request} = controls;
+  // A never-ending flush can starve every timer in the renderer, including diagnostic reads.
+  const call = client.call.bind(client);
+  client.call = async (method, params) => {
+    let timer;
+    try {
+      return await Promise.race([call(method, params), new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('恢复未命名草稿后操作超时：' + method)), 8000);
+      })]);
+    } finally { clearTimeout(timer); }
+  };
+  for (const text of ['未确认的中心主题', '   ']) {
+    await newMind();
+    await client.call('Input.insertText', {text});
+    const creationKey = await client.evaluate(`${draft}.creationKey`);
+    await reloadAndRecover(controls);
+    await wait("document.activeElement.matches('.mind-map-input')");
+    assert.equal(await client.evaluate('document.activeElement.value'), text);
+    assert.equal(await client.evaluate(`${draft}.creationKey`), creationKey);
+    if (text.trim()) await key('Escape', 27);
+    else await click(action('back'));
+    await hidden('#mindMapOverlay');
+    assert.equal(await client.evaluate(`Boolean(${draftKey})`), false);
+    assert.equal(await client.evaluate("mapTraffic.some(row => row.method !== 'GET')"), false);
+    assert.deepEqual(await request('mind-maps'), []);
+  }
+
+  await newMind();
+  await client.call('Input.insertText', {text:'确认后返回'});
+  const id = 'MMAP-' + await client.evaluate(`${draft}.creationKey`);
+  await client.evaluate('window.loseResponse = true');
+  await click(action('back'));
+  await wait('window.releaseSuccess');
+  assert.equal(await client.evaluate(`'MMAP-' + ${draft}.creationKey`), id);
+  await client.evaluate('window.releaseSuccess()');
+  await hidden('#mindMapOverlay');
+  const traffic = await client.evaluate('mapTraffic');
+  assert.deepEqual(traffic.filter(row => row.method !== 'GET').map(row => row.method), ['POST']);
+  assert.ok(traffic.some(row => row.method === 'GET' && row.url === '/api/mind-maps/' + id));
+  assert.deepEqual((await request('mind-maps')).map(item => [item.id, item.title]), [[id, '确认后返回']]);
+}
+
 async function main() {
+  await withGallery(seed, recoverUnconfirmedRoot);
   await withGallery(seed, retryAfterCancellation);
   await withGallery(seed, concurrentCreation);
   await withGallery(seed, recoverPendingChoice);

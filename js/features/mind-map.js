@@ -823,7 +823,12 @@
 
     function cancelEdit() {
       const blankRoot = !state.graph.title, addition = editor?.add;
+      if (blankRoot && (state.original || state.pending || state.graph.id)) {
+        status('创建结果待核对，已保留原草稿');
+        return;
+      }
       editor = null;
+      if (blankRoot) state.saved = state.seq;
       if (state.seq === state.saved && !state.conflict) clearDraft(state); else persistDraft();
       if (blankRoot) return back();
       render({focus:true});
@@ -1176,10 +1181,17 @@
       if (preview || s.conflict || s.restoring || editor && !commitEdit()) return false;
       clearTimeout(s.timer);
       while (state === s && s.seq > s.saved) {
-        if (!await save()) return false;
+        const saved = s.saved, id = s.graph.id;
+        if (!await save() || !currentSpace(s)) return false;
         clearTimeout(s.timer);
+        // Reconciliation may recover a creation ID before the latest edits are saved.
+        if (s.saved === saved && s.graph.id === id && !s.pending) {
+          persistDraft(s);
+          status('保存未完成，输入已保留，请核对后重试');
+          return false;
+        }
       }
-      return true;
+      return currentSpace(s) && !editor && !s.conflict;
     }
 
     async function close() {
@@ -2471,7 +2483,9 @@
         startEdit(draft.edit.id, null, draft.edit.value, true);
       } else if (draft.edit && !draft.edit.summary) startEdit(draft.edit.id, draft.edit.add, draft.edit.value);
       if (stale) conflict(s);
-      changed();
+      // Unconfirmed root text belongs to the input. It is not a savable tree yet.
+      if (s.graph.title) changed();
+      else if (!editor) startEdit(s.graph.root_id);
       return true;
     }
 

@@ -270,6 +270,48 @@ for (const layout of ['down', 'right', 'left', 'balanced']) {
   }
 }
 
+// L2: a first-to-last relation and its label must both clear the middle topic.
+vm.runInNewContext(fs.readFileSync(require.resolve('./js/features/mind-map-relations'), 'utf8'), {window});
+function relationGeometry(graph) {
+  const result = geometry(graph);
+  result.groups = groupLayout(graph, result);
+  result.relations = window.Workbench.mindMapRelations.layout(graph, result, text => [...text].length * 13);
+  return result;
+}
+for (const layout of ['right', 'left', 'balanced', 'down']) {
+  const graph = {
+    root_id:'root', layout,
+    nodes:[
+      {...node('root', ['dev', 'integration', 'publish']), text:'发布计划'},
+      {...node('dev', [], 'right'), text:'开发'},
+      {...node('integration', [], 'right'), text:'联调'},
+      {...node('publish', [], 'right'), text:'发布'},
+    ],
+    relationships:[{id:'dependency', from:'dev', to:'publish', label:'依赖'}],
+  };
+  const original = structuredClone(graph);
+  const result = relationGeometry(graph);
+  assert.equal(result.relations.length, 1);
+  const [{x1, y1, cx, cy, x2, y2, x, y, width, height}] = result.relations;
+  const middle = result.boxes.get('integration');
+  for (let i = 0; i <= 100; i++) {
+    const t = i / 100, s = 1 - t;
+    const px = s * s * x1 + 2 * s * t * cx + t * t * x2;
+    const py = s * s * y1 + 2 * s * t * cy + t * t * y2;
+    assert.ok(px <= middle.x || px >= middle.x + middle.width ||
+      py <= middle.y || py >= middle.y + middle.height, layout + ' curve crosses middle topic at t=' + t);
+  }
+  assert.ok(width >= 26 && height > 0);
+  const label = {x:x - width / 2, y:y - height / 2, width, height};
+  assert.ok(separate(middle, label), layout + ' label overlaps middle topic');
+  assert.ok(encloses({x:result.minX, y:result.minY, width:result.maxX - result.minX, height:result.maxY - result.minY}, label));
+  graph.nodes[0].collapsed = true;
+  assert.equal(relationGeometry(graph).relations.length, 0);
+  graph.nodes[0].collapsed = false;
+  assert.deepEqual(relationGeometry(graph).relations, result.relations);
+  assert.deepEqual(graph, original);
+}
+
 for (const {topics, together, split, excluded} of [
   {topics:['right', 'last'], together:'balanced', split:'right', excluded:'left'},
   {topics:['right', 'left'], together:'down', split:'balanced', excluded:'last'},

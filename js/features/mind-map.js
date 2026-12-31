@@ -86,6 +86,7 @@
           <button data-action="format" aria-expanded="false" aria-controls="mind-map-format">格式</button>
           <button data-action="keyboard-guide" aria-haspopup="dialog" aria-expanded="false" aria-controls="mind-map-keyboard-guide">快捷键</button>
           <details><summary>更多</summary><div>
+            <button data-action="relation-list">联系列表</button>
             <button data-action="history">版本历史</button>
             <div class="mind-map-export-options" role="group" aria-label="导出">
               <button data-action="png">导出 PNG</button>
@@ -660,7 +661,7 @@
       geometry.paper = paper;
       const groupModule = global.Workbench.mindMapGroup;
       if (relationSource && (preview || !geometry.boxes.has(relationSource))) setRelationSource(null);
-      geometry.groups = groupModule.layout(graph, geometry, measureText);
+      geometry.groups = groupModule.layout(graph, geometry);
       if (!preview && selectedSummary && !geometry.groups.summaries.some(item => item.id === selectedSummary)) {
         clearSummarySelection();
       }
@@ -709,6 +710,7 @@
         line.style.stroke = color === -1 ? 'var(--mind-root-fill)' : `var(--mind-branch-${color}, ${colors[color]})`;
         connections.append(line);
       }
+      action('relation-list').disabled = Boolean(preview) || !geometry.relations.length;
       action('relation').disabled = Boolean(preview || state.graph.nodes.length < 2);
       const existing = new Map([...nodesHost.children].map(node => [node.dataset.node, node]));
       const elements = [];
@@ -1879,15 +1881,29 @@
       event.preventDefault();
       event.stopPropagation();
       if (!finishPointerEdit()) return;
+      return editRelationById(group.dataset.relation, remove);
+    }
+
+    async function listRelations() {
+      const s = state, seq = s.seq, nodes = model.byId(s.graph);
+      const choices = geometry.relations.map(({relation:{id, from, to, label}}) => ({
+        value:id, label:`${nodes.get(from).text} ↔ ${nodes.get(to).text} · ${label || '无说明'}`,
+      }));
+      const id = await promptDialog({title:'联系列表', message:'选择一条联系查看或编辑说明。',
+        input:{label:'当前可见的联系', readOnly:true, choices}});
+      if (id && currentSpace(s) && seq === s.seq && !editor && !preview) return editRelationById(id);
+    }
+
+    async function editRelationById(id, remove = false) {
       const s = state, seq = s.seq;
-      const relation = s.graph.relationships?.find(item => item.id === group.dataset.relation);
+      const relation = s.graph.relationships?.find(item => item.id === id);
       if (!relation) return;
       const nodes = model.byId(s.graph);
       const endpoints = nodes.get(relation.from).text + ' ↔ ' + nodes.get(relation.to).text;
       const value = remove
         ? await confirmDialog({title:'删除联系线？', message:endpoints, danger:true})
         : await promptDialog({title:'编辑联系线', message:endpoints, input:{label:'说明', value:relation.label, required:false}});
-      if (state !== s || seq !== s.seq || value == null || value === false) return;
+      if (!currentSpace(s) || seq !== s.seq || preview || value == null || value === false) return;
       if (!remove && [...value.trim()].length > 120) return status('联系说明最多 120 个字符');
       mutation(() => {
         if (remove) s.graph.relationships = s.graph.relationships.filter(item => item.id !== relation.id);
@@ -2192,6 +2208,7 @@
       if (name === 'parent') return chooseParent();
       if (name === 'delete') return remove();
       if (name === 'retry') return save();
+      if (name === 'relation-list') return listRelations();
       if (name === 'history') return history();
       if (name === 'layout') return mutation(() => { state.graph.layout = state.graph.layout === 'balanced' ? 'right' : 'balanced'; });
       if (name === 'fit') return fit();

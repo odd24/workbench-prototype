@@ -4,9 +4,9 @@ const {withGallery} = require('./test_drawing_gallery_workflows');
 
 async function seed({request}) {
   const node = (id, text, children = [], extra = {}) => ({id, text, children, collapsed:false, ...extra});
-  const create = (title, layout, nodes, boundaries = []) => request('mind-maps', 'POST', {
+  const create = (title, layout, nodes, boundaries = [], relationships) => request('mind-maps', 'POST', {
     kind:'mind_map', version:3, creation_key:randomUUID().replaceAll('-', ''), title, root_id:'root',
-    layout, viewport:{x:550, y:340, zoom:1}, nodes, boundaries,
+    layout, viewport:{x:550, y:340, zoom:1}, nodes, boundaries, relationships,
   });
   const basic = await create('上线准备', 'down', [
     node('root', '上线准备', ['a', 'b']),
@@ -21,12 +21,22 @@ async function seed({request}) {
     node('hidden', '折叠后代'), node('other', '测试项'),
     node('free', '屏外长标题'.repeat(12) + '尾字核验', [], {side:'right', floating:{x:1850, y:180}}),
   ], [{id:'shared', topics:['a', 'b']}]);
-  return [basic, nested];
+  const linked = await create('发布计划', 'right', [
+    node('root', '发布计划', ['dev', 'middle', 'release']),
+    node('dev', '开发', [], {side:'right'}), node('middle', '联调', [], {side:'right'}),
+    node('release', '发布', [], {side:'right'}),
+  ], [], [{id:'link', from:'dev', to:'release', label:'依赖'}]);
+  return [basic, nested, linked];
 }
 
 async function observeGallery({client}) {
   await client.evaluate(`(() => {
     const group = Workbench.mindMapGroup, layout = group.layout;
+    const prototype = CanvasRenderingContext2D.prototype, fill = prototype.fillText;
+    prototype.fillText = function(text, x, y, ...args) {
+      if (text === '依赖' && document.querySelector('#mindMapOverlay').hidden) window.galleryRelation = [x, y];
+      return fill.call(this, text, x, y, ...args);
+    };
     window.galleryBoxes = {};
     group.layout = function(graph, ...args) {
       const result = layout(graph, ...args);
@@ -57,7 +67,7 @@ async function inspectExports() {
     prototype.fillText = function(text, x, y, ...rest) {
       const width = this.measureText(text).width, end = x + width * (this.textAlign === 'center' ? .5 : 1);
       const point = this.getTransform().transformPoint({x:end - this.measureText(text.at(-1)).width / 2, y});
-      glyphs.push({text, x:point.x, y:point.y});
+      glyphs.push({text, x:point.x, y:point.y, world:[x, y]});
       return fill.call(this, text, x, y, ...rest);
     };
     const images = [];
@@ -78,7 +88,8 @@ async function inspectExports() {
         const pixels = ctx.getImageData(x - 4, y - 4, 9, 9).data;
         return !pixels.some((channel, i) => i % 4 !== 3 && channel < 185);
       });
-      images.push({width, height, text:glyphs.map(item => item.text).join(''), missing});
+      images.push({width, height, text:glyphs.map(item => item.text).join(''), missing,
+        label:glyphs.find(item => item.text === '依赖')?.world});
     }
     return {images, json:JSON.parse(await (await download('json')).text())};
   } finally {
@@ -87,7 +98,62 @@ async function inspectExports() {
   }
 }
 
-async function verify({client, request, fixture, wait, click}) {
+// Sample the actual SVG in screen coordinates, including fitted historical previews.
+function checkRelation(layout) {
+  const canvas = document.querySelector('#mindMapOverlay .mind-map-canvas');
+  const group = canvas.querySelector('g[data-relation="link"]'), label = group.querySelector('text');
+  const path = group.querySelector('path:not(.mind-map-relation-hit)');
+  const middle = canvas.querySelector('[data-node="middle"]').getBoundingClientRect();
+  const box = label.getBoundingClientRect(), matrix = path.getScreenCTM();
+  if (canvas.dataset.layout !== layout || label.textContent !== '依赖' || !box.width || !box.height) throw new Error('Missing relation label');
+  const hit = group.querySelector('rect').getBoundingClientRect();
+  if (hit.left > box.left || hit.right < box.right || hit.top > box.top || hit.bottom < box.bottom) throw new Error('Incomplete label hit area');
+  if (box.right > middle.left && box.left < middle.right && box.bottom > middle.top && box.top < middle.bottom) {
+    throw new Error(layout + ': label overlaps the middle topic');
+  }
+  if (path.getAttribute('d') !== group.querySelector('.mind-map-relation-hit').getAttribute('d')) throw new Error('Wrong hit path');
+  const length = path.getTotalLength();
+  if (!length) throw new Error('Missing relation path');
+  for (let i = 0; i <= length; i += .5) {
+    const {x,y} = path.getPointAtLength(i).matrixTransform(matrix);
+    if (x > middle.left && x < middle.right && y > middle.top && y < middle.bottom) {
+      throw new Error(layout + ': path crosses the middle topic');
+    }
+  }
+  return ['x', 'y'].map(name => Number(label.getAttribute(name)));
+}
+
+async function editRelation({client, request, wait, click, key, confirm}, resource) {
+  const label = '#mindMapOverlay g[data-relation="link"] text';
+  const save = async text => {
+    await confirm(text);
+    await wait(`document.querySelector('${label}')?.textContent === '${text}'`);
+    assert.ok(await client.evaluate('mindMapFeature.flush()'));
+    assert.deepEqual((await request(resource)).relationships, [{id:'link', from:'dev', to:'release', label:text}]);
+  };
+  await key('Escape', 27);
+  await click(label);
+  const longText = '发布依赖'.repeat(30);
+  await save(longText);
+  await click('#mindMapOverlay .mind-map-toolbar details summary');
+  await click('#mindMapOverlay [data-action=relation-list]');
+  const choice = '#appDialog[open] [data-app-dialog-choice=link]';
+  await wait(`document.querySelector('${choice}')`);
+  assert.ok((await client.evaluate(`document.querySelector('${choice}').textContent`)).includes(longText));
+  await click(choice);
+  await wait(`document.querySelector('#appDialog[open] #appDialogInput')?.value === '${longText}'`);
+  await save('依赖');
+  for (const visible of [false, true]) {
+    await client.evaluate("document.querySelector('[data-node=root] [data-action=fold]').click()");
+    assert.equal(await client.evaluate(`Boolean(document.querySelector('${label}'))`), visible);
+    assert.equal(await client.evaluate("document.querySelector('[data-action=relation-list]').disabled"), !visible);
+    assert.ok(await client.evaluate('mindMapFeature.flush()'));
+    assert.equal((await request(resource)).relationships[0].label, '依赖');
+  }
+}
+
+async function verify(controls) {
+  const {client, request, fixture, wait, click} = controls;
   const run = code => client.evaluate(code);
   for (const map of fixture) await wait(`document.querySelector('[data-gallery-preview="${map.id}"][data-preview-state=ready]')`);
   assert.equal(await run("mindMapFeature.isOpen() || Object.keys(localStorage).some(k => k.startsWith('workbench-mind-map-draft:'))"), false);
@@ -95,6 +161,7 @@ async function verify({client, request, fixture, wait, click}) {
     const resource = 'mind-maps/' + map.id;
     const open = () => run(`mindMapFeature.open('${map.id}')`);
     const boxes = async layout => {
+      if (map.relationships) return run(`(${checkRelation})('${layout}')`);
       const result = await run(`(() => {
         const canvas = document.querySelector('#mindMapOverlay .mind-map-canvas');
         const summaries = [...canvas.querySelectorAll('[data-summary]')];
@@ -115,7 +182,7 @@ async function verify({client, request, fixture, wait, click}) {
     assert.ok(await open());
     let current = map;
     const initial = await boxes(map.layout);
-    assert.deepEqual(await run(`window.galleryBoxes['${map.revision}']`), initial);
+    assert.deepEqual(await run(map.relationships ? 'window.galleryRelation' : `window.galleryBoxes['${map.revision}']`), initial);
     if (map.boundaries.length) {
       assert.ok(await run("document.querySelector('[data-node=free]').getBoundingClientRect().left > innerWidth"));
       for (const expanded of [true, false]) {
@@ -139,8 +206,9 @@ async function verify({client, request, fixture, wait, click}) {
       assert.equal(current.layout, layout);
       assert.deepEqual(current.nodes, map.nodes);
       assert.deepEqual(current.boundaries, map.boundaries);
+      assert.deepEqual(current.relationships, map.relationships);
       assert.ok(await open());
-      await boxes(layout);
+      const positions = await boxes(layout);
       const snapshot = (await request(resource + '/history')).find(item => item.revision === previous.revision);
       assert.ok(snapshot);
       await click('#mindMapOverlay .mind-map-toolbar details summary');
@@ -153,18 +221,21 @@ async function verify({client, request, fixture, wait, click}) {
       const {images, json} = await run(`(${inspectExports})()`);
       assert.deepEqual(json.nodes, map.nodes);
       assert.deepEqual(json.boundaries, map.boundaries);
+      assert.deepEqual(json.relationships, map.relationships);
       assert.equal(json.layout, layout);
       assert.ok(!Object.hasOwn(json, 'revision'));
       for (const image of images) {
         assert.deepEqual(image.missing, []);
         for (const node of map.nodes.filter(item => item.summary)) assert.ok(image.text.includes(node.summary));
+        if (map.relationships) assert.deepEqual(image.label, positions);
         if (map.boundaries.length) assert.ok(image.text.includes('尾字核验') && !image.text.includes('折叠后代'));
       }
       for (const key of ['width', 'height']) assert.equal(images[1][key], Math.ceil(images[0][key] / 2));
       assert.equal((await request(resource)).revision, current.revision);
     }
+    if (map.relationships) await editRelation(controls, resource);
   }
-  console.log('L1/L3: separated summaries, four layouts, nested and split boundaries, gallery, history, decoded PNG pairs and complete JSON passed.');
+  console.log('L1–L3: summaries, relation avoidance and editing, four layouts, boundaries, gallery, history, decoded PNG pairs and complete JSON passed.');
 }
 
 if (require.main === module) withGallery(seed, verify, observeGallery).catch(error => { console.error(error); process.exitCode = 1; });

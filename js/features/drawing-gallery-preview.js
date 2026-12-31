@@ -27,7 +27,8 @@
       return ctx.measureText(value).width;
     };
     const geometry = mindMapModel.layout(graph, measure);
-    const groups = mindMapGroup.layout(graph, geometry, measure);
+    const groups = mindMapGroup.layout(graph, geometry);
+    geometry.groups = groups;
     const relations = mindMapRelations.layout(graph, geometry, measure);
     const preset = mindMapModel.themes.find(item => item.id === graph.theme)?.colors || [];
     const palette = graph.palette?.colors || preset.slice(1);

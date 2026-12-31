@@ -701,11 +701,63 @@
       changed();
     }
 
+    // Crossing a disk-version choice restores a whole editing session. Never
+    // attach the disk revision to the displaced branch or its pending input.
+    function captureSession() {
+      const {graph, conflict, seq, saved} = state;
+      return {
+        session:true, graph:model.copy(graph), selected, selection:[...selection], selectionCleared,
+        selectedSummary, commandFocus, conflict:Boolean(conflict), dirty:seq !== saved,
+        edit:editor && {
+          id:editor.id, add:editor.add && model.copy(editor.add), summary:editor.summary, value:editor.input.value,
+          start:editor.input.selectionStart, end:editor.input.selectionEnd, direction:editor.input.selectionDirection,
+        },
+      };
+    }
+
+    function restoreSession(entry) {
+      const s = state;
+      clearTimeout(s.timer);
+      editor = null;
+      clearSummarySelection();
+      setRelationSource(null);
+      s.graph = entry.graph;
+      s.conflict = Boolean(entry.conflict);
+      s.saved = ++s.seq;
+      if (s.conflict && entry.dirty) s.seq += 1;
+      selection.clear();
+      for (const id of entry.selection || []) selection.add(id);
+      selectionCleared = Boolean(entry.selectionCleared);
+      selected = entry.selected;
+      commandFocus = entry.commandFocus ?? true;
+      action('conflict').hidden = !s.conflict;
+      action('retry').hidden = true;
+      render({focus:true});
+      if (entry.selectedSummary) chooseSummary(entry.selectedSummary);
+      if (entry.edit) {
+        const {id, add, value, summary, start, end, direction} = entry.edit;
+        startEdit(id, add, value, summary);
+        editor.input.setSelectionRange(start, end, direction);
+      }
+      if (s.conflict) conflict(s);
+      else if (entry.dirty) changed();
+      else {
+        clearDraft(s);
+        status('已读取磁盘版');
+      }
+    }
+
     function undo(redo = false) {
       if (preview || editor) return;
       const from = redo ? state.redo : state.undo, to = redo ? state.undo : state.redo;
       const entry = from.at(-1);
       if (!entry?.graph.title) return;
+      if (entry.session) {
+        if (state.pending || state.resolving) return status('请在保存或冲突处理完成后重试');
+        from.pop();
+        to.push(captureSession());
+        return restoreSession(entry);
+      }
       setRelationSource(null);
       from.pop();
       to.push({graph:model.copy(state.graph), selected});
@@ -1131,6 +1183,8 @@
           const saved = outgoing.id ? await saveExisting(outgoing, confirmedDisk?.revision ?? s.graph.revision) : await createOriginal(s, outgoing);
           if (!currentSpace(s)) return false;
           if (confirmedDisk) {
+            // A published local choice supersedes the previous disk redo.
+            if (s.redo.some(entry => entry.session)) s.redo = [];
             s.conflict = false;
             action('conflict').hidden = true;
           }
@@ -1231,33 +1285,22 @@
       s.resolving = true;
       try {
         const choice = await promptDialog({title:'处理思维导图版本冲突', message:'可先导出当前 JSON，或继续编辑。', input:{label:'选择处理方式', readOnly:true, choices:[
-          {value:'disk', label:'读取磁盘版（可用撤销恢复当前树）'},
+          {value:'disk', label:'读取磁盘版（可撤销找回当前树和输入）'},
           {value:'local', label:'以当前树保存到最新磁盘版本'},
           {value:'edit', label:'继续编辑'},
         ]}});
-        if (!currentSpace(s) || !['disk', 'local'].includes(choice) || !commitEdit()) return;
-        const seq = s.seq;
+        if (!currentSpace(s) || !['disk', 'local'].includes(choice) || editor?.composing) return;
+        if (choice === 'local' && !commitEdit()) return;
+        const seq = s.seq, editing = editor;
         const disk = await api(path(s.graph.id));
-        if (!currentSpace(s) || seq !== s.seq || editor) return;
-        if (choice === 'local' && !await confirmDialog({title:'保存当前树到磁盘？', message:`将替换「${disk.title}」。确认期间发生新修改时会再次提示冲突。`, danger:true})) return;
-        if (!currentSpace(s) || seq !== s.seq || editor) return;
+        if (!currentSpace(s) || seq !== s.seq || editing !== editor || editor?.composing) return;
         if (choice === 'disk') {
-          s.conflict = false;
-          action('conflict').hidden = true;
-          s.undo.push({graph:model.copy(s.graph), selected});
+          s.undo.push(captureSession());
           s.redo = [];
-          editor = null;
-          clearSummarySelection();
-          setRelationSource(null);
-          s.graph = disk;
-          s.saved = s.seq;
-          selection.clear();
-          selectionCleared = false;
-          selected = disk.root_id;
-          render({focus:true});
-          clearDraft(s);
-          status('已读取磁盘版');
+          restoreSession({graph:disk, selected:disk.root_id});
         } else {
+          if (!await confirmDialog({title:'保存当前树到磁盘？', message:`将替换「${disk.title}」。确认期间发生新修改时会再次提示冲突。`, danger:true})) return;
+          if (!currentSpace(s) || seq !== s.seq || editor) return;
           // A confirmation authorizes just this PATCH. Keep the original base
           // and conflict in the draft until publication is proved.
           s.graph.version = Math.max(s.graph.version, disk.version);

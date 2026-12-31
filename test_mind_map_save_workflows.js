@@ -65,6 +65,10 @@ async function watchWrites(client) {
       }
       const response = await original(url, options);
       entry.status = response.status;
+      if (window.holdConflict && response.status === 409) {
+        window.holdConflict = false;
+        await new Promise(resolve => { window.releaseConflict = resolve; });
+      }
       return response;
     };
   })()`);
@@ -95,7 +99,7 @@ async function createSample(origin, version) {
     nodes:[
       {id:'root', text:'原图', children:['a', 'b'], collapsed:false},
       {id:'a', text:'分支甲', children:[], collapsed:false, side:'right'},
-      {id:'b', text:'分支乙', children:[], collapsed:false, side:'right'},
+      {id:'b', text:'分支乙', children:[], collapsed:false, side:'right', ...(version === 2 ? {summary:'原概要'} : {})},
     ],
     ...(version === 3 ? {boundaries:[{id:'frame', topics:['a', 'b']}]} : {}),
   };
@@ -317,6 +321,73 @@ async function restoreInFlight(client, origin, read, data) {
   console.log('S3: delayed v3 to v1 restore, zoom and pan, lost response, offline request and restore conflict passed.');
 }
 
+// S6: the first edit has reached the server while the second is still in a textarea.
+async function undoDiskChoice(first, second, origin, read) {
+  for (const kind of ['rename', 'addition', 'summary']) {
+    const sample = await createSample(origin, 2);
+    const resource = '/api/mind-maps/' + sample.id;
+    for (const client of [first, second]) assert.equal(await client.evaluate(`mindMapFeature.open('${sample.id}')`), true);
+    await rename(first, 'root', '外部修改');
+    assert.equal(await first.evaluate('mindMapFeature.flush()'), true);
+    const disk = await read(resource);
+    const history = await read(resource + '/history');
+    await watchWrites(second);
+    await second.evaluate('window.releaseConflict = null; window.holdConflict = true');
+    await rename(second, 'a', '本地已确认');
+    await waitForPage(second, "typeof window.releaseConflict === 'function'");
+    if (kind === 'summary') {
+      await second.evaluate(`document.querySelector('${overlay} [data-summary="b"] rect')
+        .dispatchEvent(new MouseEvent('dblclick', {bubbles:true}))`);
+    } else {
+      await click(second, `${overlay} [data-node="b"] .mind-map-label`);
+      if (kind === 'addition') await key(second, 'Tab', 9);
+      else await key(second, 'F2', 113);
+    }
+    const selector = {rename:'.mind-map-input:not(.mind-map-addition)', addition:'.mind-map-addition', summary:'.mind-map-summary-input'}[kind];
+    const input = `document.activeElement.matches('${selector}')`;
+    await waitForPage(second, input);
+    const text = ' 保留选区和空格 ';
+    await second.call('Input.insertText', {text});
+    await second.evaluate('window.releaseConflict()');
+    await waitForPage(second, conflicted);
+    if (kind === 'summary') {
+      await second.evaluate("document.activeElement.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true}))");
+      await click(second, control('conflict'));
+      assert.ok(await second.evaluate(`!document.querySelector('#appDialog').open && ${input}`));
+      await second.evaluate("document.activeElement.dispatchEvent(new CompositionEvent('compositionend', {bubbles:true}))");
+    }
+    await second.evaluate("document.activeElement.setSelectionRange(1, 5, 'backward')");
+    const currentDraft = `${draft}.find(item => item.graph.id === '${sample.id}')`;
+    const pending = await second.evaluate(currentDraft);
+    await chooseConflict(second, 'disk');
+    await waitForPage(second, titleIs(disk.title));
+    await key(second, 'z', 90, 2);
+    assert.deepEqual(await second.evaluate(`[${input}, document.activeElement.value, document.activeElement.selectionStart,
+      document.activeElement.selectionEnd, document.activeElement.selectionDirection]`), [true, text, 1, 5, 'backward'], kind);
+    assert.ok(await second.evaluate(`${conflicted} && ${titleIs(sample.title)}`));
+    const restored = await second.evaluate(currentDraft);
+    assert.equal(restored.base, sample.revision);
+    assert.equal(restored.conflict, true);
+    assert.equal(restored.edit.id, pending.edit.id);
+    assert.equal(restored.edit.value, text);
+    assert.deepEqual(restored.edit.add, pending.edit.add);
+    if (kind === 'addition') assert.equal(restored.edit.add.parentId, 'b');
+    assert.deepEqual(restored.graph.nodes, sample.nodes.map(node => node.id === 'a' ? {...node, text:'本地已确认'} : node));
+    assert.equal(await second.evaluate("setPage('home')"), false);
+    assert.equal(await second.evaluate('mindMapFeature.flush()'), false);
+    await second.evaluate('new Promise(resolve => setTimeout(resolve, 1250))');
+    assert.ok(await second.evaluate(input));
+    await key(second, 'Escape', 27);
+    await key(second, 'y', 89, 2);
+    assert.ok(await second.evaluate(`!(${conflicted}) && ${titleIs(disk.title)}`), kind);
+    assert.equal(await second.evaluate('mindMapFeature.flush()'), true);
+    assert.deepEqual(await second.evaluate('window.mapWrites'), [{method:'PATCH', url:resource, base:sample.revision, status:409}]);
+    assert.deepEqual(await read(resource), disk);
+    assert.deepEqual(await read(resource + '/history'), history);
+  }
+  console.log('S6: undo restored pending rename, insertion and summary with selection and focus. Esc and Ctrl+Y returned to disk without writes.');
+}
+
 async function main() {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-mind-map-save-'));
   const appPort = await freePort();
@@ -456,6 +527,7 @@ async function main() {
       await sameVersionConflict({first, second, origin, read, data:path.join(base, 'data')}, version);
     }
     await restoreInFlight(second, origin, read, path.join(base, 'data'));
+    await undoDiskChoice(first, second, origin, read);
   } catch (error) {
     for (const client of clients) {
       console.error(await client.evaluate(`({active:document.activeElement.outerHTML.slice(0,180), title:document.querySelector('${overlay} [data-role=title]')?.textContent, status:document.querySelector('${overlay} [data-role=status]')?.textContent, dialog:document.querySelector('#appDialog[open]')?.innerText})`).catch(() => null));

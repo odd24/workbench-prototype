@@ -209,7 +209,7 @@ const mindMapFeature = window.Workbench.mindMap.create({
   onClose:async detail => {
     if (navigationFeature.readItemLink()?.kind === 'mind_map') navigationFeature.clearItemLink();
     $('#conceptMapLibrary').hidden = false;
-    if (detail?.refresh) await conceptMapFeature.renderLibrary();
+    if (detail?.refresh) await conceptMapFeature.renderLibrary({kind:'mind', id:detail.id});
   },
 });
 const conceptMapFeature = conceptMapCore.create({dom:domCore, api:apiCore, dialogs:dialogCore, appState, categoryCommand, mindMapFeature});
@@ -913,7 +913,7 @@ async function setPage(page, options = {}) {
     renderProjectPage();
   } else if (page === 'concept_maps') {
     $('#conceptMapPage').classList.add('active');
-    await conceptMapFeature.renderLibrary().catch(error => notify('概念图加载失败', error.message, true));
+    await conceptMapFeature.renderLibrary().catch(error => notify('图库加载失败', error.message, true));
   } else if (managePages.includes(page)) {
     $('#managePage').classList.add('active');
     activeManagePage = page;
@@ -5696,7 +5696,7 @@ async function openItemLink(link = navigationFeature.readItemLink()) {
       if (await setPage('concept_maps', {preserveItemLink:true}) === false || !requestRegistry.isCurrent(request)) return false;
       const opened = await mindMapFeature.open(item.id);
       if (opened && requestRegistry.isCurrent(request)) {
-        conceptMapFeature.selectLibraryKind('mind');
+        conceptMapFeature.suspendGallery();
         $('#conceptMapLibrary').hidden = true;
       }
       return opened && requestRegistry.isCurrent(request);

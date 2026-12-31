@@ -24,10 +24,10 @@
   <link rel="stylesheet" href="css/management.css?v=20261209-3">
   <link rel="stylesheet" href="css/editor.css?v=20261107-3">
   <link rel="stylesheet" href="css/knowledge-base.css?v=20261109-7">
-  <link rel="stylesheet" href="css/concept-map.css?v=20261208-7">
+  <link rel="stylesheet" href="css/concept-map.css?v=20261231-1">
   <link rel="stylesheet" href="css/mind-map.css?v=20261205-7">
   <link rel="stylesheet" href="css/mind-map-outline.css?v=20261204-8">
-  <link rel="stylesheet" href="css/responsive.css?v=20261209-1">
+  <link rel="stylesheet" href="css/responsive.css?v=20261231-1">
 </head>
 <body>
   <div class="app-shell">
@@ -138,7 +138,34 @@
       </section>
 
       <section class="page concept-map-page" id="conceptMapPage">
-        <div class="concept-map-library" id="conceptMapLibrary"></div>
+        <div class="concept-map-library" id="conceptMapLibrary">
+          <header class="concept-map-library-header">
+            <h1>绘图图库</h1><span id="drawingCount" aria-live="polite"></span>
+            <button class="primary-button" type="button" id="newDrawing" disabled>＋ 新建图</button>
+          </header>
+          <div id="galleryError" role="alert" hidden></div>
+          <div id="galleryContent" hidden>
+            <div class="gallery-shortcuts">
+              <div class="concept-map-kind-switch" role="group" aria-label="快捷筛选">
+                <button type="button" data-gallery-axis="project">项目</button>
+                <button type="button" data-gallery-axis="category">分类</button>
+              </div>
+              <div id="drawingOptions" role="group" aria-label="快捷项"></div>
+              <button class="secondary-button" type="button" id="manageDrawingCategories" hidden>管理分类</button>
+            </div>
+            <div class="concept-map-filter-panel">
+              <label class="concept-map-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+                <input type="search" id="conceptMapSearch" aria-label="搜索图库" placeholder="搜索图名、分类或焦点问题">
+              </label>
+              <div id="drawingFilter"></div>
+              <select id="galleryKind" aria-label="图类型"><option value="">全部类型</option><option value="mind">思维导图</option><option value="concept">概念图</option></select>
+              <select id="conceptMapSortMode" aria-label="排序"><option value="updated">最近更新</option><option value="created">最近创建</option><option value="title">标题名称</option><option value="nodes">节点数量</option></select>
+              <button type="button" class="knowledge-filter-clear" id="clearConceptMapFilters" hidden>清除筛选</button>
+            </div>
+            <div id="drawingNotice" role="status" hidden></div>
+            <section data-gallery-results aria-label="绘图列表"></section>
+          </div>
+        </div>
         <div id="mindMapOverlay" hidden></div>
         <div class="concept-map-workspace" id="conceptMapWorkspace" hidden>
           <header class="concept-map-toolbar">
@@ -189,6 +216,27 @@
   </div>
 
   <div class="overlay" id="modalOverlay"></div>
+  <dialog class="create-dialog" id="drawingDialog" aria-labelledby="drawingDialogTitle">
+    <form>
+      <header><h2 id="drawingDialogTitle">新建图</h2><button type="button" class="icon-button dialog-close" data-cancel-drawing aria-label="关闭">✕</button></header>
+      <label>图类型<select id="drawingKind" required><option value="">选择图类型</option><option value="mind">思维导图</option><option value="concept">概念图</option></select></label>
+      <label>所属项目<select id="drawingProject"></select></label>
+      <label>分类<select id="drawingCategory" required></select></label>
+      <button type="button" class="secondary-button" id="drawingAddCategory">＋ 新建分类</button>
+      <p id="drawingTargetHelp" role="status"></p>
+      <footer><button type="button" class="secondary-button" data-cancel-drawing>取消</button><button type="submit" class="primary-button" id="drawingCreate">继续</button></footer>
+    </form>
+  </dialog>
+  <dialog class="create-dialog" id="drawingCategories" aria-labelledby="drawingCategoriesTitle">
+    <form method="dialog">
+      <header><h2 id="drawingCategoriesTitle">管理分类</h2><button class="icon-button dialog-close" value="close" data-close-categories aria-label="关闭">✕</button></header>
+      <label>图类型<select id="drawingManageKind"><option value="mind">思维导图</option><option value="concept">概念图</option></select></label>
+      <p>此处显示该类型在所有项目中的图，也包括未绑定项目的图。</p>
+      <div id="drawingFolders"></div>
+      <footer><span id="drawingFolderAction"></span><button class="primary-button" value="close">完成</button></footer>
+    </form>
+  </dialog>
+
   <dialog class="create-dialog" id="createDialog">
     <form method="dialog">
       <header><div><p class="eyebrow">快速捕捉</p><h2>新建记录</h2></div><button value="cancel" class="icon-button dialog-close" aria-label="关闭" title="关闭">✕</button></header>
@@ -404,13 +452,16 @@
   <script src="js/editor/editor-selection.js?v=20260916-1"></script>
   <script src="js/editor/editor-blocks.js?v=20260923-1"></script>
   <script src="js/editor/editor-host.js?v=20260923-1"></script>
-  <script src="js/features/mind-map-library.js?v=20261205-3"></script>
+  <script src="js/features/drawing-gallery-model.js?v=20261231-1"></script>
+  <script src="js/features/mind-map-library.js?v=20261231-1"></script>
+  <script src="js/features/drawing-gallery-dialogs.js?v=20261231-1"></script>
+  <script src="js/features/drawing-gallery.js?v=20261231-1"></script>
   <script src="js/features/mind-map-model.js?v=20261205-5"></script>
   <script src="js/features/mind-map-outline.js?v=20261204-8"></script>
   <script src="js/features/mind-map-relations.js?v=20261204-8"></script>
   <script src="js/features/mind-map-group.js?v=20261205-4"></script>
-  <script src="js/features/mind-map.js?v=20261205-7"></script>
-  <script src="concept-map.js?v=20261208-7"></script>
-  <script src="app.js?v=20261205-2"></script>
+  <script src="js/features/mind-map.js?v=20261231-1"></script>
+  <script src="concept-map.js?v=20261231-1"></script>
+  <script src="app.js?v=20261231-1"></script>
 </body>
 </html>

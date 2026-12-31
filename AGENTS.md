@@ -73,7 +73,7 @@ python server.py --data-dir <一次性目录> --port 4174
   - 分别承载核心浏览器服务、共享编辑器内核和功能模型/控制器，公开接口位于 `window.Workbench`。
   - 记录与知识库必须继续共享 Markdown、文档模型、结构块、选区和编辑器宿主。
 - `concept-map.js`
-  - 概念图的图库、画布、撤销重做、自动保存和导出。
+  - 装配绘图图库，管理概念图画布、撤销重做、自动保存和导出。
   - 通过 `Workbench.conceptMap.create(...)` 接收 DOM、API、对话框和状态依赖；不要恢复对未声明词法全局的读取。
 - `css/`
   - 按令牌、基础、组件、布局、业务功能和响应式拆分；所有媒体查询只进入 `responsive.css`。
@@ -395,4 +395,6 @@ AG-144使用proposal4/sha256-json-v4、manifest4/execution9与四家族@2，同�
 
 ## 思维导图维护
 
-树模型、画布和图库分别在 `js/features/mind-map-model.js`、`mind-map.js` 和 `mind-map-library.js`。修改树格式或交互时按 [MM 验收清单](docs/MIND_MAP_ACCEPTANCE.md) 核对完整树、原字节历史、创建重试和两类图的隔离。使用独立临时库与浏览器配置运行专项。
+统一图库由 `js/features/drawing-gallery*.js` 负责。按类型和 ID 定位图，按类型和分类名执行目录操作。保留新绑定时的项目原值校验、网页创建与移动的 `require_existing_category` 条件和重试语义。修改时按[图库验收记录](docs/DRAWING_GALLERY_ACCEPTANCE.md)复查交叉筛选、开图返回及两类图的写入边界。
+
+树模型、画布和图库写入适配分别在 `js/features/mind-map-model.js`、`mind-map.js` 和 `mind-map-library.js`。修改树格式或交互时按 [MM 验收清单](docs/MIND_MAP_ACCEPTANCE.md) 核对完整树、原字节历史、创建重试和两类图的隔离。使用独立临时库与浏览器配置运行专项。

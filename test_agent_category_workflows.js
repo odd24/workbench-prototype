@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {DevToolsClient, freePort, browserExecutable, waitForHttp, waitForPage, delay} = require('./test_editor_workflows.js');
+const {galleryControls} = require('./test_drawing_gallery_workflows');
 
 async function main() {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-category-browser-'));
@@ -122,14 +123,37 @@ async function main() {
     await confirm();
     await waitForPage(client, `window.__categoryReceipt?.kind === 'category' && !!${element(`[data-document-category="${ordinaryName}"]`)}`);
     await client.evaluate("setPage('concept_maps').then(() => true)");
-    await waitElement('[data-gallery-kind="concept"]');
-    await click('[data-gallery-kind="concept"]');
-    await waitElement('#newConceptMapCategory');
-    await click('#newConceptMapCategory');
+    const gallery = galleryControls(client);
+    await gallery.click('[data-gallery-axis=category]');
+    await gallery.click('#manageDrawingCategories');
+    await gallery.change('#drawingManageKind', 'concept');
     const graphName = '空概念图分类 # & +';
-    await fillCategoryName(graphName);
+    const other = '第二个空分类';
+    const row = name => `#drawingCategories[open] [data-concept-map-category="${name}"]`;
+    for (const name of [graphName, other]) {
+      await gallery.click('#newConceptMapCategory');
+      await fillCategoryName(name);
+      await confirm();
+      await gallery.visible(row(name));
+    }
+    const order = await json('/api/concept-map-categories');
+    assert.ok(order.indexOf(graphName) < order.indexOf(other));
+    const up = row(other) + ' [data-shift="-1"]';
+    const reviewOrder = async () => {
+      await gallery.click(up);
+      await waitForPage(client, "$('#appDialog').open && $('#appDialogDetail').textContent.includes('configuration')");
+      assert.match(await client.evaluate("$('#appDialogDetail').textContent"), /第二个空分类/);
+    };
+    await reviewOrder();
+    await gallery.click('#appDialog button[value=cancel]');
+    await gallery.visible(row(other));
+    assert.deepEqual(await json('/api/concept-map-categories'), order);
+    await reviewOrder();
     await confirm();
-    await waitElement(`[data-concept-map-category="${graphName}"]`);
+    await gallery.wait(`${element(row(other))}?.compareDocumentPosition(${element(row(graphName))}) & Node.DOCUMENT_POSITION_FOLLOWING`);
+    const updated = await json('/api/concept-map-categories');
+    assert.ok(updated.indexOf(other) < updated.indexOf(graphName));
+    await gallery.click('#drawingCategories [data-close-categories]');
     await client.evaluate("selectedProjectId = projects[0].id; projectTab = 'assets'; setPage('project').then(() => true)");
     await waitElement('#manageAssetCategories');
     await click('#manageAssetCategories');

@@ -178,7 +178,7 @@
       try {
         localStorage.setItem(draftKey(s), JSON.stringify({
           schema:1, graph:portability(s.graph), base:s.graph.revision,
-          creationKey:s.creationKey, original:s.original, edit:s === state && editor
+          creationKey:s.creationKey, original:s.original, retryTarget:s.retryTarget, edit:s === state && editor
             ? {id:editor.id, add:editor.add, value:editor.input.value, ...(editor.summary ? {summary:true} : {})} : null,
         }));
       } catch { status('本地草稿保存失败，请导出 JSON'); }
@@ -673,6 +673,11 @@
       status(s.conflict ? '磁盘版本已变化，当前输入已保留' : '有未保存修改');
       persistDraft();
       clearTimeout(s.timer);
+      if (s.retryTarget) {
+        status('输入已保留，重试保存时请重新选择归属');
+        action('retry').hidden = Boolean(s.pending);
+        return;
+      }
       if (!s.conflict && !s.restoring && s.graph.title) s.timer = setTimeout(save, s.graph.id ? 650 : 0);
     }
 
@@ -974,16 +979,67 @@
       action('conflict').hidden = false;
     }
 
+    const currentSpace = s => state === s && s.space === spaceKey();
+
+    async function chooseCreationTarget(s, outgoing) {
+      const field = s.retryTarget, project = field === 'project_id';
+      const items = await api(project ? '/projects' : '/mind-map-categories');
+      if (!currentSpace(s)) return false;
+      const label = project ? '所属项目' : '分类';
+      const choices = project
+        ? [{value:'none', label:'未绑定项目', id:null}, ...items.map(item => ({
+          value:'project:' + item.id, id:item.id,
+          label:item.name + ' · ' + item.id + (item.status === 'archived' ? '（已归档）' : ''),
+        }))]
+        : items.map(name => ({value:name, label:name}));
+      const selectedValue = await promptDialog({
+        title:'重新选择导图' + label, message:`原${label}「${outgoing[field]}」已不可用，选择后将重试保存。`,
+        detail:'取消会保留当前输入，可以稍后再点「重试保存」。',
+        input:{label, readOnly:true, choices},
+      });
+      const choice = choices.find(item => item.value === selectedValue);
+      if (!choice || !currentSpace(s)) return false;
+      const value = project ? choice.id : choice.value;
+      // Ownership is fixed at creation. Undoing a topic edit must not restore the rejected target.
+      for (const entry of [...s.undo, ...s.redo]) entry.graph[field] = value;
+      s.graph[field] = outgoing[field] = value;
+      s.original = outgoing;
+      s.retryTarget = undefined;
+      persistDraft(s);
+      return true;
+    }
+
     async function createOriginal(s, outgoing) {
-      try {
-        return await api('/mind-maps', request('POST', {...outgoing, creation_key:s.creationKey}));
-      } catch (error) {
-        try {
-          const found = await api(path('MMAP-' + s.creationKey));
-          if (found.root_id === outgoing.root_id) return found;
-        } catch {}
-        throw error;
+      while (currentSpace(s)) {
+        let failure;
+        if (!s.retryTarget) {
+          try {
+            return await api('/mind-maps', request('POST', {...outgoing,
+              creation_key:s.creationKey, require_existing_category:true}));
+          } catch (error) {
+            if (!currentSpace(s)) throw error;
+            failure = error;
+            if (error.payload?.code === 'map_category_changed') s.retryTarget = 'category';
+            else if (error.status === 404 && outgoing.project_id) s.retryTarget = 'project_id';
+          }
+        }
+        // An ambiguous response may hide a successful creation. Only a confirmed
+        // absence at the original key permits choosing a different destination.
+        let found;
+        try { found = await api(path('MMAP-' + s.creationKey)); }
+        catch (error) {
+          if (error.status !== 404 || !s.retryTarget) throw failure || error;
+          if (!currentSpace(s)) throw error;
+          clearTimeout(s.timer);
+          persistDraft(s);
+          if (!await chooseCreationTarget(s, outgoing)) throw new Error('已保留输入，请重试保存并重新选择归属');
+          continue;
+        }
+        if (found.root_id !== outgoing.root_id) throw new Error('原导图编号已被占用，已保留输入');
+        s.retryTarget = undefined;
+        return found;
       }
+      throw new Error('工作空间已切换，请返回原工作空间重试');
     }
 
     function sameTree(left, right) {
@@ -1032,7 +1088,7 @@
 
     async function save() {
       const s = state;
-      if (!s || s.conflict || s.restoring) return false;
+      if (!s || !currentSpace(s) || s.conflict || s.restoring) return false;
       if (s.pending) return s.pending;
       if (s.seq === s.saved || !s.graph.title) return true;
       clearTimeout(s.timer);
@@ -1047,7 +1103,7 @@
       s.pending = (async () => {
         try {
           const saved = outgoing.id ? await saveExisting(outgoing, s.graph.revision) : await createOriginal(s, outgoing);
-          if (state !== s) return false;
+          if (!currentSpace(s)) return false;
           const {id, revision, created, updated} = saved;
           Object.assign(s.graph, {id, revision, created, updated});
           const unchanged = outgoing.id || sameTree(outgoing, saved);
@@ -1069,12 +1125,12 @@
           onSaved?.(saved);
           return true;
         } catch (error) {
-          if (state === s) {
+          if (currentSpace(s)) {
             if (error.status === 409 && outgoing.id) conflict(s);
             else {
               persistDraft(s);
               const message = await saveFailureMessage(error, outgoing);
-              if (state === s) {
+              if (currentSpace(s)) {
                 status(message);
                 action('retry').hidden = false;
               }
@@ -1104,10 +1160,11 @@
     }
 
     async function close() {
+      const s = state;
       discardEmptyAddition();
       endMarquee();
       endPan();
-      if (!await flush()) return false;
+      if (!await flush() || state !== s) return false;
       closeKeyboardGuide();
       openGeneration += 1;
       endDrag();
@@ -1122,13 +1179,13 @@
     }
 
     async function back() {
-      if (!state?.graph.title && editor) {
-        if (editor.input.value.trim() && !commitEdit()) return;
-        if (!state.graph.title) cancelEdit();
-        else if (await close()) onClose?.({refresh:true});
-        return;
+      const s = state;
+      if (!s) return;
+      if (!s.graph.title && editor) {
+        if (!editor.input.value.trim()) return cancelEdit();
+        if (!commitEdit()) return;
       }
-      if (await close()) onClose?.({refresh:true});
+      if (await close()) onClose?.({refresh:true, id:s.graph.id});
     }
 
     async function resolve() {
@@ -2346,6 +2403,7 @@
       s.graph = {...draft.graph, revision:disk.revision};
       s.creationKey = draft.creationKey;
       s.original = draft.original;
+      if (!s.graph.id && ['category', 'project_id'].includes(draft.retryTarget)) s.retryTarget = draft.retryTarget;
       selection.clear();
       selectionCleared = false;
       selected = s.graph.root_id;
@@ -2384,5 +2442,5 @@
     return {open, newMap, close, flush, persistDraft, isOpen:() => Boolean(state)};
   }
 
-  global.Workbench.mindMap = {create};
+  global.Workbench.mindMap = {create, curve};
 })(window);

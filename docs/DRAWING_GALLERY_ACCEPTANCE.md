@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | DG-01 | 已完成 | 独立查询和计数模型、固定样本。Node 验证 G01—G04 及旧页面回归。 |
 | DG-02a | 已完成 | 仓储、HTTP、数据格式及 Python 测试，核对 G06—G09。 |
-| DG-02b | 进行中 | 两类图库、应用装配、样式和页面资源，迁移浏览器工作流并验证 G01—G09。 |
+| DG-02b | 已完成 | 两类图库、应用装配、样式和页面资源，迁移浏览器工作流并验证 G01—G09。 |
 | DG-03 | 进行中 | 独立准备预览模块，DG-02b 后集成网格与列表、按需加载及资源释放，实测 G10—G12。 |
 | DG-04 | 待开始 | 综合浏览器验收、全量门禁、文档和发布核对。 |
 
@@ -27,3 +27,7 @@
 2026-12-31 DG-02a 完成。修改 `workbench/{concept_maps,mind_maps,repository,http_api,map_ownership}.py`、数据格式和两组领域及 HTTP 测试。服务版本 2026.12.31.1。可选布尔条件不落盘，原键重试仍优先识别原件。概念图新归属不再截短，未改归属的失联旧图和历史恢复保留原值。分类检查证明提交时名称存在，无法识别同名重建或阻止服务锁外写入。
 
 `python -m unittest -v test_mind_map_gallery test_mind_maps test_concept_maps test_agent_concept_maps test_concept_map_ids test_category_changes` 86 项通过。补充坏目录及导图长 ID 用例后，`python -m unittest -v test_mind_map_gallery test_concept_maps` 22 项通过。后续接入网页创建及移动。
+
+2026-12-31 DG-02b 完成。接入 `drawing-gallery.js`、`drawing-gallery-dialogs.js`，同步两类图的 JS、应用入口、HTML、样式与资源版本，更新 README、架构和仓库指引。原 API 上增加网页调用条件，导图草稿可保留失效目标的重选状态。G01—G09 的 7 张混合样本、同名目标、取消、重选、分类批准、返回和保存回归通过。浏览器使用临时数据，概念图存量项目不开放改绑。窄屏摘要页面实看 390 和 320 像素，预览集成后继续复查。
+
+逐项运行 `node` 加以下脚本通过。`test_drawing_gallery_workflows.js`、`test_mind_map_create_target.js`、`test_mind_map_library_workflows.js`、`test_agent_category_workflows.js`、`test_mind_map_workflows.js`、`test_mind_map_presentation.js`、`test_mind_map_save_workflows.js`、`test_concept_map_frontend.js`、`test_concept_map_workflows.js`、`test_styles.js`。导图库脚本一次并行启动未就绪，独立复跑与六脚本顺序复跑通过。

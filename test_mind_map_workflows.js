@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {DevToolsClient, freePort, browserExecutable, waitForHttp, waitForPage, stopProcess} = require('./test_editor_workflows');
+const {galleryControls} = require('./test_drawing_gallery_workflows');
 
 async function main() {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-tree-check-'));
@@ -22,12 +23,12 @@ async function main() {
     await waitForPage(client, 'apiAvailable');
     await client.evaluate('applicationFeature.start().then(() => true)');
     await client.evaluate("document.querySelector('[data-page=concept_maps]').click()");
-    await waitForPage(client, "document.querySelector('#newMindMap')");
+    const {newMind} = galleryControls(client);
     const click = selector => client.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
     const key = async (name, code, modifiers = 0) => {
       for (const type of ['keyDown','keyUp']) await client.call('Input.dispatchKeyEvent', {type, key:name, code:name, windowsVirtualKeyCode:code, modifiers});
     };
-    await click('#newMindMap');
+    await newMind();
     await waitForPage(client, "document.activeElement.closest('#mindMapOverlay')");
     await client.call('Input.insertText', {text:'   '});
     await key('Enter', 13, 2);
@@ -35,7 +36,7 @@ async function main() {
     await key('Escape', 27);
     await waitForPage(client, "document.querySelector('#mindMapOverlay').hidden");
     assert.deepEqual(await fetch(origin + '/api/mind-maps').then(r => r.json()), []);
-    await click('#newMindMap');
+    await newMind();
     await waitForPage(client, "document.activeElement.matches('.mind-map-input')");
     await client.call('Input.insertText', {text:'Wi-Fi 断连排查'});
     for (const [i, branch] of [['复现条件','屏幕状态','连接频段'],['日志证据','内核日志','系统日志'],['验证结果','原版本','修复版本']].entries()) {

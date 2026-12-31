@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {DevToolsClient, freePort, browserExecutable, waitForHttp, waitForPage, stopProcess} = require('./test_editor_workflows');
+const {galleryControls} = require('./test_drawing_gallery_workflows');
 
 const overlay = '#mindMapOverlay';
 const control = action => `${overlay} [data-action=${action}]`;
@@ -26,7 +27,7 @@ async function bootGallery(client) {
   await waitForPage(client, 'typeof apiAvailable !== "undefined" && apiAvailable');
   await client.evaluate('applicationFeature.start().then(() => true)');
   await click(client, '[data-page=concept_maps]');
-  await waitForPage(client, "document.querySelector('#newMindMap')");
+  await waitForPage(client, "document.querySelector('#newDrawing:enabled')");
 }
 
 async function rename(client, rootId, title) {
@@ -88,7 +89,7 @@ async function main() {
         return result;
       };
     })()`);
-    await click(first, '#newMindMap');
+    await galleryControls(first).newMind();
     await waitForPage(first, `document.activeElement.closest('${overlay}')`);
     await first.call('Input.insertText', {text:'断线恢复'});
     await key(first, 'Tab', 9);

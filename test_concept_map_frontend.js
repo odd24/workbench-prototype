@@ -14,24 +14,20 @@ const conceptMap = require('./concept-map.js');
 assert.equal(typeof conceptMap.create, 'function');
 assert.throws(() => conceptMap.create({}), /DOM, API, dialogs, and app state/);
 
-const library = {hidden:true, innerHTML:''};
-const workspace = {hidden:false};
-const results = {innerHTML:''};
-const grid = {innerHTML:''};
-const categoryGroup = {
-  dataset:{conceptMapCategory:'未分类'}, open:true, addEventListener() {},
-  querySelector:selector => selector === '.concept-map-grid' ? grid : {addEventListener() {}},
-};
-const nodes = new Map([
-  ['#conceptMapLibrary', library],
-  ['#conceptMapWorkspace', workspace],
-  ['[data-gallery-results]', results],
-  ['.concept-map-filter-panel', {}],
-  ['[data-gallery-sort]', {insertAdjacentHTML() {}}],
-  ['#conceptMapCategoryFilter', {}],
-  ['#conceptMapSortMode', {}],
-  ['#conceptMapSearch', {addEventListener() {}}],
-]);
+require('./js/features/drawing-gallery-model.js');
+require('./js/features/mind-map-library.js');
+require('./js/features/drawing-gallery-dialogs.js');
+require('./js/features/drawing-gallery.js');
+
+const nodes = new Map();
+function node(selector) {
+  if (!nodes.has(selector)) nodes.set(selector, {
+    hidden:false, innerHTML:'', addEventListener() {}, querySelector:node, replaceChildren() {},
+  });
+  return nodes.get(selector);
+}
+const library = node('#conceptMapLibrary'), workspace = node('#conceptMapWorkspace');
+library.hidden = true;
 const appState = {
   serverData:{conceptMaps:[{id:'stale'}]},
   uiState:{conceptMapSearch:''},
@@ -41,8 +37,8 @@ const appState = {
 const requests = [];
 const feature = conceptMap.create({
   dom:{
-    $:selector => nodes.get(selector) || null,
-    $$:selector => selector === '[data-concept-map-category]' ? [categoryGroup] : [],
+    $:node,
+    $$:() => [],
     escapeHtml:value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;'),
   },
   api:{request:async path => {
@@ -51,21 +47,27 @@ const feature = conceptMap.create({
     if (path === '/concept-map-categories') return ['未分类'];
     if (path === '/mind-maps') return [];
     if (path === '/mind-map-categories') return ['未分类'];
+    if (path === '/projects') return [];
     throw new Error(`Unexpected request: ${path}`);
   }},
   dialogs:{notify:() => {}, confirm:async () => true, prompt:async () => ''},
   appState,
 });
 
-assert.deepEqual(Object.keys(feature).sort(), ['flushSave', 'leave', 'open', 'renderLibrary', 'selectLibraryKind']);
+assert.deepEqual(Object.keys(feature).sort(), ['flushSave', 'leave', 'open', 'renderLibrary', 'selectLibraryKind', 'suspendGallery']);
 
 (async () => {
   await feature.renderLibrary();
-  assert.deepEqual(requests, ['/concept-maps', '/concept-map-categories', '/mind-maps', '/mind-map-categories']);
+  assert.deepEqual(requests, ['/concept-maps', '/concept-map-categories', '/mind-maps', '/mind-map-categories', '/projects']);
   assert.equal(workspace.hidden, true);
   assert.equal(library.hidden, false);
-  assert.match(library.innerHTML, /新建概念图/);
-  assert.match(grid.innerHTML, /显式依赖/);
+  assert.equal(node('#newDrawing').disabled, false, node('#galleryError').innerHTML);
+  assert.equal(node('#drawingCount').textContent, '1 张');
+  assert.match(node('[data-gallery-results]').innerHTML, /显式依赖/);
+  feature.selectLibraryKind('mind');
+  assert.equal(node('#drawingCount').textContent, '0 张');
+  feature.selectLibraryKind('');
+  assert.equal(node('#drawingCount').textContent, '1 张');
   assert.deepEqual(appState.serverData.conceptMaps.map(item => item.id), ['CMAP-1']);
   assert.equal(appState.editorState.currentConceptMap, null);
   assert.equal(appState.editorState.conceptMapSelection, null);

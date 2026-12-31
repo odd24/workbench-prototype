@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {DevToolsClient, freePort, browserExecutable, waitForHttp, waitForPage, stopProcess} = require('./test_editor_workflows');
+const {galleryControls} = require('./test_drawing_gallery_workflows');
 
 async function main() {
   const shots = process.argv[2] && path.resolve(process.argv[2]);
@@ -45,9 +46,9 @@ async function main() {
     const guide = '#mindMapOverlay .mind-map-keyboard-guide';
     const guideVisible = `${select(guide)}.getBoundingClientRect().width > 0`;
     await click('[data-page=concept_maps]');
-    await waitForPage(client, select('#newMindMap'));
+    await waitForPage(client, select('#newDrawing:enabled'));
     assert.deepEqual(await fetch(origin + '/api/mind-maps').then(response => response.json()), []);
-    await click('#newMindMap');
+    await galleryControls(client).newMind();
     await waitForPage(client, "document.activeElement.matches('.mind-map-input')");
     assert.ok(await client.evaluate(`${select(button('toolbar-sibling'))}.disabled`), 'root cannot have a sibling');
     await text('产品发布计划');

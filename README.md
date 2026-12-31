@@ -64,9 +64,11 @@ python server.py
 
 ## 网页内思维导图
 
-在导图画布点击「快捷键」，可以查到选中主题、编辑文字、概要和多选等操作。按 Esc 关闭提示后可继续编辑。双击主题改字，按 Tab 加子主题。新主题会先排好位置并显示与父主题的连线，按 Esc 可取消。选中状态下，Enter 添加同级，Shift+Enter 在前面插入同级，Ctrl+Enter 插入上级。编辑文字时 Shift+Enter 换行，Ctrl+Enter 完成编辑。选中分支后可用 Ctrl+C、Ctrl+X、Ctrl+V 复制或移动整枝。用「大纲」或 Ctrl+F 输入关键词，可以直接定位到深层主题。选中主题时还可以粘贴多行文本，每行生成一个主题，Tab 缩进表示父子层级。
+在导图画布点击「快捷键」，可以查到选中主题、编辑文字、概要和多选等操作。按 Esc 关闭提示后可继续编辑。双击主题改字，按 Tab 加子主题。新主题会先排好位置并显示与父主题的连线，按 Esc 可取消。选中状态下，Enter 添加同级，Shift+Enter 在前面插入同级，Ctrl+Enter 插入上级。编辑文字时 Shift+Enter 换行，Ctrl+Enter 完成编辑。用「大纲」或 Ctrl+F 输入关键词，可以直接定位到深层主题。
 
-豆包输入法空格选词后，第一次 Enter 留在原主题，第二次 Enter 新增。完整流程见[思维导图方案](docs/MIND_MAP_PLAN.md)和[验收记录](docs/MIND_MAP_ACCEPTANCE.md)。
+选中一个分支后按 Ctrl+C 复制或 Ctrl+X 剪切，再选中目标主题按 Ctrl+V，整枝会成为它的子分支。按 Ctrl+Z 可一次撤销这次粘贴，Ctrl+Y 或 Ctrl+Shift+Z 可重做。选中主题时还可以粘贴多行文本，每行生成一个主题，Tab 缩进表示父子层级。正在输入文字时，复制、粘贴和撤销只操作输入框里的文字。
+
+豆包输入法空格选词后，第一次 Enter 留在原主题，第二次 Enter 新增。完整流程见[思维导图方案](docs/MIND_MAP_PLAN.md)和[验收记录](docs/MIND_MAP_ACCEPTANCE.md)。后续改进见[编辑器优化执行方案](docs/MIND_MAP_OPTIMIZATION_PLAN.md)和[优化台账与验收](docs/MIND_MAP_OPTIMIZATION_ACCEPTANCE.md)。
 
 双击主题可在原节点内改字。将指针移到有子主题的节点上，点击分支出口的小圆标即可折叠；折叠后点击隐藏主题数量可展开。
 

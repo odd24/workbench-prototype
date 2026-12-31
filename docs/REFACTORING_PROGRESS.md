@@ -3,9 +3,11 @@
 > 本文件是重构实施状态的唯一记录来源。  
 > 执行方案：[REFACTORING_PLAN.md](./REFACTORING_PLAN.md)  
 > 执行规范：[../AGENTS.md](../AGENTS.md)  
-> 最后更新：2026-11-03（补充 AG 功能方案登记；RF 实施结果保持原记录）
+> 最后更新：2026-12-31（补充 DG 图库功能登记，RF 实施结果保持原记录）
 
 ## 1. 使用规则
+
+2026-12-31 登记 [DG-01 至 DG-04](DRAWING_GALLERY_PLAN.md) 绘图图库功能。范围包括共享查询、普通网页创建及移动的可选分类前置条件、概念图项目校验、图库装配与只读缩略图。依赖顺序、状态、风险、决策与验证证据见[独立实施记录](DRAWING_GALLERY_ACCEPTANCE.md)。保留旧调用、两类文件与授权边界，不改写既有 RF 状态。
 
 2026-11-03 补充登记：新增通用 AI Agent 接入功能涉及公共接口与共享保存边界，按 [AI_AGENT_PLAN.md](AI_AGENT_PLAN.md) 和独立 [AI_AGENT_PROGRESS.md](AI_AGENT_PROGRESS.md) 的 AG-000～AG-105 推进。本轮只完成方案治理，功能尚未实施；不改变下方已完成 RF 工作项及其历史验证结果。后续若超出该方案进行重构，仍须另行登记 RF 工作项。
 

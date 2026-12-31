@@ -395,6 +395,8 @@ AG-144使用proposal4/sha256-json-v4、manifest4/execution9与四家族@2，同�
 
 ## 思维导图维护
 
+浏览器草稿按工作空间、开图会话及图 ID 或创建键隔离。保留旧版读取与迁移，先写入并核对新副本再清理确认归属的原值。修改草稿时回归 [S1、S4、S6 和 S7](docs/MIND_MAP_OPTIMIZATION_ACCEPTANCE.md)。
+
 统一图库由 `js/features/drawing-gallery*.js` 负责。按类型和 ID 定位图，按类型和分类名执行目录操作。保留新绑定时的项目原值校验、网页创建与移动的 `require_existing_category` 条件和重试语义。修改时按[图库验收记录](docs/DRAWING_GALLERY_ACCEPTANCE.md)复查交叉筛选、开图返回及两类图的写入边界。
 
 树模型、画布和图库写入适配分别在 `js/features/mind-map-model.js`、`mind-map.js` 和 `mind-map-library.js`。修改树格式或交互时按 [MM 验收清单](docs/MIND_MAP_ACCEPTANCE.md) 核对完整树、原字节历史、创建重试和两类图的隔离。使用独立临时库与浏览器配置运行专项。

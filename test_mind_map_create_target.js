@@ -4,8 +4,27 @@ const {withGallery} = require('./test_drawing_gallery_workflows');
 const action = name => `#mindMapOverlay [data-action="${name}"]`;
 const dialog = '#appDialog[open]';
 const saved = "document.querySelector('#mindMapOverlay [data-role=status]').textContent === '已自动保存'";
-const draftKey = "Object.keys(localStorage).find(k => k.startsWith('workbench-mind-map-draft:') && k.endsWith(':new'))";
-const draft = `JSON.parse(localStorage[${draftKey}])`;
+
+async function newDraft(client) {
+  const space = await client.evaluate('window.workbenchDataDir');
+  const prefix = 'workbench-mind-map-draft:3:' + encodeURIComponent(space) + ':';
+  const copies = await client.evaluate(`(() => {
+    const root = document.querySelector('#mindMapOverlay .mind-map-node-root').dataset.node;
+    return Object.keys(localStorage).filter(key => key.startsWith(${JSON.stringify(prefix)}))
+      .map(key => ({key, draft:JSON.parse(localStorage.getItem(key))}))
+      .filter(({draft}) => draft.graph?.root_id === root && !draft.graph.id);
+  })()`);
+  assert.equal(copies.length, 1, 'expected a single new-map draft for this root in this workspace');
+  const [{key, draft}] = copies;
+  assert.equal(draft.schema, 3);
+  assert.match(draft.session, /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
+  assert.ok(Number.isSafeInteger(draft.serial) && draft.serial > 0);
+  assert.match(draft.creationKey, /^[a-f0-9]{32}$/);
+  assert.equal(key, prefix + draft.session + ':new-' + draft.creationKey);
+  return {key, ...draft};
+}
+
+const storedDraft = (client, key) => client.evaluate(`JSON.parse(localStorage.getItem(${JSON.stringify(key)}))`);
 
 async function seed({request}) {
   const original = await request('projects', 'POST', {name:'原项目'});
@@ -24,6 +43,7 @@ async function start({panel, change, click, wait, fixture, request, client}) {
   await request('mind-map-categories/rename', 'PATCH', {old_name:'原分类', new_name:'改名后'});
   await trackMapRequests(client);
   await client.call('Input.insertText', {text:'保留输入'});
+  return newDraft(client);
 }
 
 async function trackMapRequests(client) {
@@ -53,7 +73,7 @@ async function trackMapRequests(client) {
 
 async function retryAfterCancellation(controls) {
   const {client, wait, key, click, visible, hidden, request, fixture} = controls;
-  await start(controls);
+  const initial = await start(controls);
   await client.evaluate('window.pauseRejected = window.failLookup = true');
   await key('Tab', 9);
   await wait('window.releaseFailure');
@@ -62,11 +82,14 @@ async function retryAfterCancellation(controls) {
   await client.evaluate('window.releaseFailure()');
   await visible(action('retry'));
   await hidden(dialog);
-  assert.equal(await client.evaluate(`${draft}.graph.nodes[1].text`), '失败前的分支');
+  const pending = await newDraft(client);
+  assert.equal(pending.key, initial.key);
+  assert.ok(pending.serial > initial.serial);
+  assert.equal(pending.graph.nodes[1].text, '失败前的分支');
   await click(action('retry'));
   await click(dialog + ' button[value=cancel]');
   await visible(action('retry'));
-  assert.equal(await client.evaluate(`${draft}.retryTarget`), 'category');
+  assert.equal((await storedDraft(client, pending.key)).retryTarget, 'category');
   assert.deepEqual(await request('mind-maps'), []);
   await click(action('retry'));
   await visible(dialog);
@@ -85,7 +108,8 @@ async function retryAfterCancellation(controls) {
   const writes = traffic.filter(row => row.method !== 'GET');
   assert.deepEqual(writes.map(row => row.method), ['POST', 'POST', 'POST', 'PATCH']);
   const posts = writes.slice(0, 3).map(row => row.body);
-  assert.equal(new Set(posts.map(body => body.creation_key)).size, 1);
+  assert.ok(posts.every(body => body.creation_key === initial.creationKey && body.root_id === initial.graph.root_id));
+  assert.equal(await storedDraft(client, initial.key), null);
   assert.ok(posts.every(body => body.require_existing_category === true));
   const id = 'MMAP-' + posts[0].creation_key;
   assert.deepEqual(traffic.slice(1, 4).map(row => row.url), Array(3).fill('/api/mind-maps/' + id));
@@ -107,13 +131,22 @@ async function retryAfterCancellation(controls) {
 
 async function concurrentCreation(controls) {
   const {client, key, visible, click, request} = controls;
-  await start(controls);
+  const initial = await start(controls);
   await key('Enter', 13, 2);
   await visible(dialog);
   const original = await client.evaluate('mapTraffic[0].body');
+  assert.equal(original.creation_key, initial.creationKey);
   const existing = await request('mind-maps', 'POST', {...original, category:'改名后'});
   await click('[data-app-dialog-choice="可用"]');
   await visible(action('conflict'));
+  const publishedKey = initial.key.replace(':new-' + initial.creationKey, ':' + existing.id);
+  const moved = await storedDraft(client, publishedKey);
+  assert.equal(moved.schema, 3);
+  assert.equal(moved.session, initial.session);
+  assert.equal(moved.graph.id, existing.id);
+  assert.equal(moved.graph.root_id, initial.graph.root_id);
+  assert.equal(moved.conflict, true);
+  assert.equal(await storedDraft(client, initial.key), null);
   assert.equal(await client.evaluate("mapTraffic.some(row => row.method === 'PATCH')"), false);
   assert.deepEqual(await request('mind-maps/' + existing.id), existing);
 }
@@ -133,14 +166,15 @@ async function reloadAndRecover({client, wait, click, panel}) {
 
 async function recoverPendingChoice(controls) {
   const {client, key, click, visible, hidden, request} = controls;
-  await start(controls);
+  const initial = await start(controls);
   await key('Enter', 13, 2);
   await click(dialog + ' button[value=cancel]');
   await visible(action('retry'));
-  const creationKey = await client.evaluate(`${draft}.creationKey`);
   await reloadAndRecover(controls);
   await visible(action('retry'));
-  assert.equal(await client.evaluate(`${draft}.creationKey`), creationKey);
+  const recovered = await newDraft(client);
+  assert.equal(recovered.creationKey, initial.creationKey);
+  assert.equal(recovered.graph.root_id, initial.graph.root_id);
   await click(action('retry'));
   await visible('[data-app-dialog-choice="可用"]');
   // Simulate a workspace change before a late dialog answer, without moving any data.
@@ -149,13 +183,14 @@ async function recoverPendingChoice(controls) {
   await hidden(dialog);
   await client.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
   assert.deepEqual(await request('mind-maps'), []);
-  assert.equal(await client.evaluate(`${draft}.graph.category`), '原分类');
+  assert.equal((await storedDraft(client, recovered.key)).graph.category, '原分类');
   await client.evaluate('window.workbenchDataDir = window.savedSpace');
   await click(action('back'));
   await click('[data-app-dialog-choice="可用"]');
   await hidden('#mindMapOverlay');
   const [created] = await request('mind-maps');
-  assert.deepEqual([created.id, created.title, created.category], ['MMAP-' + creationKey, '保留输入', '可用']);
+  assert.deepEqual([created.id, created.title, created.category], ['MMAP-' + initial.creationKey, '保留输入', '可用']);
+  assert.equal(await storedDraft(client, recovered.key), null);
 }
 
 async function recoverUnconfirmedRoot(controls) {
@@ -173,28 +208,34 @@ async function recoverUnconfirmedRoot(controls) {
   for (const text of ['未确认的中心主题', '   ']) {
     await newMind();
     await client.call('Input.insertText', {text});
-    const creationKey = await client.evaluate(`${draft}.creationKey`);
+    const initial = await newDraft(client);
+    assert.equal(initial.edit.value, text);
     await reloadAndRecover(controls);
     await wait("document.activeElement.matches('.mind-map-input')");
     assert.equal(await client.evaluate('document.activeElement.value'), text);
-    assert.equal(await client.evaluate(`${draft}.creationKey`), creationKey);
+    const recovered = await newDraft(client);
+    assert.equal(recovered.creationKey, initial.creationKey);
+    assert.equal(recovered.edit.id, initial.graph.root_id);
     if (text.trim()) await key('Escape', 27);
     else await click(action('back'));
     await hidden('#mindMapOverlay');
-    assert.equal(await client.evaluate(`Boolean(${draftKey})`), false);
+    assert.equal(await storedDraft(client, recovered.key), null);
+    assert.equal(await storedDraft(client, initial.key), null);
     assert.equal(await client.evaluate("mapTraffic.some(row => row.method !== 'GET')"), false);
     assert.deepEqual(await request('mind-maps'), []);
   }
 
   await newMind();
   await client.call('Input.insertText', {text:'确认后返回'});
-  const id = 'MMAP-' + await client.evaluate(`${draft}.creationKey`);
+  const pending = await newDraft(client);
+  const id = 'MMAP-' + pending.creationKey;
   await client.evaluate('window.loseResponse = true');
   await click(action('back'));
   await wait('window.releaseSuccess');
-  assert.equal(await client.evaluate(`'MMAP-' + ${draft}.creationKey`), id);
+  assert.equal((await newDraft(client)).key, pending.key);
   await client.evaluate('window.releaseSuccess()');
   await hidden('#mindMapOverlay');
+  assert.equal(await storedDraft(client, pending.key), null);
   const traffic = await client.evaluate('mapTraffic');
   assert.deepEqual(traffic.filter(row => row.method !== 'GET').map(row => row.method), ['POST']);
   assert.ok(traffic.some(row => row.method === 'GET' && row.url === '/api/mind-maps/' + id));

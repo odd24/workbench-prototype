@@ -11,7 +11,8 @@ const overlay = '#mindMapOverlay';
 const control = action => `${overlay} [data-action=${action}]`;
 const saved = `document.querySelector('${overlay} [data-role=status]').textContent === '已自动保存'`;
 const conflicted = `!document.querySelector('${control('conflict')}').hidden`;
-const draft = `Object.keys(localStorage).filter(key => key.startsWith('workbench-mind-map-draft:')).map(key => JSON.parse(localStorage[key]))`;
+const draftKeys = "Object.keys(localStorage).filter(key => key.startsWith('workbench-mind-map-draft:3:'))";
+const draft = `${draftKeys}.map(key => JSON.parse(localStorage[key]))`;
 const titleIs = title => `document.querySelector('${overlay} [data-role=title]').textContent === ${JSON.stringify(title)}`;
 
 async function click(client, selector) {
@@ -81,15 +82,21 @@ async function reloadDraft(client, id, legacy = null) {
   await bootGallery(client);
   await watchWrites(client);
   if (legacy) {
-    // Install after pagehide, so the outgoing tab cannot overwrite the fixture.
-    await client.evaluate(`localStorage.setItem('workbench-mind-map-draft:' + window.workbenchDataDir + ':${id}',
-      JSON.stringify(${JSON.stringify(legacy)}))`);
+    // Replace this fixture's sole reloaded copy to model an upgrade from a single-key client.
+    const keys = await client.evaluate(`${draftKeys}.filter(key => key.endsWith(':${id}'))`);
+    assert.equal(keys.length, 1);
+    await client.evaluate(`localStorage.removeItem(${JSON.stringify(keys[0])});
+      localStorage.setItem('workbench-mind-map-draft:' + window.workbenchDataDir + ':${id}', JSON.stringify(${JSON.stringify(legacy)}))`);
   }
   const selector = `[data-tree="${id}"] [data-action=open]`;
   await waitForPage(client, `document.querySelector('${selector}')`);
   await click(client, selector);
   await waitForPage(client, "document.querySelector('#appDialog').open && document.querySelector('#appDialogTitle').textContent === '恢复思维导图草稿？'");
   await click(client, '#appDialogConfirm');
+  if (legacy) {
+    await waitForPage(client, `localStorage.getItem('workbench-mind-map-draft:' + window.workbenchDataDir + ':${id}') === null`);
+    assert.equal(await client.evaluate(`${draft}.find(item => item.graph.id === '${id}').schema`), 3);
+  }
 }
 
 async function createSample(origin, version) {
@@ -388,6 +395,154 @@ async function undoDiskChoice(first, second, origin, read) {
   console.log('S6: undo restored pending rename, insertion and summary with selection and focus. Esc and Ctrl+Y returned to disk without writes.');
 }
 
+// S7: both pages use the same origin and localStorage, including during recovery.
+async function independentDrafts(first, second, origin, read) {
+  const sample = await createSample(origin, 2);
+  const {id} = sample, resource = '/api/mind-maps/' + id;
+  const copies = (mapId = id) => first.evaluate(`${draftKeys}.map(key => ({key, ...JSON.parse(localStorage[key])}))
+    .filter(item => (item.graph.id || null) === ${JSON.stringify(mapId)}).sort((a,b) => a.key.localeCompare(b.key))`);
+  const dialog = (client, title) => waitForPage(client,
+    `document.querySelector('#appDialog[open] #appDialogTitle')?.textContent === ${JSON.stringify(title)}`);
+  const reload = async client => {
+    await client.evaluate('window.reloadingDraftTest = true');
+    await client.call('Page.reload');
+    await waitForPage(client, '!window.reloadingDraftTest');
+    await bootGallery(client);
+    await watchWrites(client);
+  };
+  const open = `mindMapFeature.open('${id}')`;
+  assert.equal(await first.evaluate(open), true);
+  // A duplicated tab initially inherits sessionStorage, but must not own the original draft.
+  await first.evaluate(`sessionStorage.setItem('workbench-mind-map-handoff', '${randomUUID()}')`);
+  const cloned = await first.evaluate('JSON.stringify(sessionStorage)');
+  await second.evaluate(`Object.assign(sessionStorage, ${cloned}); true`);
+  await reload(second);
+  assert.equal(await second.evaluate(open), true);
+  await first.call('Page.bringToFront');
+  await key(first, 'F2', 113);
+  await first.call('Input.insertText', {text:'甲的输入'});
+  const [original] = await copies();
+  assert.equal(original.edit.value, '甲的输入');
+  assert.ok(original.key.endsWith(':' + original.session + ':' + id));
+  await click(second, control('zoom-in'));
+  assert.equal(await second.evaluate('mindMapFeature.flush()'), true);
+  const disk = await read(resource);
+  assert.notEqual(disk.viewport.zoom, sample.viewport.zoom);
+  assert.deepEqual(await copies(), [original]);
+  await second.call('Page.bringToFront');
+  await key(second, 'F2', 113);
+  await second.call('Input.insertText', {text:'乙的输入'});
+  assert.equal(await second.evaluate('document.activeElement.value'), '乙的输入');
+  // The other renderer can receive the storage event after CDP acknowledges the input.
+  await waitForPage(first, `${draft}.some(item => item.graph.id === '${id}' && item.edit?.value === '乙的输入')`);
+  const both = await copies();
+  assert.equal(new Set(both.map(item => item.session)).size, 2);
+  assert.deepEqual(both.map(item => item.edit.value).sort(), ['乙的输入', '甲的输入']);
+
+  // Simulate an interruption without allowing either normal exit handler to rewrite the draft.
+  await first.evaluate(`window.removeEventListener('beforeunload', handleBeforeUnload);
+    window.removeEventListener('pagehide', handlePageHide)`);
+  await reload(first);
+  // Chromium dispatches the dialog close event on a frame of the foreground tab.
+  await first.call('Page.bringToFront');
+  assert.deepEqual(await copies(), both);
+  for (const cancel of [true, false]) {
+    await first.evaluate(`window.openDraft = ${open}; true`);
+    await dialog(first, '选择思维导图草稿');
+    const labels = await first.evaluate("Array.from(document.querySelectorAll('#appDialogOptions button'), item => item.textContent)");
+    assert.equal(labels.length, 2);
+    if (cancel) {
+      await click(first, '#appDialog footer [value=cancel]');
+      await first.evaluate('window.openDraft');
+      assert.deepEqual(await copies(), both);
+      continue;
+    }
+    const index = labels.findIndex(label => label.includes('甲的输入'));
+    assert.notEqual(index, -1);
+    await click(first, `[data-app-dialog-choice="${index}"]`);
+    await dialog(first, '恢复思维导图草稿？');
+    await click(first, '#appDialogConfirm');
+    assert.equal(await first.evaluate('window.openDraft'), true);
+  }
+  assert.equal(await first.evaluate('document.activeElement.value'), original.edit.value);
+  assert.ok(await first.evaluate(conflicted));
+  assert.equal(await first.evaluate('mindMapFeature.flush()'), false);
+  assert.deepEqual(await first.evaluate('window.mapWrites'), []);
+  await chooseConflict(first, 'disk');
+  await waitForPage(first, `!(${conflicted})`);
+  assert.deepEqual(await copies(), both);
+  assert.deepEqual(await read(resource), disk);
+  await key(second, 'Escape', 27);
+  await waitForPage(first, `${draft}.filter(item => item.graph.id === '${id}').length === 1`);
+  assert.deepEqual(await copies(), [original]);
+
+  await first.evaluate('window.previousSpace = window.workbenchDataDir');
+  assert.equal(await first.evaluate('mindMapFeature.close()'), true);
+  await first.evaluate('window.workbenchDataDir += "-other"');
+  await first.evaluate(`window.openDraft = ${open}; true`);
+  await waitForPage(first, `!document.querySelector('${overlay}').hidden`);
+  assert.equal(await first.evaluate("document.querySelector('#appDialog').open"), false);
+  assert.equal(await first.evaluate('mindMapFeature.close()'), true);
+  await first.evaluate('window.workbenchDataDir = window.previousSpace');
+  assert.deepEqual(await copies(), [original]);
+
+  assert.equal(await first.evaluate('mindMapFeature.newMap()'), true);
+  await first.call('Input.insertText', {text:'新图甲'});
+  await second.call('Page.bringToFront');
+  await second.evaluate('window.openDraft = mindMapFeature.newMap(); true');
+  await dialog(second, '恢复思维导图草稿？');
+  await click(second, '#appDialog footer [value=cancel]');
+  assert.equal(await second.evaluate('window.openDraft'), true);
+  await second.call('Input.insertText', {text:'新图乙'});
+  await waitForPage(first, `${draft}.some(item => !item.graph.id && item.edit?.value === '新图乙')`);
+  const fresh = await copies(null);
+  assert.equal(new Set(fresh.map(item => item.creationKey)).size, 2);
+  for (const item of fresh) assert.ok(item.key.endsWith(':new-' + item.creationKey));
+  const other = fresh.find(item => item.edit.value === '新图乙');
+  await key(first, 'Escape', 27);
+  await waitForPage(first, `document.querySelector('${overlay}').hidden`);
+  assert.deepEqual(await copies(null), [other]);
+  await key(second, 'Enter', 13, 2);
+  assert.equal(await second.evaluate('mindMapFeature.flush()'), true);
+  assert.equal((await read('/api/mind-maps/MMAP-' + other.creationKey)).title, '新图乙');
+  assert.deepEqual(await copies(null), []);
+  assert.deepEqual(await copies(), [original]);
+  console.log('S7: isolated same-map input, cloned session, interrupted editing, choice, workspace and new-map drafts passed.');
+}
+
+async function draftStorageFailure(client, origin, read) {
+  await client.call('Page.bringToFront');
+  const {revision, ...graph} = await createSample(origin, 1);
+  const space = await client.evaluate('window.workbenchDataDir');
+  const oldKey = 'workbench-mind-map-draft:' + space + ':' + graph.id;
+  const old = JSON.stringify({schema:2, graph, base:revision, conflict:true, edit:{id:'root', value:'旧草稿'}});
+  const session = randomUUID();
+  const unknownKey = 'workbench-mind-map-draft:3:' + encodeURIComponent(space) + ':' + session + ':' + graph.id;
+  const unknown = JSON.stringify({schema:99, graph, session, serial:1});
+  await client.evaluate(`localStorage.setItem(${JSON.stringify(oldKey)}, ${JSON.stringify(old)});
+    localStorage.setItem(${JSON.stringify(unknownKey)}, ${JSON.stringify(unknown)});
+    window.realSetItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (this === localStorage && key.startsWith('workbench-mind-map-draft:3:')) {
+        throw new DOMException('simulated quota', 'QuotaExceededError');
+      }
+      return window.realSetItem.call(this, key, value);
+    };`);
+  try {
+    await client.evaluate(`void mindMapFeature.open('${graph.id}')`);
+    await waitForPage(client, "document.querySelector('#appDialog[open] #appDialogTitle')?.textContent === '恢复思维导图草稿？'");
+    await click(client, '#appDialogConfirm');
+    await waitForPage(client, `/失败|不足|未能/.test(document.querySelector('${overlay} [data-role=status]').textContent)`);
+    for (const [key, value] of [[oldKey, old], [unknownKey, unknown]]) {
+      assert.equal(await client.evaluate(`localStorage.getItem(${JSON.stringify(key)})`), value);
+    }
+    assert.equal((await read('/api/mind-maps/' + graph.id)).revision, revision);
+  } finally {
+    await client.evaluate('Storage.prototype.setItem = window.realSetItem');
+  }
+  console.log('S7: quota failure kept the legacy and unknown drafts intact.');
+}
+
 async function main() {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-mind-map-save-'));
   const appPort = await freePort();
@@ -528,6 +683,8 @@ async function main() {
     }
     await restoreInFlight(second, origin, read, path.join(base, 'data'));
     await undoDiskChoice(first, second, origin, read);
+    await independentDrafts(first, second, origin, read);
+    await draftStorageFailure(first, origin, read);
   } catch (error) {
     for (const client of clients) {
       console.error(await client.evaluate(`({active:document.activeElement.outerHTML.slice(0,180), title:document.querySelector('${overlay} [data-role=title]')?.textContent, status:document.querySelector('${overlay} [data-role=status]')?.textContent, dialog:document.querySelector('#appDialog[open]')?.innerText})`).catch(() => null));

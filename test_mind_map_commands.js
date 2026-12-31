@@ -286,17 +286,31 @@ async function main() {
     assert.equal(await execute('mindMapFeature.flush()'), false);
     assert.match(await execute(mapStatus), /请保留此页面，重启工作台服务后在当前页面点击「重试保存」/);
     assert.equal(await execute('window.rejectedMindMapWrites[0].version'), 3);
-    assert.equal(await execute(`JSON.parse(localStorage[Object.keys(localStorage).find(key => key.startsWith('workbench-mind-map-draft:') && key.endsWith('${groupId}'))]).graph.boundaries.length`), 1);
     const rejectedGraph = await fetch(origin + '/api/mind-maps/' + groupId).then(response => response.json());
     assert.equal(await execute('window.rejectedMindMapWrites[0].expected_revision'), rejectedGraph.revision);
     assert.equal(rejectedGraph.boundaries?.length || 0, 0);
+    const prefix = 'workbench-mind-map-draft:3:' + encodeURIComponent(await execute('window.workbenchDataDir')) + ':';
+    const copies = await execute(`Object.keys(localStorage).filter(key => key.startsWith(${JSON.stringify(prefix)}))
+      .map(key => ({key, draft:JSON.parse(localStorage.getItem(key))}))
+      .filter(({draft}) => draft.graph?.id === '${groupId}' && draft.base === '${rejectedGraph.revision}')`);
+    assert.equal(copies.length, 1);
+    const [{key:draftKey, draft}] = copies;
+    assert.equal(draft.schema, 3);
+    assert.match(draft.session, /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
+    assert.equal(draftKey, prefix + draft.session + ':' + groupId);
+    assert.ok(Number.isSafeInteger(draft.serial) && draft.serial > 0);
+    assert.deepEqual(draft.graph.boundaries, await execute('window.rejectedMindMapWrites[0].boundaries'));
+    assert.deepEqual(draft.graph.boundaries.map(item => item.topics), [['a', 'b']]);
+    const readDraft = () => execute(`JSON.parse(localStorage.getItem(${JSON.stringify(draftKey)}))`);
     await execute(`window.simulatedMindMapServiceVersion = '2026.12.06.1'`);
     await pointerClick('#mindMapOverlay [data-action="retry"]');
     assert.equal(await execute('mindMapFeature.flush()'), false);
     assert.equal(await execute(mapStatus), '保存失败：思维导图版本尚不支持，请保留原文件');
+    assert.ok((await readDraft()).serial > draft.serial);
     await execute('window.simulatedMindMapServiceVersion = null');
     await pointerClick('#mindMapOverlay [data-action="retry"]');
     const stored = (await readGroup()).boundaries;
+    assert.equal(await readDraft(), null);
     assert.equal(stored.length, 1);
     assert.deepEqual(stored[0].topics, ['a','b']);
     await openGroup();

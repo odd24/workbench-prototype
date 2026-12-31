@@ -5883,8 +5883,8 @@ function handleBeforeUnload(event) {
   event.returnValue = '';
 }
 
-function handlePageHide() {
-  mindMapFeature.persistDraft();
+function handlePageHide(event) {
+  mindMapFeature.persistDraft({leaving:!event?.persisted});
   persistEditorDraft();
   persistDocumentDraft();
 }

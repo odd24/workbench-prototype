@@ -171,29 +171,76 @@
       const {revision, expected_revision, ...portable} = graph;
       return portable;
     };
-    const draftKey = s => `workbench-mind-map-draft:${s.space}:${s.graph.id || 'new'}`;
+    const draftPrefix = space => `workbench-mind-map-draft:3:${encodeURIComponent(space)}:`;
+    const draftKey = s => draftPrefix(s.space) + s.session + ':' + (s.graph.id || 'new-' + s.creationKey);
+    const handoffKey = 'workbench-mind-map-handoff';
 
-    function persistDraft(s = state) {
-      if (!s || s.seq === s.saved && !editor && !s.conflict) return;
+    function retireDraft(record) {
+      if (record && localStorage.getItem(record.key) === record.raw) localStorage.removeItem(record.key);
+    }
+
+    function persistDraft(s = state, leaving = false) {
+      if (!s || s !== state || s.seq === s.saved && !editor && !s.conflict) return;
       try {
-        localStorage.setItem(draftKey(s), JSON.stringify({
-          schema:2, graph:portability(s.graph), base:s.graph.revision, conflict:Boolean(s.conflict),
-          creationKey:s.creationKey, original:s.original, retryTarget:s.retryTarget, edit:s === state && editor
+        const previous = s.draft;
+        let key = draftKey(s);
+        // A duplicated tab can inherit sessionStorage. Only this open instance
+        // may update its own last verified bytes, never a different copy.
+        const current = localStorage.getItem(key);
+        if (current !== null && (previous?.key !== key || previous.raw !== current)) {
+          s.session = uuid();
+          key = draftKey(s);
+        }
+        const handoff = leaving ? uuid() : undefined;
+        const raw = JSON.stringify({
+          schema:3, session:s.session, serial:++s.serial, time:Date.now(), handoff,
+          graph:portability(s.graph), base:s.graph.revision, conflict:Boolean(s.conflict), dirty:s.seq !== s.saved,
+          creationKey:s.creationKey, original:s.original, retryTarget:s.retryTarget, edit:editor
             ? {id:editor.id, add:editor.add, value:editor.input.value, ...(editor.summary ? {summary:true} : {})} : null,
-        }));
-      } catch { status('本地草稿保存失败，请导出 JSON'); }
+        });
+        localStorage.setItem(key, raw);
+        if (localStorage.getItem(key) !== raw) throw new Error('草稿写入未确认');
+        s.draft = {key, raw};
+        s.draftFailed = false;
+        if (previous && previous.key !== key) retireDraft(previous);
+        if (s.source) {
+          retireDraft(s.source);
+          s.source = null;
+        }
+        if (handoff) sessionStorage.setItem(handoffKey, handoff);
+      } catch {
+        s.draftFailed = true;
+        status('本地草稿保存失败，请先保留输入');
+      }
     }
 
     function readDraft(s) {
+      const records = [];
       try {
-        const draft = JSON.parse(localStorage.getItem(draftKey(s)) || 'null');
-        return [1, 2].includes(draft?.schema) && draft.graph?.kind === 'mind_map' ? draft : null;
-      } catch { return null; }
+        const legacy = `workbench-mind-map-draft:${s.space}:${s.graph.id || 'new'}`;
+        for (const key of Object.keys(localStorage)) {
+          if (key !== legacy && !key.startsWith(draftPrefix(s.space))) continue;
+          const raw = localStorage.getItem(key);
+          let draft;
+          try { draft = JSON.parse(raw); } catch { continue; }
+          const graph = draft?.graph;
+          if (graph?.kind !== 'mind_map' || graph.id !== s.graph.id || !Array.isArray(graph.nodes) ||
+              (graph.id ? graph.root_id !== s.graph.root_id : !/^[0-9a-f]{32}$/.test(draft.creationKey))) continue;
+          if (key === legacy ? ![1, 2].includes(draft.schema)
+            : draft.schema !== 3 || !draft.session || key !== draftKey({...draft, space:s.space})) continue;
+          records.push({key, raw, draft, legacy:key === legacy});
+        }
+      } catch { status('无法读取本地草稿'); }
+      return records.sort((a, b) => (b.draft.time || 0) - (a.draft.time || 0));
     }
 
     function clearDraft(s) {
-      try { localStorage.removeItem(draftKey(s)); }
-      catch { status('磁盘已保存，本地草稿未能清除'); }
+      try {
+        retireDraft(s.draft);
+        s.draft = null;
+        s.source = null;
+        s.draftFailed = false;
+      } catch { status('本地草稿未能清除'); }
     }
 
     function viewport() {
@@ -1176,7 +1223,6 @@
         s.original = outgoing;
         persistDraft();
       }
-      const originalKey = draftKey(s);
       status('正在保存…');
       s.pending = (async () => {
         try {
@@ -1193,17 +1239,11 @@
           const unchanged = outgoing.id || sameTree(outgoing, saved);
           if (unchanged) s.saved = seq;
           else if (!sameTree(s.original, saved)) {
-            persistDraft(s);
-            try { localStorage.removeItem(originalKey); } catch {}
             conflict(s);
             return false;
           }
-          if (originalKey !== draftKey(s)) {
-            if (s.seq > s.saved || editor) persistDraft(s);
-            try { localStorage.removeItem(originalKey); } catch {}
-          }
           if (s.seq > s.saved || editor) persistDraft(s); else clearDraft(s);
-          status(s.seq > s.saved ? '有未保存修改' : '已自动保存');
+          if (!s.draftFailed) status(s.seq > s.saved ? '有未保存修改' : '已自动保存');
           action('history').disabled = false;
           if (s.seq > s.saved) s.timer = setTimeout(save, 80);
           onSaved?.(saved);
@@ -2490,7 +2530,7 @@
       root.querySelector('.mind-map-toolbar details').open = false;
       formatScope = 'map';
       copiedStyle = undefined;
-      state = {graph, creationKey, space:spaceKey(), undo:[], redo:[], seq:0, saved:0};
+      state = {graph, creationKey, space:spaceKey(), session:uuid(), serial:0, undo:[], redo:[], seq:0, saved:0};
       clearSummarySelection();
       selection.clear();
       selectionCleared = false;
@@ -2508,17 +2548,38 @@
       return state;
     }
 
-    async function recoverDraft(s, draft) {
-      if (!draft || draft.graph.id !== s.graph.id || draft.graph.root_id !== s.graph.root_id && s.graph.id) return false;
+    async function recoverDraft(s, records) {
+      if (!records.length) return false;
+      let record = records[0];
+      if (records.length > 1) {
+        const choices = records.map(({draft}, i) => {
+          const title = draft.edit?.value?.trim() || draft.graph.title || '未命名';
+          const time = draft.time ? new Date(draft.time).toLocaleString() : '旧版';
+          return {value:String(i), label:`${i + 1} · ${title.slice(0, 50)} · ${time} · ${draft.graph.nodes.length} 个主题`};
+        });
+        const choice = await promptDialog({title:'选择思维导图草稿', message:'取消会保留全部草稿。', input:{label:'本地副本', readOnly:true, choices}});
+        if (!currentSpace(s) || !choices.some(item => item.value === choice)) return false;
+        record = records[Number(choice)];
+      }
+      const {draft} = record;
       // Legacy drafts could lose their original base during an earlier reload.
       const stale = Boolean(s.graph.id && (draft.schema === 1 || draft.conflict !== false || draft.base !== s.graph.revision));
-      const accepted = await confirmDialog({title:'恢复思维导图草稿？', message:stale ? '草稿与磁盘版本需要核对。恢复后请处理冲突，确认前不会自动覆盖。' : '本地有尚未保存的主题或画布修改。', confirmText:'恢复草稿'});
-      if (!currentSpace(s)) return false;
-      if (!accepted) {
-        clearDraft(s);
-        return false;
+      const accepted = await confirmDialog({title:'恢复思维导图草稿？',
+        message:stale ? '草稿与磁盘版本需要核对。恢复后请处理冲突，确认前不会自动覆盖。' : '本地有尚未保存的主题或画布修改。',
+        detail:record.legacy ? '确认后将此旧版草稿迁移到当前窗口。' : '取消会保留原草稿。',
+        confirmText:'恢复草稿'});
+      if (!currentSpace(s) || !accepted) return false;
+      // A handoff is generated only when the old document leaves, after
+      // browser tab duplication would have copied its session storage.
+      if (record.legacy) s.source = record;
+      else if (draft.handoff) {
+        try {
+          if (sessionStorage.getItem(handoffKey) === draft.handoff) s.source = record;
+        } catch {}
       }
       s.conflict = stale;
+      const dirty = draft.graph.title && (!s.graph.id || draft.dirty !== false);
+      if (dirty) s.seq += 1;
       s.graph = {...draft.graph, revision:draft.base};
       s.creationKey = draft.creationKey;
       s.original = draft.original;
@@ -2532,9 +2593,8 @@
         startEdit(draft.edit.id, null, draft.edit.value, true);
       } else if (draft.edit && !draft.edit.summary) startEdit(draft.edit.id, draft.edit.add, draft.edit.value);
       if (stale) conflict(s);
-      // Unconfirmed root text belongs to the input. It is not a savable tree yet.
-      if (s.graph.title) changed();
-      else if (!editor) startEdit(s.graph.root_id);
+      else if (dirty) changed();
+      else if (!editor && !s.graph.title) startEdit(s.graph.root_id);
       return true;
     }
 
@@ -2560,7 +2620,7 @@
       return state === s;
     }
 
-    return {open, newMap, close, flush, persistDraft, isOpen:() => Boolean(state)};
+    return {open, newMap, close, flush, persistDraft:({leaving} = {}) => persistDraft(state, leaving), isOpen:() => Boolean(state)};
   }
 
   global.Workbench.mindMap = {create, curve};

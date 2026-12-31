@@ -6,7 +6,8 @@
   const decodeOwner = value => value === '@none' ? null : value.replace(/^@@/, '@');
   const labels = {mind:'思维导图', concept:'概念图'};
 
-  function create({dom, api, dialogs, appState, categoryCommand, mindMapFeature, openConceptMap, closeMenus}) {
+  function create({dom, api, dialogs, appState, categoryCommand, mindMapFeature, openConceptMap, closeMenus,
+    conceptMapGeometry, conceptEdgeLanes}) {
     const {$, $$, escapeHtml:esc, safeColor} = dom;
     const root = $('#conceptMapLibrary'), search = $('#conceptMapSearch');
     const options = $('#drawingOptions'), results = $('[data-gallery-results]', root);
@@ -15,6 +16,13 @@
     let active = false, locked = false, anchor, created = false, composing = false;
     const live = () => active && space === global.workbenchDataDir;
     const read = () => ({data, state, session, active:live(), render});
+    let refreshing = false, refreshAfterDialog = false;
+    const preview = global.Workbench.drawingGalleryPreview.create({
+      api, conceptMapGeometry, conceptEdgeLanes,
+      onStale() {
+        if (live() && !refreshing && !$('#galleryContent').inert) return reload(false, true);
+      },
+    });
     const forms = global.Workbench.drawingGalleryDialogs.create({
       dom, api, dialogs, categoryCommand, read, reload, open, report:(title, message) => dialogs.notify(title, message, true),
     });
@@ -44,7 +52,9 @@
       $('#manageDrawingCategories').hidden = project;
       const rows = facets(axis, output);
       lastLimit = quickLimit();
-      const quick = rows.filter(row => !project || row.id === '' || row.id === null || row.count || row.selected).slice(0, lastLimit);
+      // Preserve catalogue order, but keep empty folders from filling a narrow shortcut bar.
+      const includeEmpty = !project && (rows.length <= lastLimit || !output.categoryCounts.size);
+      const quick = rows.filter(row => includeEmpty || row.id === '' || row.id === null || row.count || row.selected).slice(0, lastLimit);
       const current = rows.find(row => row.selected);
       if (current && !quick.includes(current)) quick[quick.length-1] = current;
       const extra = rows.filter(row => !quick.includes(row));
@@ -65,7 +75,7 @@
     }
 
     function treeDetails(item) {
-      const choices = data.folders.mind.map(name => `<option${item.category === name ? ' selected' : ''}>${esc(name)}</option>`);
+      const choices = data.folders.mind.map(name => `<option value="${esc(name)}"${item.category === name ? ' selected' : ''}>${esc(name)}</option>`);
       const owners = data.projects.filter(p => !p.missing || p.id === item.project_id).map(p =>
         `<option value="${esc(p.id || '')}"${item.project_id === p.id ? ' selected' : ''}>${esc(p.label)}</option>`);
       return `<details class="mind-map-card-management"><summary class="concept-map-card-more" aria-label="管理思维导图：${esc(item.title)}">⋯</summary>
@@ -86,6 +96,7 @@
         `<button type="button" class="concept-map-card-more" data-concept-map-card-more="${id}" aria-label="管理概念图：${title}">⋯</button>`;
       return `<article class="concept-map-card" data-kind="${item.kind}" data-drawing-id="${id}" ${tree ? 'data-tree' : 'data-concept-map-card'}="${id}">
         <button type="button" class="concept-map-card-open" ${tree ? 'data-action="open"' : `data-open-concept-map="${id}"`} title="${title}">
+          ${state.view === 'grid' ? `<span data-gallery-preview="${id}" data-kind="${item.kind}" aria-hidden="true">${label}</span>` : ''}
           <div class="concept-map-card-copy">
             <h3>${title}</h3>
             <span class="gallery-owner">${projectDot(owner)}${esc(owner.label)} · ${esc(item.category)}</span>
@@ -114,7 +125,11 @@
       const blank = `<div class="concept-map-empty"><h2>${empty}</h2><p>${esc(terms.join(' · '))}</p>
         ${filtered ? '<button type="button" class="secondary-button" data-clear-drawings>清除筛选</button>' : ''}
         ${state.category && !matches ? '<button type="button" class="secondary-button" data-new-in-folder>在此分类新建图</button>' : ''}</div>`;
+      for (const button of $$('[data-gallery-view]', root)) button.setAttribute('aria-pressed', button.dataset.galleryView === state.view);
+      results.dataset.view = state.view;
       results.innerHTML = warnings + (visible.length ? `<div class="concept-map-grid">${visible.map(card).join('')}</div>` : blank) + matches;
+      if (state.view === 'grid') preview.observe(results, visible, space);
+      else preview.disconnect();
       notice.hidden = true;
     }
 
@@ -148,35 +163,53 @@
 
     function suspend() {
       active = false;
+      preview.disconnect();
+      refreshing = false;
+      refreshAfterDialog = false;
       generation++;
       session++;
       locked = false;
       forms.close();
       closeMenus();
+      resetSpace();
     }
 
-    async function load(returning) {
+    function resetSpace() {
       const next = global.workbenchDataDir;
       if (space !== next) {
+        preview.clear();
         data = anchor = null;
         composing = false;
         state = model.initial();
         space = next;
+        appState.uiState.conceptMapSearch = search.value = '';
+        appState.serverData.conceptMaps = [];
+        options.replaceChildren();
+        $('#drawingFilter').replaceChildren();
         results.replaceChildren();
         root.scrollTop = 0;
         created = false;
       }
+    }
+
+    async function load(returning) {
+      resetSpace();
       active = true;
       if (returning?.id) anchor = {...anchor, ...returning};
       await reload(true);
     }
 
-    async function reload(restore = false) {
+    async function reload(restore = false, background = false) {
       if (!live()) return false;
       const ticket = ++generation;
+      refreshing = true;
+      refreshAfterDialog = false;
       failure.hidden = true;
-      $('#newDrawing').disabled = true;
-      $('#galleryContent').inert = true;
+      if (!background) {
+        preview.disconnect();
+        $('#newDrawing').disabled = true;
+        $('#galleryContent').inert = true;
+      }
       $('#galleryContent').hidden = !data;
       if (!data) $('#drawingCount').textContent = '正在加载…';
       try {
@@ -184,6 +217,11 @@
           api('/concept-maps'), api('/concept-map-categories'), api('/mind-maps'), api('/mind-map-categories'), api('/projects'),
         ]);
         if (!live() || ticket !== generation) return false;
+        // A preview must not invalidate the title or ownership transaction in an open dialog.
+        if (background && inDialog()) {
+          refreshAfterDialog = true;
+          return false;
+        }
         data = model.catalog({concepts, conceptCategories, trees, treeCategories, projects});
         appState.serverData.conceptMaps = concepts;
         $('#galleryContent').hidden = false;
@@ -202,6 +240,8 @@
         failure.innerHTML = `图库加载失败，${data ? '仍显示上次结果。' : ''}${esc(error.message)} <button type="button" class="secondary-button" data-retry-gallery>重试</button>`;
         failure.hidden = false;
         return false;
+      } finally {
+        if (ticket === generation) refreshing = false;
       }
     }
 
@@ -268,6 +308,12 @@
     }
 
     const findTree = el => data.items.find(item => item.kind === 'mind' && item.id === el.closest('[data-tree]')?.dataset.tree);
+    const inDialog = () => $('#drawingDialog').open || $('#drawingCategories').open;
+    for (const dialog of [$('#drawingDialog'), $('#drawingCategories')]) {
+      dialog.addEventListener('close', () => {
+        if (refreshAfterDialog && !inDialog() && live() && !locked) reload(false, true);
+      });
+    }
     function runSearch() {
       if (state.query === search.value) return;
       state.query = search.value;
@@ -305,6 +351,15 @@
       if (button.id === 'clearConceptMapFilters' || 'clearDrawings' in attr) return clear();
       if (attr.action === 'open') return open('mind',findTree(button).id);
       if (attr.action === 'trash') return changeCard(findTree(button));
+      if (attr.galleryView) {
+        if (state.view === attr.galleryView) return;
+        remember();
+        state.view = attr.galleryView;
+        render();
+        if (anchor) locate(anchor, false);
+        anchor = null;
+        return;
+      }
       if (attr.galleryAxis) state.axis = attr.galleryAxis;
       else if ('quickProject' in attr) state.project = decodeOwner(attr.quickProject);
       else if ('quickCategory' in attr) state.category = attr.quickCategory;

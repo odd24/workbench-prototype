@@ -19,6 +19,11 @@
     const populated = new Set();
     for (const [kind, rows] of [['mind',trees], ['concept',concepts]]) {
       for (const row of rows) {
+        if (typeof row?.id !== 'string' || !row.id ||
+            [row.title, row.project_id, row.category, row.focus_question].some(value => value != null && typeof value !== 'string')) {
+          warnings.push({kind, id:typeof row?.id === 'string' && row.id || '未知图', warning:'图的摘要字段异常，请检查原文件'});
+          continue;
+        }
         if (row.available === false) {
           warnings.push({...row, kind});
           continue;

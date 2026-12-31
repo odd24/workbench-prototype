@@ -47,7 +47,8 @@
   border-color: var(--danger);
 }
 
-.mind-map-overlay {
+.mind-map-overlay,
+[data-gallery-preview][data-kind="mind"] {
   --mind-paper: #fff;
   --mind-link-width: 2;
   --mind-text: #273346;
@@ -69,6 +70,8 @@
   --mind-branch-fill-3: #f0e8f6;
   --mind-branch-fill-4: #f8efd5;
   --mind-branch-fill-5: #f9e6ec;
+}
+.mind-map-overlay {
   position: fixed;
   inset: 0;
   z-index: 40;
@@ -78,7 +81,8 @@
   background: var(--mind-paper);
   font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
 }
-.dark .mind-map-overlay {
+.dark .mind-map-overlay,
+.dark [data-gallery-preview][data-kind="mind"] {
   --mind-paper: #202630;
   --mind-text: #edf1f7;
   --mind-toolbar-text: #d7dfea;

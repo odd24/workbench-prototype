@@ -992,7 +992,7 @@ function renderNavigation() {
   const manualProjectOrder = (configData?.project_sort?.mode || 'custom') === 'custom';
   $('#projectLinks').innerHTML = activeProjects.map((project, index) => {
     const count = records.filter(record => record.project_id === project.id && !record.completed).length;
-    return `<button class="nav-item project-nav-item" draggable="${manualProjectOrder}" data-page="project" data-project-id="${escapeHtml(project.id)}" title="${manualProjectOrder ? '拖动调整项目顺序' : '当前使用自动排序'}"><span class="project-drag-grip" aria-hidden="true">⠿</span><span class="project-dot ${index % 2 ? 'violet' : 'blue'}"></span><b>${escapeHtml(project.name)}</b><em>${count}</em></button>`;
+    return `<button class="nav-item project-nav-item" draggable="${manualProjectOrder}" data-page="project" data-project-id="${escapeHtml(project.id)}" title="${manualProjectOrder ? '拖动调整项目顺序' : '当前使用自动排序'}"><span class="project-drag-grip" aria-hidden="true">⠿</span><span class="project-dot ${index % 2 ? 'violet' : 'blue'}"></span><b title="${escapeHtml(project.name)}">${escapeHtml(project.name)}</b><em>${count}</em></button>`;
   }).join('');
   $('#projectSortButton').classList.toggle('active', !manualProjectOrder);
   bindProjectNavigationDrag();
@@ -3573,6 +3573,7 @@ async function applyDataDirectory() {
   try {
     configData = await api('/data-directory', {method:'PUT', body:JSON.stringify({path, mode})});
     window.workbenchDataDir = configData.data_dir;
+    conceptMapFeature.suspendGallery();
     selectedProjectId = '';
     await refreshData();
     await renderManagePage('settings');

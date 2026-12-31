@@ -407,13 +407,15 @@ async function seedLegacy({request, data}) {
   const archived = await request('concept-maps', 'POST', {title:'归档的图', project_id:project.id});
   const old = await request('concept-maps', 'POST', {title:'独立图'});
   const orphan = await request('concept-maps', 'POST', {title:'原项目已删除'});
+  const invalid = await request('concept-maps', 'POST', {title:'损坏的归属'});
   const broken = 'MMAP-' + randomUUID().replaceAll('-', '');
   fs.mkdirSync(path.join(data, 'mind-maps'), {recursive:true});
   fs.writeFileSync(path.join(data, 'mind-maps', broken + '.json'), '{');
-  for (const item of [old, orphan]) {
+  for (const item of [old, orphan, invalid]) {
     const file = path.join(data, 'concept-maps', item.id + '.json');
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (item === orphan) raw.project_id = 'missing-project';
+    if (item === invalid) raw.project_id = 12;
+    else if (item === orphan) raw.project_id = 'missing-project';
     else {
       delete raw.project_id;
       delete raw.category;
@@ -422,13 +424,14 @@ async function seedLegacy({request, data}) {
     fs.writeFileSync(file, JSON.stringify(raw));
   }
   const snapshot = () => ['config/mind-map-categories.json', 'config/concept-map-categories.json', 'mind-maps/' + broken + '.json',
-    ...[archived, old, orphan].map(item => 'concept-maps/' + item.id + '.json')].map(file => fs.readFileSync(path.join(data, file), 'utf8'));
-  return {archived, old, orphan, broken, snapshot, before:snapshot()};
+    ...[archived, old, orphan, invalid].map(item => 'concept-maps/' + item.id + '.json')].map(file => fs.readFileSync(path.join(data, file), 'utf8'));
+  return {archived, old, orphan, invalid, broken, snapshot, before:snapshot()};
 }
 
 async function legacy({client, fixture, visible, click, quick, change}) {
   const {archived, old, orphan, broken, snapshot, before} = fixture;
   await visible(`[data-gallery-warning="${broken}"]`);
+  await visible(`[data-gallery-warning="${fixture.invalid.id}"]`);
   const text = () => client.evaluate("document.querySelector('#conceptMapLibrary').innerText");
   assert.match(await text(), /文件损坏/);
   assert.match(await text(), /已归档/);
@@ -443,6 +446,7 @@ async function legacy({client, fixture, visible, click, quick, change}) {
   assert.deepEqual(await client.evaluate(ids), [archived.id]);
   await click(clear);
   assert.equal(await client.evaluate(`performance.getEntriesByType('resource').some(entry => entry.name.endsWith('/mind-maps/${broken}'))`), false);
+  assert.equal(await client.evaluate(`performance.getEntriesByType('resource').some(entry => entry.name.endsWith('/concept-maps/${fixture.invalid.id}'))`), false);
   assert.deepEqual(snapshot(), before, 'browsing preserves original JSON bytes and directory order');
 }
 

@@ -17,12 +17,13 @@ assert.throws(() => conceptMap.create({}), /DOM, API, dialogs, and app state/);
 require('./js/features/drawing-gallery-model.js');
 require('./js/features/mind-map-library.js');
 require('./js/features/drawing-gallery-dialogs.js');
+require('./js/features/drawing-gallery-preview.js');
 require('./js/features/drawing-gallery.js');
 
 const nodes = new Map();
 function node(selector) {
   if (!nodes.has(selector)) nodes.set(selector, {
-    hidden:false, innerHTML:'', addEventListener() {}, querySelector:node, replaceChildren() {},
+    hidden:false, innerHTML:'', dataset:{}, addEventListener() {}, querySelector:node, querySelectorAll:() => [], replaceChildren() {},
   });
   return nodes.get(selector);
 }

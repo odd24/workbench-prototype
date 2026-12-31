@@ -4,6 +4,7 @@ const {withGallery} = require('./test_drawing_gallery_workflows');
 async function seed({request, createTree}) {
   const firstProject = await request('projects', 'POST', {name:'项目甲'});
   const secondProject = await request('projects', 'POST', {name:'项目乙'});
+  await request('mind-map-categories', 'PUT', {categories:['接口 调试', '接口  调试']});
   await request('concept-map-categories', 'PUT', {categories:['归档', '另一个目录']});
   const concept = await request('concept-maps', 'POST', {title:'产品架构', focus_question:'如何安排模块？', category:'归档'});
   const first = await createTree('B 同名', firstProject.id);
@@ -145,6 +146,9 @@ async function exercise({client, request, fixture, click, key, change, quick, va
   assert.equal((await request(firstPath + '/history')).length, 3);
   assert.equal((await update('[data-project]', '')).project_id, null);
   assert.equal((await update('[data-project]', secondProject.id)).project_id, secondProject.id);
+  // An implicit HTML option value collapses the two spaces and can target the other folder.
+  assert.equal((await update('[data-move]', '接口  调试')).category, '接口  调试');
+  assert.equal(await value(card(first.id) + ' [data-move]'), '接口  调试');
 
   // A second writer commits after the menu opens. A stale move must not overwrite it.
   await click(`[data-concept-map-card-more="${concept.id}"]`);
@@ -181,7 +185,8 @@ async function exercise({client, request, fixture, click, key, change, quick, va
   const restored = await request(firstPath);
   assert.equal(restored.root_id, first.root_id);
   assert.equal(restored.project_id, secondProject.id);
-  assert.equal((await request(firstPath + '/history')).length, 5);
+  assert.equal(restored.category, '接口  调试');
+  assert.equal((await request(firstPath + '/history')).length, 6);
   console.log('Mind-map gallery passed: search, sort, projects, category lifecycle, conflict, trash and fixed-ID restore.');
 }
 

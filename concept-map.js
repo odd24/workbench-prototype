@@ -261,7 +261,7 @@ const CONCEPT_MAP_HISTORY_LIMIT = 100;
 
 const gallery = global.Workbench.drawingGallery.create({
   dom, api, dialogs, appState, categoryCommand, mindMapFeature:options.mindMapFeature,
-  openConceptMap, closeMenus:closeConceptMapMenus,
+  openConceptMap, closeMenus:closeConceptMapMenus, conceptMapGeometry, conceptEdgeLanes,
 });
 
 async function renderConceptMapLibrary(returning) {
@@ -1171,6 +1171,13 @@ function showConceptMapCardMenu(button, mapId) {
   menu.prepend(detail);
   document.body.appendChild(menu);
   const menuRect = menu.getBoundingClientRect(); if (menuRect.bottom > innerHeight - 8) menu.style.top = `${Math.max(8, rect.top - menuRect.height - 5)}px`;
+  menu.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    closeConceptMapMenus();
+    button.focus({preventScroll:true});
+  });
+  $('button', menu).focus({preventScroll:true});
 }
 
 function showConceptMapCategorySubmenu(trigger, mapId) {
@@ -1189,6 +1196,15 @@ function showConceptMapCategorySubmenu(trigger, mapId) {
   const left = right + submenuRect.width <= innerWidth - 8 ? right : Math.max(8, parentRect.left - submenuRect.width - gap);
   const top = Math.max(8, Math.min(parentRect.top, innerHeight - submenuRect.height - 8));
   submenu.style.left = `${left}px`; submenu.style.top = `${top}px`;
+  submenu.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    submenu.remove();
+    trigger.classList.remove('submenu-open');
+    trigger.focus({preventScroll:true});
+  });
+  submenu.tabIndex = -1;
+  ($('button:enabled', submenu) || submenu).focus({preventScroll:true});
 }
 
 const conceptMapCanvasShell = document.querySelector('#conceptMapCanvasShell');

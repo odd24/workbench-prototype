@@ -171,6 +171,13 @@ html{font-size:14px}.page{padding:25px 16px 55px}.page-heading h1,.project-title
 .concept-map-filter-panel{gap:7px}
 .concept-map-filter-panel select{flex:1 1 90px;padding-inline:6px}
 .concept-map-grid{gap:12px}
+[data-view=list] .concept-map-card-copy{grid-template-columns:minmax(0,1fr);gap:5px;padding:12px}
+[data-view=list] .concept-map-card h3{margin-inline-end:38px}
+.concept-map-filter-panel .concept-map-search{flex-basis:calc(100% - 100px);order:-2}
+.gallery-views{padding:0;order:-1}
+.gallery-views button{width:42px}
+.concept-map-card-more{width:36px;height:36px}
+[data-view=grid] .concept-map-card-more{top:7px}
 #drawingFolders button,#drawingOptions button,.concept-map-filter-panel select,.concept-map-filter-panel input,.concept-map-kind-switch button{min-height:42px}
 #drawingFolders [data-folder]>div{width:100%}
 #drawingCategories form,#drawingDialog form{padding:14px}

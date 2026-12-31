@@ -109,9 +109,10 @@ node test_agent_settings.js
 node test_agent_attachment_workflows.js
 python codex_agent_acceptance.py
 python performance_acceptance.py
+node mind_map_performance.js
 ```
 
-性能脚本只使用系统临时目录。默认规模与机器基线见 [大数据性能验收](docs/PERFORMANCE_ACCEPTANCE.md)。任何手工验收也应使用一次性目录，不要在真实 `workbench-data/` 上执行迁移、清理或压力测试。
+思维导图性能脚本会运行三轮独立浏览器测试，输出毫秒耗时、测字次数和 SVG 替换数量，样本见 [P1](docs/MIND_MAP_OPTIMIZATION_ACCEPTANCE.md#3-性能与几何)。性能脚本只使用系统临时目录。默认规模与机器基线见 [大数据性能验收](docs/PERFORMANCE_ACCEPTANCE.md)。任何手工验收也应使用一次性目录，不要在真实 `workbench-data/` 上执行迁移、清理或压力测试。
 
 AG-144：已有问题/待办/信息/文档的新建、追加与更新，概念图新建/更新，附件创建和项目创建，默认一次prepare直接写入并保留完整提案、执行依据和原回执；无需业务预览或额外确认，也不要求为免确认重新授权。显式`execution_mode=review`保留原流程；删除、分类和工作流始终完整预览及批准。现有范围/操作许可和管理授权继续校验，未知结果先查原提案。提案管理可查看完整“执行记录”。[使用规则](docs/AGENT_USAGE.md#ag-144-直接执行记录)
 

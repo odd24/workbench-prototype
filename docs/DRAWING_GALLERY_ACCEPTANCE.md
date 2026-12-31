@@ -39,3 +39,7 @@
 - 复跑 `node test_mind_map_library_workflows.js`，仅相差一个空格的分类在移动、回填、移入回收站及恢复后保持原值和历史。复跑 `node test_drawing_gallery_workflows.js`，坏文件和非法项目字段单列提示，其余图仍可用，无预览误读。模型、样式和概念图前端契约通过。
 
 2026-12-31 启动 DG-04。按维护文档完成 Python、Node、全文件语法和差异检查。补查权限、历史、备份与原有画布回归，对照最终入口更新 README、架构、实施方案状态和本记录。Windows 浏览器进程回收与页面就绪时间可能影响回归，失败逐项核实。
+
+2026-12-31 DG-04 返回流程复验。D5 前景刷新期间保留上次卡片，标题显示「正在更新…」，旧卡片暂时不可操作。仅预览版本变化触发的后台刷新不阻止输入。修改 `drawing-gallery.js`、`index.html`、图库预览与浏览脚本，以及画布对象、指针、展示三个导图工作流。原测试在画布隐藏后立即点击尚未刷新的卡片，复现点击命中图库容器。现等待真实入口恢复可用，再核验鼠标命中和磁盘重读。链接直达导图再回到概念图筛选时，核验相邻项焦点、提示和结果数。
+
+复跑 `test_mind_map_canvas_objects.js`、`test_mind_map_pointer.js`、`test_mind_map_presentation.js`、`test_mind_map_library_workflows.js`、`test_drawing_gallery_layout.js`、`test_drawing_gallery_workflows.js`、`test_drawing_gallery_preview.js`、`test_concept_map_frontend.js` 和 `test_styles.js` 均通过。新增提示后，直达返回脚本第一次读到了更新中的标题，改为等待返回焦点后再次通过。最后一次 G12 首次可操作 987 ms，首屏 12、峰值 3、缓存 64。

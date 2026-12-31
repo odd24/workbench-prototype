@@ -273,6 +273,7 @@ async function main() {
     assert.deepEqual(styled.nodes.find(node => node.id === active).style,
       {font_size:28, text_color:'#0a2040', fill_color:'#e4ecff', shape:'pill', bold:true, italic:true});
     assert.deepEqual(styled.nodes.find(node => node.id === other.id).style, styled.nodes.find(node => node.id === active).style);
+    await waitForPage(client, select('#galleryContent:not([inert]) [data-tree]'));
     await click('[data-tree] [data-action=open]');
     await waitForPage(client, "!document.querySelector('#mindMapOverlay').hidden && document.querySelectorAll('.mind-map-node').length === 10");
     const label = `.mind-map-node[data-node="${active}"] .mind-map-label`;
@@ -309,6 +310,7 @@ async function main() {
     await enter();
     await click(button('back'));
     await waitForPage(client, "document.querySelector('#mindMapOverlay').hidden");
+    await waitForPage(client, select('#galleryContent:not([inert]) [data-tree]'));
     await click('[data-tree] [data-action=open]');
     await waitForPage(client, `!document.querySelector('#mindMapOverlay').hidden && ${select(label)}?.textContent.replaceAll('\\n', '') === ${JSON.stringify(edited)}`);
     const styledDownloads = path.join(base, 'styled-downloads');

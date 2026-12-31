@@ -304,6 +304,8 @@ async function integrated({client, wait, fixture, request, click, change, visibl
   const before = await run('previewTest.summaries');
   await click('[data-retry-gallery]');
   await wait(`previewTest.summaries > ${before}`);
+  assert.equal(await run("document.querySelector('#drawingCount').textContent"), '正在更新…');
+  assert.equal(await run("document.querySelector('#galleryContent').inert"), true);
   await click('[data-page=home]');
   await run("previewTest.release('summary')");
   await hidden('#conceptMapPage');

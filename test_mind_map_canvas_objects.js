@@ -102,7 +102,7 @@ async function main() {
       });
     }
     async function open() {
-      await waitForPage(client, find(gallery));
+      await waitForPage(client, find('#galleryContent:not([inert]) ' + gallery));
       await click(gallery);
       await waitForPage(client, `${find(node('root'))} && !document.querySelector('#mindMapOverlay').hidden`);
     }

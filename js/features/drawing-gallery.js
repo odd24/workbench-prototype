@@ -209,9 +209,9 @@
         preview.disconnect();
         $('#newDrawing').disabled = true;
         $('#galleryContent').inert = true;
+        $('#drawingCount').textContent = data ? '正在更新…' : '正在加载…';
       }
       $('#galleryContent').hidden = !data;
-      if (!data) $('#drawingCount').textContent = '正在加载…';
       try {
         const [concepts, conceptCategories, trees, treeCategories, projects] = await Promise.all([
           api('/concept-maps'), api('/concept-map-categories'), api('/mind-maps'), api('/mind-map-categories'), api('/projects'),

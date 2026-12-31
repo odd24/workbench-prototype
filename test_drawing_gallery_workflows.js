@@ -15,6 +15,7 @@ function galleryControls(client) {
   const value = selector => client.evaluate(`${field(selector)}.value`);
   const change = async (selector, text, event = 'change') => {
     await visible(selector);
+    await wait(`!${field(selector)}.disabled && !${field(selector)}.closest('[inert]')`);
     await client.evaluate(`(() => {
       const input = ${field(selector)};
       input.value = ${JSON.stringify(text)};
@@ -257,7 +258,8 @@ async function browse({client, fixture, click, change, quick, value, visible, hi
   assert.ok(await client.evaluate(`openItemLink({kind:'mind_map', itemId:'${items[0].id}'})`));
   await visible('#mindMapOverlay');
   await click('#mindMapOverlay [data-action=back]');
-  await visible(card(items[1]));
+  await focused(items[1]);
+  await visible('#drawingNotice button');
   await expect(2, 4);
   assert.equal(await value('#galleryKind'), 'concept');
   await click(clear);

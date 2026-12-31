@@ -401,6 +401,7 @@ async function main() {
     await check('return to gallery and reopen saved graph', async () => {
       await click(button('back'));
       await waitForPage(client, "document.querySelector('#mindMapOverlay').hidden");
+      await waitForPage(client, find('#galleryContent:not([inert]) ' + gallery));
       await click(gallery);
       await ready();
       const map = await read();

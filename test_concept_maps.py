@@ -263,8 +263,9 @@ class ConceptMapHTTPVersionTests(unittest.TestCase):
             self.assertEqual((status, created['project_id']), (201, project_id))
             self.assertEqual(Repository(self.repo.root).get_concept_map(created['id'])[0], created)
 
-    def test_project_only_patch_preserves_graph_and_raw_history(self):
+    def test_gallery_moves_preserve_graph_and_raw_history(self):
         target = self.repo.create_project({'name': '归档目标', 'status': 'archived'})
+        self.repo.save_concept_map_categories(['图库目标'])
         endpoint = '/api/concept-maps'
         self.repo.create_concept_map({'title': '带更新时间的图'})
         for index, version in enumerate((None, 1, 2), 1):
@@ -284,28 +285,33 @@ class ConceptMapHTTPVersionTests(unittest.TestCase):
                 self.assertEqual(status, 200)
                 self.assertEqual(summaries[-1]['id'], map_id)
                 snapshots = []
-                for project_id in (target['id'], None):
+                expected = graph
+                for change in ({'category': '图库目标'}, {'project_id': target['id']}, {'project_id': None}):
                     snapshots.append(path.read_bytes())
-                    binding = {'project_id': project_id, 'expected_revision': hashlib.sha256(snapshots[-1]).hexdigest()}
+                    binding = change | {'expected_revision': hashlib.sha256(snapshots[-1]).hexdigest()}
+                    if 'category' in change:
+                        binding['require_existing_category'] = True
                     status, _, saved = self.request_json('PATCH', url, binding)
                     self.assertEqual(status, 200)
                     raw = path.read_bytes()
-                    self.assertEqual(json.loads(raw), graph | {'project_id': project_id, 'updated': saved['updated']})
+                    expected = expected | change | {'updated': saved['updated']}
+                    self.assertEqual(json.loads(raw), expected)
                     self.assertEqual(saved, json.loads(raw) | {'revision': hashlib.sha256(raw).hexdigest()})
                     self.assertEqual(self.request_json('PATCH', url, binding)[0], 409)
                     self.assertEqual(path.read_bytes(), raw)
                 history = self.repo.history_dir / map_id
                 self.assertCountEqual([p.read_bytes() for p in history.glob('*.json')], snapshots)
 
-    def test_project_only_patch_rejects_invalid_graph_without_history(self):
+    def test_gallery_moves_reject_invalid_graph_without_history(self):
         map_id = 'CMAP-9001'
         path = self.repo.concept_maps_dir / f'{map_id}.json'
         for invalid in ({'id': 'CMAP-9002'}, {'version': 999}, {'title': ''}, {'nodes': {}}):
             with self.subTest(invalid=invalid):
                 raw = json.dumps({'id': map_id, 'title': '原图'} | invalid).encode('utf-8')
                 path.write_bytes(raw)
-                binding = {'project_id': self.project['id'], 'expected_revision': hashlib.sha256(raw).hexdigest()}
-                self.assertEqual(self.request_json('PATCH', '/api/concept-maps/' + map_id, binding)[0], 400)
+                for change in ({'project_id': self.project['id']}, {'category': '未分类', 'require_existing_category': True}):
+                    binding = change | {'expected_revision': hashlib.sha256(raw).hexdigest()}
+                    self.assertEqual(self.request_json('PATCH', '/api/concept-maps/' + map_id, binding)[0], 400)
                 self.assertEqual(path.read_bytes(), raw)
                 self.assertEqual(self.repo.list_concept_map_history(map_id), [])
 

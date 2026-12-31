@@ -371,11 +371,15 @@ class ConceptMapRepository:
             if normalized['project_id'] != current.get('project_id'):
                 self._check_project(normalized['project_id'])
             check_map_category(payload, lambda: self.categories(strict=True))
-            if 'project_id' in payload and payload.keys() <= {'project_id', 'expected_revision'}:
-                # A gallery reassignment must not upgrade legacy graphs or rebuild nodes and edges.
+            project_only = 'project_id' in payload and payload.keys() <= {'project_id', 'expected_revision'}
+            category_only = (payload.get('require_existing_category') is True and
+                             payload.keys() <= {'category', 'require_existing_category', 'expected_revision'})
+            if project_only or category_only:
+                # Gallery moves must not upgrade legacy graphs or rebuild nodes and edges.
                 if current.get('id') != map_id:
-                    raise ValueError('概念图编号与文件不一致，无法变更所属项目')
-                normalized = {'project_id': normalized['project_id']}
+                    raise ValueError('概念图编号与文件不一致，无法变更归属')
+                field = 'project_id' if project_only else 'category'
+                normalized = {field: normalized[field]}
         item = {**current, **normalized, 'id':map_id, 'updated':managed_time or now_iso()}
         item.pop('revision', None)
         item.pop('expected_revision', None)

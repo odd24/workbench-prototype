@@ -1,8 +1,12 @@
 # 架构说明
 
-## 思维导图
+## 绘图图库
 
 绘图图库由 `concept-map.js` 装配。`js/features/drawing-gallery-model.js` 从项目列表、两类图摘要与目录派生筛选结果和计数，`drawing-gallery.js` 管理页面状态、开图与返回，`drawing-gallery-dialogs.js` 按图类型分派创建及目录变更。概念图沿用分类批准流程，`mind-map-library.js` 适配树图移动和目录写入。浏览时合并的同名分类不写回磁盘。网页创建和移动使用目标分类存在条件，项目和分类校验见[数据格式](DATA_FORMAT.md)。
+
+列表只使用摘要。网格的 `drawing-gallery-preview.js` 通过可见性观察器读取详情，复用两类图的几何计算，在独立 Canvas 上绘制。每次最多 3 个在途请求，最多缓存 64 张，缓存键包含工作空间、类型、ID、原始版本、主题和尺寸。切换视图或离开会撤销观察与请求，切库清空内存。版本不一致时舍弃过期内容，有限刷新摘要。预览不进入主画布、草稿和审批流程。
+
+## 思维导图
 
 `mind-map-model.js` 从有序父子关系计算可见几何，`mind-map.js` 将同一几何用于交互、历史预览和 PNG。树图的 HTTP 入口经组合仓储进入 `workbench/mind_maps.py` 和 `workbench/mind_map_categories.py`。本机普通网页使用这些入口。Agent 注册表继续沿用原有资源类型。
 

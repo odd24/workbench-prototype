@@ -171,6 +171,9 @@ r.apply_concept_map_write(p,lambda stage:os._exit(73) if stage==sys.argv[4] else
         with self.assertRaises(FileExistsError):self.repo.update_concept_map(self.id,{'title':'旧页面','expected_revision':after['revision']})
         self.repo.delete_concept_map_category('新分类')
         self.assertEqual(len(self.repo.list_concept_map_history(self.id)),3)
+        history = {p.relative_to(self.root).as_posix(): p.read_bytes()
+                   for p in (self.root / 'history' / self.id).glob('*.json')}
+        self.assertEqual(len(history), 3)
         entry=self.repo.delete_concept_map(self.id)
         self.repo.restore_trash(entry['token'])
         current=Repository(self.root).get_concept_map(self.id)[0]
@@ -179,6 +182,9 @@ r.apply_concept_map_write(p,lambda stage:os._exit(73) if stage==sys.argv[4] else
         with zipfile.ZipFile(io.BytesIO(self.repo.export_zip())) as z:
             data=json.loads(z.read(f'concept-maps/{self.id}.json'))
             self.assertNotIn('revision',data);self.assertEqual(data['version'],2)
+            self.assertEqual(z.read(f'concept-maps/{self.id}.json'), self.path.read_bytes())
+            for name, original in history.items():
+                self.assertEqual(z.read(name), original)
 
     def test_external_write_during_history_does_not_get_overwritten(self):
         prepared=self.repo.prepare_concept_map_update(self.id,{'title':'候选'})

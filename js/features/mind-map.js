@@ -247,8 +247,12 @@
       } catch { status('本地草稿未能清除'); }
     }
 
+    function currentView() {
+      return editor?.view || state.graph.viewport;
+    }
+
     function viewport() {
-      const {x, y, zoom} = state.graph.viewport;
+      const {x, y, zoom} = currentView();
       world.style.transform = `translate(${x}px,${y}px) scale(${zoom})`;
       const output = role('zoom'), percentage = `${Math.round(zoom * 100)}%`;
       if (output.textContent !== percentage) {
@@ -262,7 +266,7 @@
       if (!state || !commandFocus || drag?.marker) return;
       const tools = nodesHost.querySelector('.mind-map-node-tools');
       if (!tools) return;
-      const zoom = state.graph.viewport.zoom;
+      const zoom = currentView().zoom;
       const available = canvas.getBoundingClientRect();
       tools.classList.remove('above', 'beside');
       tools.style.setProperty('--mind-tool-scale', 1 / zoom);
@@ -273,7 +277,7 @@
       const clampedLeft = Math.max(available.left + 4, Math.min(bounds.left, edge - bounds.width - 4));
       const dx = clampedLeft - bounds.left;
       const selectedBox = geometry.boxes.get(selected);
-      const view = state.graph.viewport;
+      const view = currentView();
       const originX = available.left + view.x, originY = available.top + view.y;
       const positionMenu = () => {
         const menu = tools.querySelector('details[open] .mind-map-tool-menu');
@@ -671,7 +675,7 @@
       });
       const after = anchor && geometry.boxes.get(anchor);
       if (before && after) {
-        const view = state.graph.viewport;
+        const view = currentView();
         view.x += (before.x + before.width / 2 - after.x - after.width / 2) * view.zoom;
         view.y += (before.y + before.height / 2 - after.y - after.height / 2) * view.zoom;
       }
@@ -882,6 +886,46 @@
       changed();
     }
 
+    // Only the editor owns the magnified view. Drafts and in-flight saves
+    // continue to see the user's viewport, even during composition.
+    function revealInput(initial = false) {
+      const {id, input, view, summary} = editor;
+      const box = summary ? geometry.groups.summaries.find(item => item.id === id) : geometry.boxes.get(id);
+      if (!box) return;
+      const size = summary ? 13 : box.style.size;
+      if (initial && view.zoom < Math.min(1, 14 / size)) {
+        const next = Math.min(1, 14 / size);
+        view.x += (box.x + box.width / 2) * (view.zoom - next);
+        view.y += (box.y + box.height / 2) * (view.zoom - next);
+        view.zoom = next;
+      }
+      const width = !format.hidden && format.offsetLeft >= 100 ? format.offsetLeft : canvas.clientWidth;
+      const height = canvas.clientHeight;
+      let {x, y, width:w, height:h} = box;
+      if (!summary && (h * view.zoom > height - 64 || w * view.zoom > width - 32)) {
+        const {lines, style} = box;
+        const caret = input.selectionDirection === 'backward' ? input.selectionStart : input.selectionEnd;
+        let offset = caret;
+        let line = 0;
+        while (line < lines.length - 1 && offset > lines[line].length) {
+          const length = lines[line++].length;
+          offset -= length + (input.value[caret - offset + length] === '\n' ? 1 : 0);
+        }
+        y += style.padY + line * style.lineHeight;
+        h = style.lineHeight;
+        if (w * view.zoom > width - 32) {
+          const start = style.align === 'center' ? (w - measureText(lines[line], style.font)) / 2 : style.padX;
+          x += start + measureText(lines[line].slice(0, offset), style.font);
+          w = 2;
+        }
+      }
+      const keep = (origin, start, length, low, high) =>
+        Math.max(low - start * view.zoom, Math.min(origin, high - (start + length) * view.zoom));
+      view.x = keep(view.x, x, w, 16, width - 16);
+      view.y = keep(view.y, y, h, 20, height - 44);
+      viewport();
+    }
+
     function startEdit(id, add = null, value, summary = false) {
       if (preview) return;
       const input = document.createElement('textarea');
@@ -892,9 +936,12 @@
       const topic = model.byId(state.graph).get(id);
       input.value = value ?? (summary ? topic?.summary : topic?.text) ?? '';
       editor = {
-        id, add, input, summary, composing:false, composingKeys:new Set(), observedCandidate:false,
+        id, add, input, summary, view:{...state.graph.viewport}, composing:false, composingKeys:new Set(), observedCandidate:false,
         unknownCandidateUntil:0, spaceCandidate:false, confirmAfterSpace:false,
       };
+      input.addEventListener('selectionchange', () => {
+        if (editor?.input === input && !editor.composing) revealInput();
+      });
       input.addEventListener('compositionstart', () => {
         if (editor?.input !== input) return;
         editor.composing = true;
@@ -909,6 +956,7 @@
         editor.confirmAfterSpace = editor.spaceCandidate;
         if (!editor.observedCandidate && !editor.confirmAfterSpace) editor.unknownCandidateUntil = performance.now() + 40;
         if (!summary) render({anchor:id, typing:true});
+        revealInput();
         persistDraft();
       });
       input.addEventListener('input', event => {
@@ -922,12 +970,13 @@
           const fitsMinimum = box && box.width === box.style.minWidth && box.lines.length === 1 &&
             input.scrollHeight <= input.clientHeight && input.scrollWidth <= input.clientWidth;
           if (add || !fitsMinimum) render({anchor:id, typing:true});
+          revealInput();
         }
         persistDraft();
       });
       render({anchor:add ? selected : null, focus:true});
-      reveal(id);
       input.select();
+      revealInput(true);
       persistDraft();
     }
 
@@ -966,6 +1015,9 @@
         return false;
       }
       const field = editor.summary ? 'summary' : 'text';
+      // Preserve the insertion anchor at normal size. Temporary zoom itself
+      // must never change the saved viewport.
+      if (add && editor.view.zoom === state.graph.viewport.zoom) state.graph.viewport = editor.view;
       editor = null;
       commandFocus = true;
       const graph = state.graph, nodes = model.byId(graph);
@@ -1573,11 +1625,12 @@
     }
 
     function zoom(delta, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
-      const view = state.graph.viewport;
+      const view = currentView();
       const next = Math.max(.2, Math.min(3, view.zoom * delta));
       view.x = x - (x - view.x) * next / view.zoom;
       view.y = y - (y - view.y) * next / view.zoom;
       view.zoom = next;
+      if (editor) state.graph.viewport = {...view};
       viewport();
       if (state.graph.title && !preview) changed();
     }

@@ -349,7 +349,82 @@ async function main() {
       }
     }
 
-    console.log('Mind-map browser editing and exports passed.');
+    // L4: editing can briefly change the on-screen transform without saving a new viewport.
+    await client.call('Emulation.setDeviceMetricsOverride', {width:1440, height:900, deviceScaleFactor:1, mobile:false});
+    const transform = "new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.mind-map-world')).transform)";
+    const view = () => execute(`((m) => [m.e, m.f, m.a])(${transform})`);
+    for (const zoom of [.2, 1, 3]) {
+      const sample = {...fixture, creation_key:String(zoom * 100).padStart(32, '0'), title:'视野',
+        viewport:{x:250, y:380, zoom}, root_id:'root', layout:'right',
+        nodes:[fixtureNode('root', '视野', ['a']), fixtureNode('a', '原主题', [], 'right')]};
+      const response = await fetch(origin + '/api/mind-maps', {method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(sample)});
+      assert.equal(response.status, 201);
+      const {id:mapId} = await response.json();
+      const get = (suffix = '') => fetch(origin + '/api/mind-maps/' + mapId + suffix).then(result => result.json());
+      const open = () => execute(`mindMapFeature.open('${mapId}')`);
+      assert.equal(await open(), true);
+      let changes = 0;
+      for (const [command, code, target] of [['F2', 113, 'a'], ['Tab', 9, 'root']]) {
+        for (const cancel of [true, false]) {
+          const scenario = `${zoom} ${command} ${cancel ? 'cancel' : 'commit'}`;
+          await click(node(target));
+          const before = await view();
+          await key(command, code);
+          const prefix = '中文\n'.repeat(cancel ? 42 : 1);
+          await client.call('Input.insertText', {text:prefix});
+          await client.call('Input.imeSetComposition', {text:'选词', selectionStart:2, selectionEnd:2});
+          await client.call('Input.insertText', {text:'选词'});
+          const ending = command === 'F2' ? '\n改名' : '\n新增';
+          await client.call('Input.insertText', {text:ending});
+          const text = prefix + '选词' + ending;
+          const state = await execute(`(() => {
+            const input = document.activeElement, style = getComputedStyle(input);
+            const bounds = document.querySelector('.mind-map-canvas').getBoundingClientRect();
+            const rect = input.getBoundingClientRect(), scale = ${transform}.a;
+            const line = input.value.split('\\n').length - 1;
+            const y = rect.top + (parseFloat(style.paddingTop) + (line + .5) * parseFloat(style.lineHeight) - input.scrollTop) * scale;
+            return {size:parseFloat(style.fontSize) * scale, text:input.value, caret:input.selectionEnd,
+              visible:y >= bounds.top && y < bounds.bottom && rect.left >= bounds.left && rect.right <= bounds.right};
+          })()`);
+          assert.equal(state.text, text, scenario);
+          assert.equal(state.caret, text.length, scenario);
+          assert.ok(state.visible && state.size >= 13.99, scenario + ' ' + JSON.stringify(state));
+          if (zoom >= 1) assert.equal(state.size, 18 * zoom, scenario);
+          if (zoom === .2 && cancel) {
+            await new Promise(resolve => setTimeout(resolve, 900));
+            assert.equal((await get('/history')).length, changes, scenario);
+            assert.deepEqual((await get()).viewport, sample.viewport, scenario);
+          }
+          if (cancel) await key('Escape', 27);
+          else await key('Enter', 13, 2);
+          assert.deepEqual(await view(), before, scenario);
+          assert.equal(await execute('mindMapFeature.flush()'), true);
+          if (!cancel) changes++;
+          assert.equal((await get('/history')).length, changes, scenario);
+          const result = await get();
+          assert.deepEqual(result.viewport, sample.viewport, scenario);
+          assert.equal(result.nodes.length, changes === 2 ? 3 : 2, scenario);
+          if (!cancel) assert.equal(result.nodes.at(-1).text, text, scenario);
+        }
+      }
+      assert.equal(await open(), true);
+      assert.equal(await count(), 3);
+      if (zoom === .2) {
+        await click(node('a'));
+        await key('F2', 113);
+        const temporaryScale = (await view())[2];
+        await client.call('Input.dispatchMouseEvent', {type:'mouseWheel', x:90, y:260, deltaX:0, deltaY:-100});
+        await waitForPage(client, `${transform}.a > ${temporaryScale}`);
+        const manual = await view();
+        await key('Escape', 27);
+        assert.deepEqual(await view(), manual);
+        assert.equal(await execute('mindMapFeature.flush()'), true);
+        assert.ok(Math.abs((await get()).viewport.zoom - manual[2]) < .00001);
+        assert.equal((await get('/history')).length, changes + 1);
+      }
+    }
+    console.log('Mind-map browser editing, exports and temporary edit zoom passed.');
   } finally {
     client?.close();
     await stopProcess(browser);

@@ -64,11 +64,11 @@ async function main() {
     const created = await fetch(origin + '/api/mind-maps', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(fixture)});
     assert.equal(created.status, 201, await created.clone().text());
     const {id} = await created.json();
-    const read = async () => {
+    const read = async (mapId = id) => {
       assert.equal(await execute('mindMapFeature.flush()'), true);
-      return fetch(origin + '/api/mind-maps/' + id).then(response => response.json());
+      return fetch(origin + '/api/mind-maps/' + mapId).then(response => response.json());
     };
-    const load = () => execute(`mindMapFeature.open(${JSON.stringify(id)})`);
+    const load = (mapId = id) => execute(`mindMapFeature.open(${JSON.stringify(mapId)})`);
     const find = (graph, id) => graph.nodes.find(node => node.id === id);
     await execute("(async () => { await applicationFeature.start(); await setPage('concept_maps'); })()");
     await load();
@@ -252,6 +252,17 @@ async function main() {
     const pick = (id, modifiers = 0) => pointerClick(`[data-node="${id}"] .mind-map-label`, modifiers);
     const boundaryButton = '[data-action="group-boundary"]';
     await openGroup();
+    const foldBranch = () => execute("document.querySelector('[data-node=a] [data-action=fold]').click()");
+    await foldBranch();
+    await pick('a');
+    const beforeCancel = await readGroup();
+    await key('Delete', 46);
+    await waitForPage(client, "document.querySelector('#appDialog').open");
+    assert.match(await execute("document.querySelector('#appDialogMessage').textContent"), /分支的 2 个主题/);
+    await pointerClick('#appDialog footer [value=cancel]');
+    await waitForPage(client, "!document.querySelector('#appDialog').open");
+    assert.deepEqual(await readGroup(), beforeCancel);
+    await foldBranch();
     await pick('b');
     assert.equal(await execute("Boolean(document.querySelector('[data-node=b] [data-action=toggle-boundary]'))"), false);
     await pick('a');
@@ -313,6 +324,45 @@ async function main() {
     assert.equal(copiedGraph.boundaries.length, 2);
     assert.deepEqual(copiedGraph.boundaries[1].topics, copiedRoot.children.slice(0, 2));
     assert.notEqual(copiedGraph.boundaries[1].id, stored[0].id);
+
+    // S2: a floating topic stays visible while its ordinary siblings are folded away.
+    const folded = {...baseFixture, creation_key:'60000000000000000000000000000000', nodes:[
+      {...fixture.nodes[0], collapsed:true, children:['a', 'b', 'c']},
+      {id:'a', text:'A', side:'left', collapsed:false, children:[]},
+      {id:'b', text:'B', side:'right', collapsed:false, children:[]},
+      {id:'c', text:'C', side:'right', collapsed:false, children:[], floating:{x:260, y:120}},
+    ]};
+    const response = await fetch(origin + '/api/mind-maps', {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(folded)});
+    assert.equal(response.status, 201);
+    const {id:foldedId, nodes:originalNodes} = await response.json();
+    const remaining = [{...originalNodes[0], children:['a', 'b']}, ...originalNodes.slice(1, 3)];
+    const focusedTopic = () => execute("document.activeElement.closest('.mind-map-node.selected')?.dataset.node");
+    await load(foldedId);
+    for (const operation of ['double delete', 'held delete', 'cut then delete']) {
+      await pick('c');
+      if (operation === 'held delete') {
+        for (const [type, autoRepeat] of [['keyDown', false], ['keyDown', true], ['keyUp', false]]) {
+          await client.call('Input.dispatchKeyEvent', {type, key:'Delete', code:'Delete', windowsVirtualKeyCode:46, autoRepeat});
+        }
+      } else {
+        if (operation === 'cut then delete') {
+          await key('x', 88, 2);
+          assert.equal(await focusedTopic(), 'root', 'cut moves focus before Delete');
+        } else await key('Delete', 46);
+        await key('Delete', 46);
+      }
+      assert.deepEqual((await read(foldedId)).nodes, remaining, operation);
+      assert.equal(await focusedTopic(), 'root', operation);
+      await key('z', 90, 2);
+      assert.deepEqual((await read(foldedId)).nodes, originalNodes, operation);
+      assert.equal(await focusedTopic(), 'c', operation);
+    }
+    await key('z', 90, 10);
+    assert.deepEqual((await read(foldedId)).nodes, remaining);
+    await load(foldedId);
+    assert.equal(await focusedTopic(), 'root');
+    assert.deepEqual((await read(foldedId)).nodes, remaining);
     console.log('Mind-map keyboard structure, clipboard, branch groups and PNG export passed.');
   } finally {
     client?.close();

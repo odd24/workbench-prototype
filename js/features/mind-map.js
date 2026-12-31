@@ -927,16 +927,30 @@
       mutation(() => { node.collapsed = !node.collapsed; }, descendants.includes(selected) ? id : selected);
     }
 
+    function visibleSelection(id) {
+      return commandFocus && !selectionCleared && !selectedSummary && id === selected && geometry.boxes.has(id);
+    }
+
+    // A folded root can still display floating branches. Its other children
+    // remain in the tree but cannot receive focus after a removal.
+    function nextAfterRemoval(parent, index) {
+      const siblings = parent.children;
+      return siblings.slice(index + 1).find(id => geometry.boxes.has(id))
+        || siblings.slice(0, index).reverse().find(id => geometry.boxes.has(id))
+        || (geometry.boxes.has(parent.id) ? parent.id : state.graph.root_id);
+    }
+
     async function remove() {
       const s = state, id = selected;
+      if (!visibleSelection(id)) return;
       const nodes = model.byId(s.graph), parent = nodes.get(model.parents(s.graph).get(id));
       if (!parent) return status('中心主题不能删除');
       const ids = model.branch(nodes, id);
       const seq = s.seq;
       if (ids.length > 1 && !await confirmDialog({title:'删除分支？', message:`将删除「${nodes.get(id).text}」分支的 ${ids.length} 个主题。`, danger:true})) return;
-      if (state !== s || seq !== s.seq || editor) return;
+      if (!currentSpace(s) || seq !== s.seq || editor || !visibleSelection(id)) return;
       const index = parent.children.indexOf(id);
-      const next = parent.children[index + 1] || parent.children[index - 1] || parent.id;
+      const next = nextAfterRemoval(parent, index);
       const deleted = new Set(ids);
       mutation(() => {
         parent.children.splice(index, 1);
@@ -1428,7 +1442,7 @@
 
     function branchClipboard(event) {
       if (selection.size > 1) return;
-      if (!state || preview || editor || !commandFocus || event.defaultPrevented || !event.clipboardData ||
+      if (!state || preview || editor || !visibleSelection(selected) || event.defaultPrevented || !event.clipboardData ||
           event.target !== canvas && !event.target.matches('.mind-map-label')) return;
       const graph = state.graph, nodes = model.byId(graph);
       const node = nodes.get(selected), parents = model.parents(graph);
@@ -1557,7 +1571,7 @@
         floating:node.floating, links:removedLinks, boundaryIds:internalBoundaries.map(item => item.id),
       };
       const index = parent.children.indexOf(selected);
-      const next = parent.children[index + 1] || parent.children[index - 1] || parent.id;
+      const next = nextAfterRemoval(parent, index);
       mutation(() => {
         parent.children.splice(index, 1);
         graph.nodes = graph.nodes.filter(item => !indexes.has(item.id));
@@ -1768,7 +1782,10 @@
       event.preventDefault();
       if (key === 'Tab' || key === 'Insert' || key === 'Enter') return add(key !== 'Enter');
       if (key === 'F2' || key === ' ') return startEdit(selected);
-      if (key === 'Delete') return remove();
+      if (key === 'Delete') {
+        if (!event.repeat) remove();
+        return;
+      }
       const graph = state.graph, nodes = model.byId(graph);
       const node = nodes.get(selected), parentId = model.parents(graph).get(selected);
       const siblings = nodes.get(parentId)?.children || [];

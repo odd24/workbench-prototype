@@ -13,6 +13,82 @@ const tree = {
 };
 const geometry = graph => model.layout(graph, text => [...text].length * 15);
 const initial = geometry(tree);
+
+// P2: compare all boxes, wrapped lines, connector endpoints, underlines and bounds.
+function checkMeasurementCache(graph) {
+  const cache = new Map();
+  let fontScale = 1;
+  function measure(text, font) {
+    const size = Number(/(\d+)px/.exec(font)[1]);
+    const advance = size + Number(font.includes('italic')) + Number(font.includes('700 ')) + Number(font.includes('Georgia'));
+    return [...text].length * advance * fontScale;
+  }
+  function compare(label, current = graph, stroke = 2) {
+    const reference = model.layout(current, measure, stroke);
+    let calls = 0;
+    const result = model.layout(current, (text, font) => {
+      calls++;
+      return measure(text, font);
+    }, stroke, cache);
+    assert.deepEqual(result, reference, label);
+    for (const item of current.nodes) {
+      if (result.boxes.has(item.id)) assert.equal(result.boxes.get(item.id).node, item, label);
+    }
+    return calls;
+  }
+  const topic = model.byId(graph).get('one');
+  topic.text = '屏幕状态和连接频段'.repeat(6) + '\n\n尾字🌲';
+  const cold = compare('initial wrap');
+  assert.ok(cold > 0);
+  assert.equal(compare('unchanged'), 0);
+  topic.text = topic.text.replace('\n\n', '\n');
+  const edit = compare('explicit line break');
+  assert.ok(edit > 0 && edit < cold);
+  topic.style = {text_color:'#123456', fill_color:'#fefefe'};
+  assert.equal(compare('only colors changed'), 0);
+  for (const style of [{font_size:23}, {bold:true}, {italic:true}]) {
+    Object.assign(topic.style, style);
+    assert.ok(compare('font override') > 0);
+  }
+  const sibling = model.byId(graph).get('two');
+  sibling.style = {...topic.style};
+  assert.ok(compare('paste style') > 0);
+  sibling.text = topic.text;
+  assert.equal(compare('same text and font on a different topic'), 0);
+  graph.font = 'serif';
+  assert.ok(compare('font family') > 0);
+  const beforeMove = structuredClone(graph);
+  // Explicit font overrides survive the promotion, but wrapping and padding change.
+  assert.ok(model.move(graph, 'one', 'root', 'left', 'left'));
+  assert.ok(compare('promote to branch') > 0);
+  for (const layout of ['right', 'left', 'down', 'balanced']) {
+    graph.layout = layout;
+    assert.equal(compare(layout, graph, 3), 0);
+  }
+  assert.equal(compare('undo', beforeMove), 0);
+  assert.equal(compare('redo', graph), 0);
+  const other = structuredClone(graph);
+  model.byId(other).get('one').text = '同编号的另一张图';
+  model.byId(other).get('right').collapsed = true;
+  compare('same IDs on another map', other);
+  assert.equal(compare('return to previous map'), 0);
+  fontScale = 1.25;
+  cache.clear();
+  assert.ok(compare('font loaded') > 0);
+  const single = {root_id:'root', layout:'balanced', nodes:[node('root')]};
+  single.nodes[0].text = '';
+  compare('empty root', single);
+  assert.equal(model.layout(single, measure, 2, cache).boxes.get('root').width, 224);
+  for (let i = 0; i < 1030; i++) {
+    single.nodes[0].text = '中心主题' + i;
+    model.layout(single, measure, 2, cache);
+    assert.ok(cache.size <= 1024);
+  }
+  assert.equal(compare('recent entry after eviction', single), 0);
+  assert.ok(compare('remeasure evicted entries') > 0);
+}
+checkMeasurementCache(structuredClone(tree));
+
 const boundaryTree = structuredClone(tree);
 assert.deepEqual(model.boundaryTopics(boundaryTree, ['last', 'right']), ['right', 'last']);
 assert.equal(model.boundaryTopics(boundaryTree, ['left', 'right']), null);

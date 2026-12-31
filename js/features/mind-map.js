@@ -604,7 +604,7 @@
           measuredFont = font;
         }
         return measure.measureText(text).width;
-      }, strokeWidth);
+      }, strokeWidth, state.textCache);
       const groupModule = global.Workbench.mindMapGroup;
       const measureGroupText = (value, font) => {
         if (measuredFont !== font) measuredFont = measure.font = font;
@@ -2565,6 +2565,14 @@
       if (marquee?.pointer === event.pointerId) endMarquee();
     });
     new ResizeObserver(positionTools).observe(canvas);
+    function refreshFonts() {
+      if (!state) return;
+      state.textCache.clear();
+      measuredFont = null;
+      if (!editor?.composing) render({anchor:selected});
+    }
+    document.fonts?.addEventListener('loadingdone', refreshFonts);
+    document.fonts?.addEventListener('loadingerror', refreshFonts);
 
     function show(graph, creationKey) {
       closeKeyboardGuide();
@@ -2574,7 +2582,7 @@
       root.querySelector('.mind-map-toolbar details').open = false;
       formatScope = 'map';
       copiedStyle = undefined;
-      state = {graph, creationKey, space:spaceKey(), session:uuid(), serial:0, undo:[], redo:[], seq:0, saved:0};
+      state = {graph, creationKey, space:spaceKey(), session:uuid(), serial:0, textCache:new Map(), undo:[], redo:[], seq:0, saved:0};
       clearSummarySelection();
       selection.clear();
       selectionCleared = false;

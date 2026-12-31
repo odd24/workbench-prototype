@@ -138,25 +138,42 @@
     return moveMany(graph, [id], parentId, before, side);
   }
 
-  function layout(graph, measure, strokeWidth = 2) {
+  // The canvas owns this bounded cache. Geometry and node styles are always
+  // recomputed, including when a topic changes level without changing text.
+  function measureLines(text, style, measure, cache) {
+    const key = cache && JSON.stringify([style.font, style.wrapWidth, text]);
+    if (cache?.has(key)) return cache.get(key);
+    const lines = [];
+    let line = '';
+    for (const character of text || ' ') {
+      if (character === '\n' || (line && measure(line + character, style.font) > style.wrapWidth)) {
+        lines.push(line);
+        line = '';
+      }
+      if (character !== '\n') line += character;
+    }
+    lines.push(line);
+    const result = Object.freeze({
+      lines:Object.freeze(lines),
+      width:Math.max(...lines.map(value => Math.ceil(measure(value, style.font)))),
+    });
+    if (cache) {
+      if (cache.size >= 1024) cache.delete(cache.keys().next().value);
+      cache.set(key, result);
+    }
+    return result;
+  }
+
+  function layout(graph, measure, strokeWidth = 2, cache) {
     const nodes = byId(graph), root = nodes.get(graph.root_id), boxes = new Map(), links = [];
     const gap = 22, step = 64;
     function size(node, side, color, level) {
       const style = nodeAppearance(graph, level, node);
-      const lines = [];
-      let line = '';
-      for (const character of node.text || ' ') {
-        if (character === '\n' || (line && measure(line + character, style.font) > style.wrapWidth)) {
-          lines.push(line);
-          line = '';
-        }
-        if (character !== '\n') line += character;
-      }
-      lines.push(line);
+      const {lines, width} = measureLines(node.text, style, measure, cache);
       const box = {
         node, side, color, lines, level, style,
         width:Math.max(!node.text && level === 'root' ? 224 : style.minWidth,
-          ...lines.map(value => Math.ceil(measure(value, style.font)) + style.padX * 2)),
+          width + style.padX * 2),
         height:lines.length * style.lineHeight + style.padY * 2,
       };
       boxes.set(node.id, box);

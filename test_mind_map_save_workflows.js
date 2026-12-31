@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const childProcess = require('node:child_process');
+const {randomUUID} = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -36,6 +37,168 @@ async function rename(client, rootId, title) {
   await client.evaluate('document.activeElement.select()');
   await client.call('Input.insertText', {text:title});
   await key(client, 'Enter', 13, 2);
+}
+
+async function chooseConflict(client, choice) {
+  await click(client, control('conflict'));
+  const selector = `[data-app-dialog-choice=${choice}]`;
+  await waitForPage(client, `document.querySelector('#appDialog').open && document.querySelector('${selector}')`);
+  await click(client, selector);
+  if (choice === 'local') {
+    await waitForPage(client, "document.querySelector('#appDialog').open && document.querySelector('#appDialogTitle').textContent === '保存当前树到磁盘？'");
+  }
+}
+
+async function watchWrites(client) {
+  await client.evaluate(`(() => {
+    const original = window.beforeWatchWrites ||= window.fetch.bind(window);
+    window.mapWrites = [];
+    window.fetch = async (url, options) => {
+      const method = options?.method || 'GET';
+      if (method === 'GET' || !String(url).startsWith('/api/mind-maps')) return original(url, options);
+      const entry = {method, url, base:JSON.parse(options.body).expected_revision};
+      window.mapWrites.push(entry);
+      if (window.dropPatch && method === 'PATCH') {
+        window.dropPatch = false;
+        entry.status = 'offline';
+        throw new TypeError('simulated offline PATCH');
+      }
+      const response = await original(url, options);
+      entry.status = response.status;
+      return response;
+    };
+  })()`);
+}
+
+async function reloadDraft(client, id, legacy = null) {
+  await client.evaluate('window.reloadingMindMapTest = true');
+  await client.call('Page.reload');
+  await waitForPage(client, '!window.reloadingMindMapTest');
+  await bootGallery(client);
+  await watchWrites(client);
+  if (legacy) {
+    // Install after pagehide, so the outgoing tab cannot overwrite the fixture.
+    await client.evaluate(`localStorage.setItem('workbench-mind-map-draft:' + window.workbenchDataDir + ':${id}',
+      JSON.stringify(${JSON.stringify(legacy)}))`);
+  }
+  const selector = `[data-tree="${id}"] [data-action=open]`;
+  await waitForPage(client, `document.querySelector('${selector}')`);
+  await click(client, selector);
+  await waitForPage(client, "document.querySelector('#appDialog').open && document.querySelector('#appDialogTitle').textContent === '恢复思维导图草稿？'");
+  await click(client, '#appDialogConfirm');
+}
+
+// S1: keep the format unchanged, so a version upgrade cannot hide an incorrect base.
+async function sameVersionConflict({first, second, origin, read, data}, version) {
+  const fixture = {
+    creation_key:randomUUID().replaceAll('-', ''), kind:'mind_map', version, title:'原图', category:'未分类',
+    root_id:'root', layout:'right', viewport:{x:300, y:300, zoom:1},
+    nodes:[
+      {id:'root', text:'原图', children:['a', 'b'], collapsed:false},
+      {id:'a', text:'分支甲', children:[], collapsed:false, side:'right'},
+      {id:'b', text:'分支乙', children:[], collapsed:false, side:'right'},
+    ],
+    ...(version === 3 ? {boundaries:[{id:'frame', topics:['a', 'b']}]} : {}),
+  };
+  const response = await fetch(origin + '/api/mind-maps', {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(fixture),
+  });
+  assert.equal(response.status, 201, await response.clone().text());
+  const {id, revision:original} = await response.json();
+  const resource = '/api/mind-maps/' + id;
+  const open = client => client.evaluate(`mindMapFeature.open('${id}')`);
+  const patch = (base, status) => ({method:'PATCH', url:resource, base, status});
+  const disk = async () => ({
+    graph:await read(resource), bytes:fs.readFileSync(path.join(data, 'mind-maps', id + '.json')),
+    history:await read(resource + '/history'),
+  });
+  const currentDraft = `${draft}.find(item => item.graph.id === '${id}')`;
+  for (const client of [first, second]) {
+    await watchWrites(client);
+    assert.equal(await open(client), true);
+  }
+  await rename(first, 'root', '窗口甲');
+  await waitForPage(first, saved);
+  const firstWrite = await disk();
+  assert.equal(firstWrite.graph.title, '窗口甲');
+  assert.equal(firstWrite.graph.version, version);
+  assert.deepEqual(firstWrite.history.map(item => item.revision), [original]);
+  assert.deepEqual(await first.evaluate('window.mapWrites'), [patch(original, 200)]);
+  await rename(second, 'root', '窗口乙');
+  await waitForPage(second, conflicted);
+  assert.deepEqual(await second.evaluate('window.mapWrites'), [patch(original, 409)]);
+  assert.equal(await second.evaluate(`${currentDraft}.base`), original);
+
+  async function checkBlocked(title, base = original, writes = []) {
+    // Cover the 650 ms debounce as well as explicit attempts to leave the editor.
+    await second.evaluate('new Promise(resolve => setTimeout(resolve, 1250))');
+    assert.deepEqual(await second.evaluate('window.mapWrites'), writes);
+    assert.ok(await second.evaluate(`${conflicted} && ${titleIs(title)}`));
+    await click(second, control('back'));
+    assert.equal(await second.evaluate("setPage('home')"), false);
+    assert.equal(await second.evaluate('mindMapFeature.flush()'), false);
+    assert.ok(await second.evaluate(`!document.querySelector('${overlay}').hidden && currentPage === 'concept_maps'`));
+    const local = await second.evaluate(currentDraft);
+    assert.equal(local.base, base);
+    assert.equal(local.conflict, true);
+    assert.equal(local.graph.title, title);
+    assert.deepEqual(await second.evaluate('window.mapWrites'), writes);
+    assert.deepEqual(await disk(), firstWrite);
+  }
+  for (let round = 0; round < 2; round++) {
+    await reloadDraft(second, id);
+    await checkBlocked('窗口乙');
+  }
+  await chooseConflict(second, 'edit');
+  await rename(second, 'root', '窗口乙继续编辑');
+  await checkBlocked('窗口乙继续编辑');
+  const r1 = firstWrite.graph.revision;
+  if (version === 3) {
+    // Emulate the old client persisting the disk revision on an unresolved draft.
+    const {graph} = await second.evaluate(currentDraft);
+    await reloadDraft(second, id, {schema:1, graph, base:r1, edit:null});
+    await checkBlocked('窗口乙继续编辑', r1);
+    await reloadDraft(second, id);
+    await checkBlocked('窗口乙继续编辑', r1);
+    await chooseConflict(second, 'disk');
+    await waitForPage(second, titleIs('窗口甲'));
+    assert.deepEqual(await disk(), firstWrite);
+  } else {
+    await chooseConflict(second, 'local');
+    await second.evaluate('window.dropPatch = true');
+    await click(second, '#appDialogConfirm');
+    await checkBlocked('窗口乙继续编辑', original, [patch(r1, 'offline')]);
+    await reloadDraft(second, id);
+    await checkBlocked('窗口乙继续编辑');
+    await chooseConflict(second, 'local');
+    await rename(first, 'root', '窗口甲再次保存');
+    await waitForPage(first, saved);
+    const latest = await disk();
+    assert.deepEqual(await first.evaluate('window.mapWrites'), [patch(original, 200), patch(r1, 200)]);
+    await click(second, '#appDialogConfirm');
+    await waitForPage(second, `window.mapWrites[0]?.status === 409 && ${conflicted}`);
+    assert.deepEqual(await second.evaluate('window.mapWrites'), [patch(r1, 409)]);
+    assert.deepEqual(await disk(), latest);
+    await chooseConflict(second, 'local');
+    await click(second, '#appDialogConfirm');
+    await waitForPage(second, saved);
+    assert.deepEqual(await second.evaluate('window.mapWrites'), [patch(r1, 409), patch(latest.graph.revision, 200)]);
+    const final = await disk();
+    assert.equal(final.graph.title, '窗口乙继续编辑');
+    assert.equal(final.history.length, latest.history.length + 1);
+    const snapshot = final.history.find(item => item.revision === latest.graph.revision);
+    assert.ok(snapshot);
+    assert.deepEqual(fs.readFileSync(path.join(data, 'history', id, snapshot.version + '.json')), latest.bytes);
+  }
+  assert.equal(await second.evaluate(currentDraft), undefined);
+  assert.equal(await second.evaluate('mindMapFeature.close()'), true);
+  assert.equal(await open(second), true);
+  const title = version === 3 ? '窗口甲' : '窗口乙继续编辑';
+  assert.ok(await second.evaluate(titleIs(title)));
+  const reopened = await read(resource);
+  assert.deepEqual(reopened.nodes, fixture.nodes.map(node => node.id === 'root' ? {...node, text:title} : node));
+  assert.deepEqual(reopened.boundaries, fixture.boundaries);
+  console.log(`S1 v${version}: two reloads and continued editing produced no writes, ${firstWrite.history.length} history entry unchanged.`);
 }
 
 async function main() {
@@ -139,32 +302,20 @@ async function main() {
     await second.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     assert.ok(await second.evaluate(`!document.querySelector('${overlay}').hidden && document.querySelector('[data-page=concept_maps]').classList.contains('active')`));
 
-    await second.evaluate('window.reloadingMindMapTest = true');
-    await second.call('Page.reload');
-    await waitForPage(second, '!window.reloadingMindMapTest');
-    await bootGallery(second);
-    await click(second, '[data-tree] [data-action=open]');
-    await waitForPage(second, "document.querySelector('#appDialog').open && document.querySelector('#appDialogTitle').textContent === '恢复思维导图草稿？'");
-    await click(second, '#appDialogConfirm');
+    await reloadDraft(second, summary.id);
     await waitForPage(second, conflicted);
     assert.ok(await second.evaluate(titleIs('窗口乙草稿')));
 
-    await click(second, control('conflict'));
-    await waitForPage(second, "document.querySelector('#appDialog').open && document.querySelector('[data-app-dialog-choice=local]')");
-    await click(second, '[data-app-dialog-choice=local]');
-    await waitForPage(second, "document.querySelector('#appDialog').open && document.querySelector('#appDialogTitle').textContent === '保存当前树到磁盘？'");
+    await chooseConflict(second, 'local');
     await rename(first, created.root_id, '窗口甲再次保存');
     await waitForPage(first, saved);
     const latest = await read(resource);
     await click(second, '#appDialogConfirm');
-    await waitForPage(second, conflicted);
+    await waitForPage(second, `window.mapWrites[0]?.status === 409 && ${conflicted}`);
     assert.equal((await read(resource)).revision, latest.revision);
     assert.ok(await second.evaluate(titleIs('窗口乙草稿')));
 
-    await click(second, control('conflict'));
-    await waitForPage(second, "document.querySelector('#appDialog').open && document.querySelector('[data-app-dialog-choice=local]')");
-    await click(second, '[data-app-dialog-choice=local]');
-    await waitForPage(second, "document.querySelector('#appDialog').open && document.querySelector('#appDialogTitle').textContent === '保存当前树到磁盘？'");
+    await chooseConflict(second, 'local');
     await click(second, '#appDialogConfirm');
     await waitForPage(second, saved);
     assert.equal((await read(resource)).title, '窗口乙草稿');
@@ -189,6 +340,9 @@ async function main() {
     await click(second, control('back'));
     await waitForPage(second, `document.querySelector('${overlay}').hidden`);
     console.log('Real-browser mind map: lost create response, in-flight input, two-window conflict, draft reload, blocked navigation, conflict recheck, and historical restore passed.');
+    for (const version of [1, 3]) {
+      await sameVersionConflict({first, second, origin, read, data:path.join(base, 'data')}, version);
+    }
   } catch (error) {
     for (const client of clients) {
       console.error(await client.evaluate(`({active:document.activeElement.outerHTML.slice(0,180), title:document.querySelector('${overlay} [data-role=title]')?.textContent, status:document.querySelector('${overlay} [data-role=status]')?.textContent, dialog:document.querySelector('#appDialog[open]')?.innerText})`).catch(() => null));

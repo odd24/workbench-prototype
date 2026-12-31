@@ -174,10 +174,10 @@
     const draftKey = s => `workbench-mind-map-draft:${s.space}:${s.graph.id || 'new'}`;
 
     function persistDraft(s = state) {
-      if (!s || s.seq === s.saved && !editor) return;
+      if (!s || s.seq === s.saved && !editor && !s.conflict) return;
       try {
         localStorage.setItem(draftKey(s), JSON.stringify({
-          schema:1, graph:portability(s.graph), base:s.graph.revision,
+          schema:2, graph:portability(s.graph), base:s.graph.revision, conflict:Boolean(s.conflict),
           creationKey:s.creationKey, original:s.original, retryTarget:s.retryTarget, edit:s === state && editor
             ? {id:editor.id, add:editor.add, value:editor.input.value, ...(editor.summary ? {summary:true} : {})} : null,
         }));
@@ -187,7 +187,7 @@
     function readDraft(s) {
       try {
         const draft = JSON.parse(localStorage.getItem(draftKey(s)) || 'null');
-        return draft?.schema === 1 && draft.graph?.kind === 'mind_map' ? draft : null;
+        return [1, 2].includes(draft?.schema) && draft.graph?.kind === 'mind_map' ? draft : null;
       } catch { return null; }
     }
 
@@ -806,7 +806,7 @@
       const graph = state.graph, nodes = model.byId(graph);
       if (!add && nodes.get(id)[field] === text) {
         render({focus:true});
-        if (state.seq === state.saved) clearDraft(state); else persistDraft();
+        if (state.seq === state.saved && !state.conflict) clearDraft(state); else persistDraft();
         return true;
       }
       mutation(() => {
@@ -822,7 +822,7 @@
     function cancelEdit() {
       const blankRoot = !state.graph.title, addition = editor?.add;
       editor = null;
-      if (state.seq === state.saved) clearDraft(state); else persistDraft();
+      if (state.seq === state.saved && !state.conflict) clearDraft(state); else persistDraft();
       if (blankRoot) return back();
       render({focus:true});
       if (addition) reveal();
@@ -973,10 +973,12 @@
     }
 
     function conflict(s) {
+      clearTimeout(s.timer);
       s.conflict = true;
-      persistDraft(s);
       status('磁盘版本已变化，当前输入已保留');
       action('conflict').hidden = false;
+      action('retry').hidden = true;
+      persistDraft(s);
     }
 
     const currentSpace = s => state === s && s.space === spaceKey();
@@ -1086,9 +1088,10 @@
       return fallback;
     }
 
-    async function save() {
+    async function save(confirmedDisk = null) {
       const s = state;
-      if (!s || !currentSpace(s) || s.conflict || s.restoring) return false;
+      if (!s || !currentSpace(s) || s.restoring || s.conflict && !confirmedDisk) return false;
+      if (confirmedDisk && (!s.conflict || confirmedDisk.id !== s.graph.id || !confirmedDisk.revision)) return false;
       if (s.pending) return s.pending;
       if (s.seq === s.saved || !s.graph.title) return true;
       clearTimeout(s.timer);
@@ -1102,8 +1105,12 @@
       status('正在保存…');
       s.pending = (async () => {
         try {
-          const saved = outgoing.id ? await saveExisting(outgoing, s.graph.revision) : await createOriginal(s, outgoing);
+          const saved = outgoing.id ? await saveExisting(outgoing, confirmedDisk?.revision ?? s.graph.revision) : await createOriginal(s, outgoing);
           if (!currentSpace(s)) return false;
+          if (confirmedDisk) {
+            s.conflict = false;
+            action('conflict').hidden = true;
+          }
           const {id, revision, created, updated} = saved;
           Object.assign(s.graph, {id, revision, created, updated});
           const unchanged = outgoing.id || sameTree(outgoing, saved);
@@ -1132,7 +1139,7 @@
               const message = await saveFailureMessage(error, outgoing);
               if (currentSpace(s)) {
                 status(message);
-                action('retry').hidden = false;
+                action('retry').hidden = Boolean(s.conflict);
               }
             }
           }
@@ -1190,21 +1197,23 @@
 
     async function resolve() {
       const s = state;
-      if (!s.graph.id || s.pending) return;
-      const choice = await promptDialog({title:'处理思维导图版本冲突', message:'可先导出当前 JSON，或继续编辑。', input:{label:'选择处理方式', readOnly:true, choices:[
-        {value:'disk', label:'读取磁盘版（可用撤销恢复当前树）'},
-        {value:'local', label:'以当前树保存到最新磁盘版本'},
-        {value:'edit', label:'继续编辑'},
-      ]}});
-      if (state !== s || !['disk', 'local'].includes(choice)) return;
+      if (!s.graph.id || !s.conflict || s.pending || s.resolving || editor?.composing) return;
+      s.resolving = true;
       try {
+        const choice = await promptDialog({title:'处理思维导图版本冲突', message:'可先导出当前 JSON，或继续编辑。', input:{label:'选择处理方式', readOnly:true, choices:[
+          {value:'disk', label:'读取磁盘版（可用撤销恢复当前树）'},
+          {value:'local', label:'以当前树保存到最新磁盘版本'},
+          {value:'edit', label:'继续编辑'},
+        ]}});
+        if (!currentSpace(s) || !['disk', 'local'].includes(choice) || !commitEdit()) return;
+        const seq = s.seq;
         const disk = await api(path(s.graph.id));
-        if (state !== s) return;
+        if (!currentSpace(s) || seq !== s.seq || editor) return;
         if (choice === 'local' && !await confirmDialog({title:'保存当前树到磁盘？', message:`将替换「${disk.title}」。确认期间发生新修改时会再次提示冲突。`, danger:true})) return;
-        if (state !== s) return;
-        s.conflict = false;
-        action('conflict').hidden = true;
+        if (!currentSpace(s) || seq !== s.seq || editor) return;
         if (choice === 'disk') {
+          s.conflict = false;
+          action('conflict').hidden = true;
           s.undo.push({graph:model.copy(s.graph), selected});
           s.redo = [];
           editor = null;
@@ -1218,13 +1227,18 @@
           clearDraft(s);
           status('已读取磁盘版');
         } else {
-          s.graph.revision = disk.revision;
+          // A confirmation authorizes just this PATCH. Keep the original base
+          // and conflict in the draft until publication is proved.
           s.graph.version = Math.max(s.graph.version, disk.version);
           if (s.graph.version === 3) s.graph.boundaries ||= [];
           if (s.seq === s.saved) s.seq += 1;
-          if (commitEdit()) await save();
+          await save(disk);
         }
-      } catch (error) { status('处理冲突失败：' + error.message); }
+      } catch (error) {
+        if (currentSpace(s)) status('处理冲突失败：' + error.message);
+      } finally {
+        s.resolving = false;
+      }
     }
 
     async function history() {
@@ -2392,15 +2406,16 @@
 
     async function recoverDraft(s, draft) {
       if (!draft || draft.graph.id !== s.graph.id || draft.graph.root_id !== s.graph.root_id && s.graph.id) return false;
-      const stale = Boolean(s.graph.id && draft.base !== s.graph.revision);
-      const accepted = await confirmDialog({title:'恢复思维导图草稿？', message:stale ? '磁盘版本已变化。草稿恢复到画布后，可选择如何处理冲突。' : '本地有尚未保存的主题或画布修改。', confirmText:'恢复草稿'});
-      if (state !== s) return false;
+      // Legacy drafts could lose their original base during an earlier reload.
+      const stale = Boolean(s.graph.id && (draft.schema === 1 || draft.conflict !== false || draft.base !== s.graph.revision));
+      const accepted = await confirmDialog({title:'恢复思维导图草稿？', message:stale ? '草稿与磁盘版本需要核对。恢复后请处理冲突，确认前不会自动覆盖。' : '本地有尚未保存的主题或画布修改。', confirmText:'恢复草稿'});
+      if (!currentSpace(s)) return false;
       if (!accepted) {
         clearDraft(s);
         return false;
       }
-      const disk = s.graph;
-      s.graph = {...draft.graph, revision:disk.revision};
+      s.conflict = stale;
+      s.graph = {...draft.graph, revision:draft.base};
       s.creationKey = draft.creationKey;
       s.original = draft.original;
       if (!s.graph.id && ['category', 'project_id'].includes(draft.retryTarget)) s.retryTarget = draft.retryTarget;

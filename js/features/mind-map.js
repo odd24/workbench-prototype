@@ -51,6 +51,9 @@
     ]],
     ['拖动和多选', [
       [commandKey + '点击主题', '逐个选中或取消选中主题'],
+      [commandKey + 'C', '按树序复制所选分支，已选后代不重复'],
+      [commandKey + 'V', '先单选一个目标，再粘贴全部分支'],
+      [commandKey + 'Z', '一次撤销整批粘贴，编辑文字时只撤销文字'],
       ['Shift+拖动画布空白处', '框选主题'],
       ['Alt+拖动到画布空白处', '转为自由主题'],
       ['Esc', '取消拖动'],
@@ -139,7 +142,7 @@
           ${keyboardGuide.map(([label, rows]) => `<section><h3>${label}</h3><dl>
             ${rows.map(([key, meaning]) => `<div><dt><kbd>${key}</kbd></dt><dd>${meaning}</dd></div>`).join('')}
           </dl></section>`).join('')}
-          <p>中心主题固定，支持编辑、复制和添加分支。多选时可撤销、重做、拖动和批量调整格式。</p>
+          <p>中心主题固定，支持编辑、复制和添加分支。多选时可复制、撤销、重做、拖动和批量调整格式。</p>
         </div>
       </dialog>`;
     const role = name => root.querySelector(`[data-role="${name}"]`);
@@ -1323,6 +1326,10 @@
       const s = state;
       if (!s.graph.id || !s.conflict || s.pending || s.resolving || editor?.composing) return;
       s.resolving = true;
+      // Opening the modal can reset the textarea selection before its close event.
+      const input = editor?.input;
+      const range = input && {start:input.selectionStart, end:input.selectionEnd, direction:input.selectionDirection};
+      const value = input?.value;
       try {
         const choice = await promptDialog({title:'处理思维导图版本冲突', message:'可先导出当前 JSON，或继续编辑。', input:{label:'选择处理方式', readOnly:true, choices:[
           {value:'disk', label:'读取磁盘版（可撤销找回当前树和输入）'},
@@ -1335,7 +1342,9 @@
         const disk = await api(path(s.graph.id));
         if (!currentSpace(s) || seq !== s.seq || editing !== editor || editor?.composing) return;
         if (choice === 'disk') {
-          s.undo.push(captureSession());
+          const session = captureSession();
+          if (input && editor?.input === input && input.value === value) Object.assign(session.edit, range);
+          s.undo.push(session);
           s.redo = [];
           restoreSession({graph:disk, selected:disk.root_id});
         } else {
@@ -1563,14 +1572,35 @@
       return topics;
     }
 
+    function validForest(topics, roots) {
+      if (!Array.isArray(roots) || roots.length < 2 || roots.length > topics.length) return false;
+      const path = [];
+      let count = 0;
+      for (const [index, item] of topics.entries()) {
+        if (item.parent === -1) {
+          if (roots[count++] !== index) return false;
+          path.length = 0;
+        } else {
+          while (path.length && path.at(-1) !== item.parent) path.pop();
+          if (!path.length) return false;
+        }
+        path.push(index);
+      }
+      return count === roots.length;
+    }
+
     function branchClipboard(event) {
-      if (selection.size > 1) return;
-      if (!state || preview || editor || !visibleSelection(selected) || event.defaultPrevented || !event.clipboardData ||
+      if (!state || preview || editor || guide.open || !visibleSelection(selected) || event.defaultPrevented ||
           event.target !== canvas && !event.target.matches('.mind-map-label')) return;
+      if (!event.clipboardData) return status('无法使用剪贴板');
+      if (selection.size > 1 && event.type !== 'copy') {
+        event.preventDefault();
+        return status(event.type === 'paste' ? '请先选择一个粘贴目标' : '剪切时请先选择一个分支');
+      }
       const graph = state.graph, nodes = model.byId(graph);
       const node = nodes.get(selected), parents = model.parents(graph);
       if (event.type === 'paste') {
-        let raw, text, items, relationships = [], boundaries = [];
+        let raw, text, items, roots, relationships = [], boundaries = [];
         try {
           raw = event.clipboardData.getData(branchMime);
           if (!raw) text = event.clipboardData.getData('text/plain');
@@ -1580,7 +1610,12 @@
         if (raw) {
           try {
             if (raw.length > 2000000) return status('剪贴板分支太大');
-            ({topics:items, relationships = [], boundaries = []} = JSON.parse(raw));
+            const payload = JSON.parse(raw);
+            if (payload.version === 2) {
+              roots = payload.roots;
+              if (!Array.isArray(roots)) return status('剪贴板中的分支格式无效');
+            } else if (payload.version !== undefined || payload.roots !== undefined) return status('不支持的剪贴板分支版本');
+            ({topics:items, relationships = [], boundaries = []} = payload);
           } catch { return status('剪贴板中的分支格式无效'); }
         } else {
           try { items = topicsFromText(text); }
@@ -1593,14 +1628,15 @@
               (item.boundary === undefined || item.boundary === true) &&
               (item.summary === undefined || typeof item.summary === 'string' && item.summary && item.summary.trim() === item.summary &&
                 [...item.summary].length <= 120 && !/\p{Surrogate}/u.test(item.summary)) &&
-              Number.isInteger(item.parent) && (item.parent === -1 ? !raw || index === 0 : item.parent >= 0 && item.parent < index))) {
+              Number.isInteger(item.parent) && (item.parent === -1 ? !raw || roots || index === 0 : item.parent >= 0 && item.parent < index)) ||
+            roots && !validForest(items, roots)) {
           return status('剪贴板中的分支格式无效');
         }
         if (graph.nodes.length + items.length > 500) return status('每张思维导图最多 500 个主题');
         if (!Array.isArray(relationships) || relationships.length > 500 ||
             !relationships.every(link => link && Number.isInteger(link.from) && Number.isInteger(link.to) &&
               link.from >= 0 && link.from < items.length && link.to >= 0 && link.to < items.length && link.from !== link.to &&
-              typeof link.label === 'string' && [...link.label].length <= 120 && !/\p{Surrogate}/u.test(link.label))) {
+              typeof link.label === 'string' && link.label.trim() === link.label && [...link.label].length <= 120 && !/\p{Surrogate}/u.test(link.label))) {
           return status('剪贴板中的分支关系格式无效');
         }
         const linkPairs = relationships.map(({from, to}) => Math.min(from, to) + ':' + Math.max(from, to));
@@ -1608,7 +1644,7 @@
         if (!Array.isArray(boundaries) || boundaries.length + (graph.boundaries?.length || 0) > 500 ||
             !boundaries.every(topics => Array.isArray(topics) && topics.length >= 2 && topics.length <= items.length &&
               new Set(topics).size === topics.length &&
-              topics.every(index => Number.isInteger(index) && index > 0 && index < items.length) &&
+              topics.every(index => Number.isInteger(index) && index >= 0 && index < items.length) &&
               topics.every(index => items[index].parent === items[topics[0]].parent))) {
           return status('剪贴板中的分支外框格式无效');
         }
@@ -1638,31 +1674,38 @@
           id:restoreIds ? cutBranch.boundaryIds[index] : uuid(),
           topics:topics.map(topic => ids[topic]),
         }));
-        mutation(() => {
-          for (const topic of top) {
-            if (node.id === graph.root_id) topic.side = model.sideFor(nodes, node);
-            node.children.push(topic.id);
-            nodes.set(topic.id, topic);
-          }
-          node.collapsed = false;
-          if (copies[0].floating || copies.some(item => item.style || item.boundary || item.summary) || copiedLinks.length) graph.version = Math.max(graph.version, 2);
-          if (copiedLinks.length) graph.relationships = links.concat(copiedLinks);
-          if (copiedBoundaries.length) {
-            graph.version = 3;
-            graph.boundaries = [...(graph.boundaries || []), ...copiedBoundaries];
-          }
-          graph.nodes.push(...copies);
-        }, ids[0]);
-        if (copiedBoundaries.some(item => !graph.boundaries.some(kept => kept.id === item.id))) {
-          status('已粘贴分支；不再相邻的主题已移出共有外框');
+        // Validate the complete result before touching the live tree or undo stack.
+        const target = {...node, children:[...node.children], collapsed:false};
+        for (const topic of top) {
+          if (target.id === graph.root_id) topic.side = model.sideFor(nodes, target);
+          target.children.push(topic.id);
+          nodes.set(topic.id, topic);
         }
+        const proposed = {...graph, nodes:graph.nodes.map(item => item === node ? target : item).concat(copies)};
+        if (copies.some(item => item.floating || item.style || item.boundary || item.summary) || copiedLinks.length) {
+          proposed.version = Math.max(graph.version, 2);
+        }
+        if (copiedLinks.length) proposed.relationships = links.concat(copiedLinks);
+        if (copiedBoundaries.length) {
+          proposed.version = 3;
+          const all = [...(graph.boundaries || []), ...copiedBoundaries];
+          proposed.boundaries = all;
+          model.pruneBoundaries(proposed);
+          if (JSON.stringify(proposed.boundaries) !== JSON.stringify(all) || new Set(all.map(item => item.id)).size !== all.length) {
+            return status('剪贴板中的共有外框重复或成员不相邻，未粘贴');
+          }
+        }
+        mutation(() => Object.assign(graph, proposed), ids[0]);
         if (restoreIds) cutBranch = null;
         return;
       }
       const cutting = event.type === 'cut';
       const parent = nodes.get(parents.get(selected));
       if (cutting && !parent) return status('中心主题不能剪切');
-      const ids = model.branch(nodes, selected);
+      const chosen = selection.size > 1 ? [...selection] : [selected];
+      const roots = chosen.includes(graph.root_id) ? [graph.root_id] : model.moveRoots(graph, chosen, nodes);
+      if (!roots.length || chosen.some(id => !geometry.boxes.has(id))) return status('请重新选择可见分支');
+      const ids = roots.flatMap(id => model.branch(nodes, id));
       const indexes = new Map(ids.map((id, index) => [id, index]));
       const levels = [];
       const topics = ids.map((id, index) => {
@@ -1676,7 +1719,8 @@
         .map(({from, to, label}) => ({from:indexes.get(from), to:indexes.get(to), label}));
       const internalBoundaries = (graph.boundaries || []).filter(item => item.topics.every(id => indexes.has(id)));
       const boundaries = internalBoundaries.map(item => item.topics.map(id => indexes.get(id)));
-      const raw = JSON.stringify({topics, relationships:internal, boundaries, token:uuid()});
+      const forest = roots.length > 1 ? {version:2, roots:roots.map(id => indexes.get(id))} : {};
+      const raw = JSON.stringify({...forest, topics, relationships:internal, boundaries, token:uuid()});
       try {
         event.clipboardData.setData(branchMime, raw);
         event.clipboardData.setData('text/plain', topics.map(({text}, index) =>

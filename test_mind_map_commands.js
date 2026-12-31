@@ -455,23 +455,239 @@ async function main() {
     await key('Delete', 46);
     const deleted = await read(linked.id);
     await key('z', 90, 2);
-    assert.deepEqual((await read(linked.id)).relationships, linked.relationships);
+    const beforeMenu = await read(linked.id);
+    assert.deepEqual(beforeMenu.relationships, linked.relationships);
     const versions = await fetch(origin + '/api/mind-maps/' + linked.id + '/history').then(result => result.json());
     const snapshot = versions.find(item => item.revision === deleted.revision);
     assert.ok(snapshot);
+    const ctrl = letter => key(letter, letter.toUpperCase().charCodeAt(0), 2);
+    const copy = async source => { await pick(source); await ctrl('c'); };
+    const paste = async target => { await pick(target); await ctrl('v'); };
+    const pasteUndo = async () => { await ctrl('v'); await ctrl('z'); };
+    // K3: neither the menu nor a history preview can receive tree commands.
+    await copy('target');
     await startRelation('target');
     await pointerClick('#mindMapOverlay .mind-map-toolbar details summary');
+    await pasteUndo();
+    assert.deepEqual(await read(linked.id), beforeMenu);
     await pointerClick('#mindMapOverlay [data-action="history"]');
     await waitForPage(client, `document.querySelector('#appDialog[open] [data-app-dialog-choice="${snapshot.version}"]')`);
     await pointerClick(`[data-app-dialog-choice="${snapshot.version}"]`);
     await waitForPage(client, "document.querySelector('#appDialog[open] #appDialogConfirm')?.textContent === '恢复此版本'");
     assert.equal(await relationMode(), 'false');
+    await pasteUndo();
+    assert.equal(await execute("document.querySelectorAll('#mindMapOverlay [data-node]').length"), deleted.nodes.length);
     await pointerClick('#appDialogConfirm');
     await waitForPage(client, `${mapStatus} === '已恢复历史'`);
     assert.equal(await relationMode(), 'false');
     await pick('root');
     await verifyRelations(linked.id, deleted.nodes, deleted.relationships);
     console.log('S5: relation source removal, cut, undo, history restore, self/duplicate rejection and folded links passed.');
+
+    // K1–K5: use real keyboard events and isolate each sequence in its own map.
+    const disk = mapId => fetch(origin + '/api/mind-maps/' + mapId).then(response => response.json());
+    const wifi = [
+      ['root', 'Wi-Fi 断连排查', ['conditions', 'logs', 'results']],
+      ['conditions', '复现条件', ['screen', 'frequency'], 'right'], ['screen', '屏幕状态'], ['frequency', '连接频段'],
+      ['logs', '日志证据', ['kernel', 'system'], 'left'], ['kernel', '内核日志'], ['system', '系统日志'],
+      ['results', '验证结果', ['old', 'fixed'], 'right'], ['old', '原版本'], ['fixed', '修复版本'],
+    ].map(([id, text, children = [], side]) => ({id, text, children, side, collapsed:false}));
+    async function sample(index, extra = {}) {
+      const response = await fetch(origin + '/api/mind-maps', {method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({...baseFixture, version:1, title:wifi[0].text, nodes:wifi, ...extra,
+          creation_key:String(800 + index).padEnd(32, '0')})});
+      assert.equal(response.status, 201);
+      const item = await response.json();
+      assert.equal(await load(item.id), true);
+      await execute('window.shortcutWrites = []');
+      return item;
+    }
+    await execute(`(() => {
+      const send = window.fetch.bind(window);
+      window.fetch = async (url, options) => {
+        if (options?.method !== 'PATCH' || !String(url).startsWith('/api/mind-maps/')) return send(url, options);
+        const body = JSON.parse(options.body);
+        const entry = {base:body.expected_revision, count:body.nodes.length};
+        window.shortcutWrites.push(entry);
+        const result = await send(url, options);
+        entry.status = result.status;
+        if (window.holdPaste && result.ok) {
+          window.holdPaste = false;
+          await new Promise(resolve => { window.releasePaste = resolve; });
+        }
+        return result;
+      };
+    })()`);
+    const single = await sample(1);
+    await copy('conditions');
+    assert.deepEqual(await read(single.id), single);
+    assert.deepEqual(await execute('window.shortcutWrites'), []);
+    await paste('results');
+    const pasted = await read(single.id);
+    assert.equal(pasted.nodes.length, 13);
+    assert.deepEqual(pasted.nodes.slice(0, 7), single.nodes.slice(0, 7));
+    const copied = find(pasted, find(pasted, 'results').children.at(-1));
+    assert.deepEqual([copied.id, ...copied.children], pasted.nodes.slice(10).map(item => item.id));
+    assert.deepEqual(pasted.nodes.slice(10).map(item => item.text), wifi.slice(1, 4).map(item => item.text));
+    for (const [letter, modifiers, expected] of [['z', 2, single], ['y', 2, pasted], ['z', 2, single], ['z', 10, pasted]]) {
+      await key(letter, letter.toUpperCase().charCodeAt(0), modifiers);
+      assert.deepEqual((await read(single.id)).nodes, expected.nodes);
+    }
+    assert.equal(await load(single.id), true);
+    assert.deepEqual((await read(single.id)).nodes, pasted.nodes);
+    await pick('conditions');
+    await pointerClick('[data-node=conditions] [data-action=fold]');
+    await copy('conditions');
+    await paste('results');
+    const foldedCopy = await read(single.id);
+    assert.equal(foldedCopy.nodes.length, 16);
+    assert.equal(find(foldedCopy, find(foldedCopy, 'results').children.at(-1)).collapsed, true);
+
+    const multi = await sample(2, {version:3, boundaries:[{id:'pair', topics:['conditions', 'logs']}],
+      relationships:[{id:'internal', from:'screen', to:'kernel', label:'取证'}, {id:'external', from:'system', to:'old', label:''}]});
+    await copy('old');
+    await pick('logs');
+    await pick('conditions', 2);
+    await pick('screen', 2);
+    await ctrl('c');
+    await ctrl('v');
+    assert.match(await execute(mapStatus), /请先选择一个粘贴目标/);
+    assert.deepEqual(await read(multi.id), multi);
+    await paste('results');
+    const forest = await read(multi.id);
+    assert.equal(forest.nodes.length, 16);
+    const appended = find(forest, 'results').children.slice(2);
+    const [first, second] = appended.map(id => find(forest, id));
+    assert.deepEqual([first.id, ...first.children, second.id, ...second.children], forest.nodes.slice(10).map(item => item.id));
+    assert.deepEqual(forest.nodes.slice(10).map(item => item.text), wifi.slice(1, 7).map(item => item.text));
+    assert.deepEqual(forest.boundaries.map(item => item.topics), [['conditions', 'logs'], appended]);
+    assert.deepEqual(forest.relationships.map(({id, ...rest}) => rest), [
+      ...multi.relationships.map(({id, ...rest}) => rest), {from:first.children[0], to:second.children[0], label:'取证'},
+    ]);
+    await ctrl('z');
+    assert.deepEqual((await read(multi.id)).nodes, multi.nodes);
+    await ctrl('y');
+    assert.deepEqual((await read(multi.id)).nodes, forest.nodes);
+    await verifyRelations(multi.id, forest.nodes, forest.relationships);
+    await pick('screen');
+    await pick('root', 2);
+    await ctrl('c');
+    await paste('old');
+    assert.equal((await read(multi.id)).nodes.length, 32);
+
+    const textMap = await sample(3, {version:2, nodes:wifi.map(item => item.id === 'old' ? {...item, summary:'验收概要'} : item)});
+    const value = () => execute('document.activeElement.value');
+    async function textUndo(original) {
+      assert.equal(await value(), original);
+      await execute('document.activeElement.setSelectionRange(0, 2)');
+      await ctrl('c');
+      await key('End', 35);
+      await ctrl('v');
+      assert.equal(await value(), original + original.slice(0, 2));
+      await ctrl('z');
+      assert.equal(await value(), original);
+    }
+    await pick('conditions');
+    await key('F2', 113);
+    await textUndo('复现条件');
+    await execute("document.activeElement.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true}))");
+    await pasteUndo();
+    await execute("document.activeElement.dispatchEvent(new CompositionEvent('compositionend', {bubbles:true}))");
+    assert.equal(await value(), '复现条件');
+    await type('甲');
+    await finish();
+    assert.equal(find(await read(textMap.id), 'conditions').text, '复现条件甲');
+    await ctrl('z');
+    assert.deepEqual((await read(textMap.id)).nodes, textMap.nodes);
+    await pointerClick('[data-summary=old] rect');
+    await key(' ', 32);
+    await textUndo('验收概要');
+    await key('Escape', 27);
+    await pointerClick('#mindMapOverlay [data-action=outline]');
+    await type('验证结果');
+    await textUndo('验证结果');
+    await key('Escape', 27);
+    assert.deepEqual((await read(textMap.id)).nodes, textMap.nodes);
+
+    const plain = '一级\n\t二级\n另一项';
+    await pick('results');
+    await key('F2', 113);
+    await type(plain);
+    await ctrl('a');
+    await ctrl('c');
+    await key('Escape', 27);
+    await key('F2', 113);
+    await ctrl('v');
+    assert.equal(await value(), plain);
+    await key('Escape', 27);
+    await ctrl('v');
+    const outline = await read(textMap.id);
+    assert.equal(outline.nodes.length, 13);
+    const [one, two, three] = outline.nodes.slice(-3);
+    assert.deepEqual(find(outline, 'results').children.slice(-2), [one.id, three.id]);
+    assert.deepEqual(one.children, [two.id]);
+    const topics = ['甲', '乙'].map(text => ({text, parent:-1, collapsed:false}));
+    for (const invalid of [{roots:[1, 0]}, {relationships:[{from:0, to:2, label:''}]}, {boundaries:[[1, 0]]}]) {
+      await execute(`(() => {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData('application/x-workbench-mind-map-branch', ${JSON.stringify(JSON.stringify({version:2, roots:[0,1], topics, ...invalid}))});
+        document.activeElement.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData}));
+      })()`);
+      assert.match(await execute(mapStatus), /剪贴板/);
+      assert.deepEqual(await read(textMap.id), outline);
+    }
+    await ctrl('z');
+    assert.deepEqual((await read(textMap.id)).nodes, textMap.nodes);
+    await key('F2', 113);
+    await type('分叉');
+    await finish();
+    await ctrl('y');
+    assert.equal(find(await read(textMap.id), 'results').text, '分叉');
+
+    await copy('conditions');
+    await pointerClick('#mindMapOverlay [data-action=back]');
+    await waitForPage(client, "document.querySelector('#mindMapOverlay').hidden");
+    await pointerClick('[data-page=home]');
+    await pasteUndo();
+    assert.equal(find(await disk(textMap.id), 'results').text, '分叉');
+    await pointerClick('[data-page=concept_maps]');
+    await waitForPage(client, "document.querySelector('#newDrawing:enabled')");
+
+    const delayed = await sample(5);
+    await copy('conditions');
+    await execute('window.holdPaste = true');
+    await paste('results');
+    await waitForPage(client, "typeof window.releasePaste === 'function'");
+    const published = await disk(delayed.id);
+    assert.equal(published.nodes.length, 13);
+    await ctrl('z');
+    await execute('window.releasePaste()');
+    assert.deepEqual((await read(delayed.id)).nodes, delayed.nodes);
+    assert.deepEqual(await execute('window.shortcutWrites'), [
+      {base:delayed.revision, count:13, status:200}, {base:published.revision, count:10, status:200},
+    ]);
+    assert.equal(await load(delayed.id), true);
+    assert.deepEqual((await read(delayed.id)).nodes, delayed.nodes);
+
+    const conflict = await sample(6);
+    await copy('conditions');
+    const external = await fetch(origin + '/api/mind-maps/' + conflict.id, {method:'PATCH', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({...conflict, expected_revision:conflict.revision, nodes:conflict.nodes.map(node => node.id === 'fixed' ? {...node, text:'外部修改'} : node)})});
+    assert.equal(external.status, 200);
+    const latest = await external.json();
+    await paste('results');
+    assert.equal(await execute('mindMapFeature.flush()'), false);
+    await ctrl('z');
+    assert.equal(await execute('mindMapFeature.close()'), false);
+    await new Promise(resolve => setTimeout(resolve, 1250));
+    const pending = await execute(`Object.keys(localStorage).filter(k => k.startsWith(${JSON.stringify(prefix)}))
+      .map(k => JSON.parse(localStorage[k])).find(draft => draft.graph.id === '${conflict.id}')`);
+    assert.equal(pending.base, conflict.revision);
+    assert.equal(pending.conflict, true);
+    assert.deepEqual(pending.graph.nodes, conflict.nodes);
+    assert.deepEqual(await disk(conflict.id), latest);
+    assert.deepEqual(await execute('window.shortcutWrites'), [{base:conflict.revision, count:13, status:409}]);
+    console.log('K1–K5: single and multi-branch clipboard, native text undo, invalid paste, delayed save and conflict passed.');
     console.log('Mind-map keyboard structure, clipboard, branch groups and PNG export passed.');
   } finally {
     client?.close();

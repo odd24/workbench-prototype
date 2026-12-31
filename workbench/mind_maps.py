@@ -8,6 +8,7 @@ from datetime import datetime
 from uuid import uuid4
 
 from .document_attachments import safe_local_path
+from .map_ownership import check_map_category
 from .persistence import atomic_write_bytes
 from .project_identity import identity_key
 from .security import validate_category_name
@@ -235,11 +236,12 @@ def _normalize(item):
 
 
 class MindMapRepository:
-    def __init__(self, directory, history, config, project, trash_index, move_to_trash):
+    def __init__(self, directory, history, config, project, trash_index, move_to_trash, *, categories=None):
         self.directory = directory
         self.history = history
         self.retired = config / 'mind-map-retired'
         self.project = project
+        self.categories = categories
         self.trash_index = trash_index
         self.move_to_trash = move_to_trash
 
@@ -310,6 +312,7 @@ class MindMapRepository:
                 or any(item.get('id') == map_id for item in self.trash_index().values())):
             raise RevisionConflict('思维导图原标识已被占用，请查询原图或回收站')
         self._check_project(content['project_id'])
+        check_map_category(payload, self.categories)
         stamp = now_iso()
         return self._store(path, {**content, 'id': map_id, 'created': stamp, 'updated': stamp})
 
@@ -336,6 +339,7 @@ class MindMapRepository:
             raise ValueError('思维导图和中心主题的标识不可更改')
         if content['project_id'] != current['project_id']:
             self._check_project(content['project_id'])
+        check_map_category(payload, self.categories)
         version = datetime.now().strftime('%Y%m%d-%H%M%S-%f') + '-' + uuid4().hex[:8]
         target = self._history_path(map_id, version)
         if target.exists():

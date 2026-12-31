@@ -322,6 +322,15 @@ C 阶段四家族分别为 markdown@2/concept_map@2/attachment@2/project_create@
 
 D阶段响应保留proposal_id/version/state/receipt/result；HTTP/MCP的receipt与result同步添加当前打开URL，持久原回执不含动态URL。服务接受后可捕获失败附details.proposal_id/request_id/state；进程退出无响应时同request_id重试或列表查询。旧pending命中返回legacy_review与原对象，不自动提交；同request_id改变模式/原版本/内容不能误取原回执。直接recorded无manifest可取消，已受理须查询恢复，不能借revise/旧commit伪造确认。
 
+## 绘图图库的写入条件（DG-02a）
+
+图库共用项目列表，图文件和分类目录仍按类型独立保存。项目以完整 `project_id` 绑定，独立图为 `null`。同名分类的浏览汇总不改变目录、成员、排序或 Agent 授权范围。
+
+- 普通创建概念图时，省略项目或显式传 `null` 创建独立图。新绑定须传无首尾空白、至多 80 个 Unicode 码点的合法项目 ID，在领取概念图编号前精确查找项目。包含重名后缀而超长的 ID 返回 400，不截断，不改绑。格式正确但项目不存在返回 404。普通更新未变更归属时保留原值，仍可编辑项目已失联的旧图。历史恢复沿用快照归属。思维导图继续按完整项目 ID 查找，不套用概念图的长度限制。
+- `POST /api/concept-maps`、`POST /api/mind-maps` 及各自的 `PATCH /api/…/{id}` 接受布尔请求字段 `require_existing_category`。设为 `true` 时必须显式传入规范的 `category`，例如 `{"category":"显示调试","require_existing_category":true}`。服务在写协调内重读目标类型的目录，包含已有成员使用的名称、空分类与系统默认「未分类」。另一类型的同名目录不能满足此条件。条件省略或为 `false` 时沿用原目录规则。条件类型不正确或目标名称不规范返回 400。
+- 目标分类已不存在时返回 409 和 `code: "map_category_changed"`。保留输入并重新选择，失败不补旧分类、不分配新图编号、不追加历史。此条件只检查提交时的名称是否存在，不区分删除后重建的同名分类，不保证排除服务锁外文件改动。思维导图按原 `creation_key` 和根 ID 识别已成功的创建，重试优先返回现存图，不因后来项目或目录变化重复创建。
+- 条件只用于请求，不写入图文件、历史或回执。更新仍须携带 `expected_revision`，思维导图仍提交完整树。原图版本冲突按原流程重新读取并处理，不按分类失效重试。概念图与思维导图的历史、回收站和备份格式保持不变。
+
 ## 思维导图
 
 v2 一级节点可以保存 `floating: {"x": 数值, "y": 数值}`，表示节点左上角在画布世界坐标系中的位置。两坐标须为 −1,000,000 至 1,000,000 的有限数值。此字段省略时节点随整体布局，一级节点仍需保留 `side`，根节点和更深层的节点不能指定自由坐标。

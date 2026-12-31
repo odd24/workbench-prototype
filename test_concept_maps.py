@@ -53,6 +53,19 @@ class ConceptMapVersionTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_project_binding_preserves_orphaned_graph_edit_and_original_history(self):
+        project = self.repo.create_project({'name': '已归档项目', 'status': 'archived'})
+        item = self.repo.create_concept_map({'title': '归属', 'project_id': project['id']})
+        self.repo.delete_project(project['id'])
+        self.assertIsNone(self.repo.project(project['id']))
+        changed = self.repo.update_concept_map(item['id'], {'title': '保留原归属', 'expected_revision': item['revision']})
+        self.assertEqual(changed['project_id'], project['id'])
+        unbound = self.repo.update_concept_map(item['id'], {'project_id': None, 'expected_revision': changed['revision']})
+        version = self.repo.list_concept_map_history(item['id'])[0]['version']
+        restored = self.repo.restore_concept_map_history(item['id'], version, {'expected_revision': unbound['revision']})
+        self.assertEqual(restored['project_id'], project['id'])
+        self.assertEqual(Repository(self.root).get_concept_map(item['id'])[0], restored)
+
     def test_bytes_revision_read_only_and_legacy_update(self):
         raw = self.path.read_bytes()
         self.assertEqual(self.item['revision'], hashlib.sha256(raw).hexdigest())
@@ -213,6 +226,70 @@ class ConceptMapHTTPVersionTests(unittest.TestCase):
     tearDown = test_http.HTTPIntegrationTests.tearDown
     request = test_http.HTTPIntegrationTests.request
     request_json = test_http.HTTPIntegrationTests.request_json
+
+    def test_project_id_must_match_exactly_before_allocation_or_history(self):
+        prefix = 'p' * 80
+        first = self.repo.create_project({'name': prefix})
+        second = self.repo.create_project({'name': prefix + 'B'})
+        self.assertEqual((first['id'], second['id']), (prefix, prefix + '-2'))
+        endpoint = '/api/concept-maps'
+        status, _, item = self.request_json('POST', endpoint, {'title': '独立图'})
+        self.assertEqual((status, item['project_id']), (201, None))
+        cursor = self.repo.config_dir / 'concept-map-ids.json'
+        categories = self.repo.config_dir / 'concept-map-categories.json'
+        before = cursor.read_bytes(), categories.read_bytes()
+        for project_id, expected in ((second['id'], 400), ('', 400), (prefix + ' ', 400),
+                                     (0, 400), ([], 400), ('../x', 400), ('missing', 404),
+                                     (prefix.upper(), 404)):
+            with self.subTest(project_id=project_id):
+                candidate = {'title': '不可误绑', 'category': '拒绝时不能补目录', 'project_id': project_id}
+                self.assertEqual(self.request_json('POST', endpoint, candidate)[0], expected)
+                candidate['expected_revision'] = item['revision']
+                self.assertEqual(self.request_json('PATCH', endpoint + '/' + item['id'], candidate)[0], expected)
+        self.assertEqual((cursor.read_bytes(), categories.read_bytes()), before)
+        self.assertEqual(self.repo.get_concept_map(item['id'])[0], item)
+        self.assertEqual(self.repo.list_concept_map_history(item['id']), [])
+        self.assertEqual(len(self.repo.list_concept_maps()), 1)
+        for project_id in (prefix, None):
+            status, _, created = self.request_json('POST', endpoint, {'title': '已确认', 'project_id': project_id})
+            self.assertEqual((status, created['project_id']), (201, project_id))
+            self.assertEqual(Repository(self.repo.root).get_concept_map(created['id'])[0], created)
+
+    def test_category_guard_rechecks_type_without_resurrecting_names(self):
+        endpoint = '/api/concept-maps'
+        self.repo.save_mind_map_categories(['待整理'])
+        self.repo.save_concept_map_categories(['待整理'])
+        candidate = {'title': '目标', 'category': '待整理', 'require_existing_category': True}
+        status, _, source = self.request_json('POST', endpoint, {**candidate, 'category': '未分类'})
+        self.assertEqual(status, 201)
+        self.repo.rename_concept_map_category('待整理', '已改名')
+        cursor = self.repo.config_dir / 'concept-map-ids.json'
+        before = cursor.read_bytes()
+        path = endpoint + '/' + source['id']
+        for method, url in (('POST', endpoint), ('PATCH', path)):
+            payload = {**candidate, 'expected_revision': source['revision']}
+            status, _, error = self.request_json(method, url, payload)
+            self.assertEqual((status, error['code']), (409, 'map_category_changed'))
+            for invalid in ({'category': []}, {'category': ' 已改名 '}, {'category': ''},
+                            {'require_existing_category': 1}, {'require_existing_category': 'true'}):
+                self.assertEqual(self.request_json(method, url, payload | invalid)[0], 400)
+        self.assertEqual(cursor.read_bytes(), before)
+        self.assertNotIn('待整理', self.repo.concept_map_categories())
+        self.assertIn('待整理', self.repo.mind_map_categories())
+        self.assertEqual(self.repo.list_concept_map_history(source['id']), [])
+        self.assertEqual(self.repo.get_concept_map(source['id'])[0], source)
+        self.assertEqual(len(self.repo.list_concept_maps()), 1)
+        move = {'category': '已改名', 'require_existing_category': True, 'expected_revision': source['revision']}
+        status, _, moved = self.request_json('PATCH', path, move)
+        self.assertEqual((status, moved['category']), (200, '已改名'))
+        self.assertEqual(self.request_json('PATCH', path, move)[0], 409)
+        fresh = Repository(self.repo.root)
+        self.assertEqual(fresh.get_concept_map(source['id'])[0], moved)
+        self.assertNotIn('require_existing_category', moved)
+        history, = fresh.list_concept_map_history(source['id'])
+        self.assertEqual(fresh.get_concept_map_history(source['id'], history['version']), source)
+        self.assertEqual(self.request_json('POST', endpoint, {'title': '旧请求', 'category': '兼容分类'})[0], 201)
+        self.assertIn('兼容分类', self.repo.concept_map_categories())
 
     def test_denied_replace_can_retry_with_latest_input_and_one_snapshot(self):
         _, _, item = self.request_json('POST', '/api/concept-maps', {'title':'开始'})

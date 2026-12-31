@@ -96,10 +96,12 @@ class Repository:
             lambda path: open_markdown_external_callback(path),
             self._move_to_trash,
         )
-        self._concept_map_repository = ConceptMapRepository(self.concept_maps_dir, self.config_dir, self._record_id_lock, self._move_to_trash)
+        self._concept_map_repository = ConceptMapRepository(
+            self.concept_maps_dir, self.config_dir, self._record_id_lock, self._move_to_trash, project=self.project,
+        )
         self._mind_map_repository = MindMapRepository(
             self.mind_maps_dir, self.history_dir, self.config_dir,
-            self.project, self._trash_index, self._move_to_trash,
+            self.project, self._trash_index, self._move_to_trash, categories=self.mind_map_categories,
         )
         self._mind_map_categories = MindMapCategories(self.config_dir / "mind-map-categories.json", self._mind_map_repository)
         from .agent_concept_authorization import restrict_graph_categories

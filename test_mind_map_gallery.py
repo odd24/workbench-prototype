@@ -5,7 +5,9 @@ import zipfile
 from pathlib import Path
 from uuid import uuid4
 
+import test_http
 from server import Repository
+from test_mind_maps import candidate
 from workbench.agent_concept_maps import graph_catalog, read_graph
 from workbench.agent_security import AgentError
 from workbench.deletion_prepared import read_trash_index
@@ -79,3 +81,83 @@ class MindMapGalleryTests(unittest.TestCase):
         with self.assertRaises(AgentError) as denied:
             read_graph(self.root, mind_map['id'])
         self.assertEqual(denied.exception.status, 404)
+
+
+class GalleryMindMapHTTPTests(unittest.TestCase):
+    setUp = test_http.HTTPIntegrationTests.setUp
+    tearDown = test_http.HTTPIntegrationTests.tearDown
+    request = test_http.HTTPIntegrationTests.request
+    request_json = test_http.HTTPIntegrationTests.request_json
+
+    def test_mind_map_keeps_complete_project_id_and_damaged_catalogues_are_not_replaced(self):
+        self.repo.create_project({'name': 'p' * 80})
+        project = self.repo.create_project({'name': 'p' * 80 + 'B'})
+        self.assertGreater(len(project['id']), 80)
+        guarded = {'category': '未分类', 'require_existing_category': True}
+        status, _, mind = self.request_json('POST', '/api/mind-maps', candidate() | guarded | {'project_id': project['id']})
+        self.assertEqual((status, mind['project_id']), (201, project['id']))
+        for kind, body in (('mind-map', candidate()), ('concept-map', {'title': '不能覆盖坏目录'})):
+            path = self.repo.config_dir / (kind + '-categories.json')
+            for damaged in (b'{', b'{}', b'[null]'):
+                path.write_bytes(damaged)
+                self.assertEqual(self.request_json('POST', '/api/' + kind + 's', body | guarded)[0], 400)
+                self.assertEqual(path.read_bytes(), damaged)
+        self.assertFalse((self.repo.config_dir / 'concept-map-ids.json').exists())
+        self.assertEqual(self.repo.list_concept_maps(), [])
+        self.assertEqual(len(self.repo.list_mind_maps()), 1)
+        self.assertEqual(self.repo.get_mind_map(mind['id']), mind)
+
+    def test_original_creation_precedes_category_and_project_rechecks(self):
+        collection = '/api/mind-maps'
+        self.repo.save_mind_map_categories(['待整理'])
+        payload = candidate() | {'category': '待整理', 'project_id': self.project['id'],
+                                 'require_existing_category': True}
+        status, _, first = self.request_json('POST', collection, payload)
+        self.assertEqual(status, 201)
+        self.assertNotIn('require_existing_category', first)
+        self.repo.rename_mind_map_category('待整理', '已改名')
+        self.repo.delete_project(self.project['id'])
+        status, _, retry = self.request_json('POST', collection, payload)
+        self.assertEqual((status, retry['id'], retry['category']), (201, first['id'], '已改名'))
+        self.assertNotIn('待整理', self.repo.mind_map_categories())
+        self.assertEqual(len(self.repo.list_mind_maps()), 1)
+        history, = self.repo.list_mind_map_history(first['id'])
+        self.assertEqual(self.repo.get_mind_map_history(first['id'], history['version']), first)
+        missing_project = payload | {'creation_key': uuid4().hex, 'category': '已改名'}
+        self.assertEqual(self.request_json('POST', collection, missing_project)[0], 404)
+        self.assertEqual(Repository(self.repo.root).get_mind_map(first['id']), retry)
+
+    def test_deleted_target_fails_closed_for_create_and_move(self):
+        collection = '/api/mind-maps'
+        self.repo.save_concept_map_categories(['待整理'])
+        self.repo.save_mind_map_categories(['待整理', '可移动'])
+        payload = candidate() | {'category': '待整理', 'require_existing_category': True}
+        self.repo.delete_mind_map_category('待整理')
+        status, _, item = self.request_json('POST', collection, candidate())
+        self.assertEqual(status, 201)
+        path = collection + '/' + item['id']
+        move = item | {'expected_revision': item['revision'], 'category': '待整理',
+                       'require_existing_category': True}
+        for method, url, data in (('POST', collection, payload), ('PATCH', path, move)):
+            status, _, error = self.request_json(method, url, data)
+            self.assertEqual((status, error['code']), (409, 'map_category_changed'))
+            for invalid in ({'category': ' 可移动'}, {'category': None}, {'require_existing_category': 1}):
+                self.assertEqual(self.request_json(method, url, data | invalid)[0], 400)
+        self.assertNotIn('待整理', self.repo.mind_map_categories())
+        self.assertIn('待整理', self.repo.concept_map_categories())
+        self.assertEqual(len(self.repo.list_mind_maps()), 1)
+        self.assertEqual(self.repo.get_mind_map(item['id']), item)
+        self.assertEqual(self.repo.list_mind_map_history(item['id']), [])
+        move.update(category='可移动', project_id=self.project['id'])
+        status, _, saved = self.request_json('PATCH', path, move)
+        self.assertEqual((status, saved['category'], saved['project_id']), (200, '可移动', self.project['id']))
+        self.assertEqual(self.request_json('PATCH', path, move)[0], 409)
+        self.assertEqual(saved['nodes'], item['nodes'])
+        self.assertNotIn('require_existing_category', saved)
+        fresh = Repository(self.repo.root)
+        self.assertEqual(fresh.get_mind_map(saved['id']), saved)
+        history, = fresh.list_mind_map_history(item['id'])
+        self.assertEqual(fresh.get_mind_map_history(item['id'], history['version']), item)
+        legacy = payload | {'require_existing_category': False, 'category': '旧调用分类'}
+        self.assertEqual(self.request_json('POST', collection, legacy)[0], 201)
+        self.assertIn('旧调用分类', self.repo.mind_map_categories())

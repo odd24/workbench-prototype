@@ -11,6 +11,8 @@ from typing import Any
 
 from workbench.markdown_io import now_iso
 from workbench.persistence import atomic_write_json, atomic_write_bytes
+from .map_ownership import check_map_category
+from .project_identity import identity_key
 from .write_coordinator import content_revision, RevisionConflict
 from .history import save_concept_map_snapshot, list_concept_map_snapshots, read_concept_map_snapshot
 from dataclasses import dataclass
@@ -67,13 +69,14 @@ class PreparedConceptMapWrite:
 
 
 class ConceptMapRepository:
-    def __init__(self, concept_maps_dir: Path, config_dir: Path, id_lock: Any, move_to_trash: TrashMover):
+    def __init__(self, concept_maps_dir: Path, config_dir: Path, id_lock: Any, move_to_trash: TrashMover, *, project=None):
         self.concept_maps_dir = concept_maps_dir
         self.config_dir = config_dir
         self.history_dir = concept_maps_dir.parent / "history"
         self._id_lock = id_lock
         self._pending_history = {}
         self._move_to_trash = move_to_trash
+        self.project = project
         self.reserved_ids = lambda: set()
         self.before_category_change = lambda names: None
         self.category_catalogue = lambda before, after: nullcontext()
@@ -87,10 +90,16 @@ class ConceptMapRepository:
         return number if abs(number) <= 100_000 else float(default)
 
     @classmethod
-    def normalize(cls, payload: dict, current: dict | None = None) -> dict:
+    def normalize(cls, payload: dict, current: dict | None = None, *, restore_snapshot=False) -> dict:
         if not isinstance(payload, dict):
             raise ValueError("概念图数据无效")
         base = current or {}
+        project_id = payload.get("project_id", base.get("project_id"))
+        if not restore_snapshot and project_id is not None and project_id != base.get("project_id"):
+            identity_key(project_id)
+            if project_id != project_id.strip() or len(project_id) > 80:
+                raise ValueError("概念图项目编号不能含首尾空白或超过 80 个字符，请重新选择项目")
+            project_id.encode('utf-8')
         title = str(payload.get("title", base.get("title", ""))).strip()[:120]
         if not title:
             raise ValueError("概念图标题不能为空")
@@ -188,7 +197,7 @@ class ConceptMapRepository:
         zoom = min(3, max(.2, cls.concept_map_number(viewport.get("zoom"), 1)))
         return {
             "version": 2, "title": title,
-            "project_id": str(payload.get("project_id", base.get("project_id", "")) or "").strip()[:80] or None,
+            "project_id": project_id,
             "category": validate_category_name(payload.get("category", base.get("category", "未分类"))),
             "focus_question": str(payload.get("focus_question", base.get("focus_question", ""))).strip()[:500],
             "theme": str(payload.get("theme", base.get("theme", "light"))) if str(payload.get("theme", base.get("theme", "light"))) in {"light", "paper", "dots"} else "light",
@@ -215,12 +224,20 @@ class ConceptMapRepository:
             maps.append({key: item.get(key) for key in ("id", "title", "project_id", "focus_question", "category", "created", "updated")} | {"category": str(item.get("category") or "未分类"), "revision": content_revision(raw), "node_count": concept_count, "relation_count": relation_count, "edge_count": len(item.get("edges", []))})
         return sorted(maps, key=lambda item: item.get("updated", ""), reverse=True)
 
-    def categories(self) -> list[str]:
+    def categories(self, *, strict=False) -> list[str]:
         path = self.config_dir / "concept-map-categories.json"
         try:
             configured = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except FileNotFoundError:
             configured = []
+        except (OSError, json.JSONDecodeError):
+            if strict:
+                raise ValueError('概念图分类配置不可读取，请先检查分类目录') from None
+            configured = []
+        if strict and (not isinstance(configured, list) or any(
+            not isinstance(name, str) or name != validate_category_name(name) for name in configured
+        )):
+            raise ValueError('概念图分类配置无效')
         if not isinstance(configured, list):
             configured = []
         categories = list(dict.fromkeys(str(item).strip() for item in configured if str(item).strip()))
@@ -333,7 +350,7 @@ class ConceptMapRepository:
         stamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f') + '-' + uuid.uuid4().hex[:8]
         return PreparedConceptMapWrite(path, map_id, before, json.dumps(item, ensure_ascii=False, indent=2).encode('utf-8'), stamp)
 
-    def prepare_update(self, map_id, payload, *, managed_time=None):
+    def prepare_update(self, map_id, payload, *, managed_time=None, restore_snapshot=False):
         if not isinstance(payload, dict):
             raise ValueError('概念图数据无效')
         if 'version' in payload and (type(payload['version']) is not int or payload['version'] not in (1, 2)):
@@ -349,7 +366,11 @@ class ConceptMapRepository:
         before = path.read_bytes()
         if expected != content_revision(before) or current['revision'] != content_revision(before):
             raise RevisionConflict('概念图已变化，请处理版本冲突')
-        normalized = self.normalize(payload, current)
+        normalized = self.normalize(payload, current, restore_snapshot=restore_snapshot)
+        if not restore_snapshot and managed_time is None:
+            if normalized['project_id'] != current.get('project_id'):
+                self._check_project(normalized['project_id'])
+            check_map_category(payload, lambda: self.categories(strict=True))
         item = {**current, **normalized, 'id':map_id, 'updated':managed_time or now_iso()}
         item.pop('revision', None)
         item.pop('expected_revision', None)
@@ -364,7 +385,12 @@ class ConceptMapRepository:
 
     def restore_history(self, map_id, version, payload):
         item = self.get_history(map_id, version)
-        return self.update(map_id, {**item, 'expected_revision':payload.get('expected_revision')})
+        return self.update(map_id, {**item, 'project_id':item.get('project_id'),
+                                    'expected_revision':payload.get('expected_revision')}, restore_snapshot=True)
+
+    def _check_project(self, project_id):
+        if project_id is not None and (self.project is None or not self.project(project_id)):
+            raise FileNotFoundError(project_id)
 
     def next_id(self):
         from .concept_map_ids import advance
@@ -398,12 +424,14 @@ class ConceptMapRepository:
             normalized = self.normalize(payload)
             if 'version' in payload and (type(payload['version']) is not int or payload['version'] not in (1, 2)):
                 raise ValueError('概念图候选版本尚不支持')
+            self._check_project(normalized['project_id'])
+            check_map_category(payload, lambda: self.categories(strict=True))
             prepared = self.prepare_create(normalized, self.next_id())
             self.ensure_category(json.loads(prepared.after.decode('utf-8'))['category'])
             return prepared.apply(self.history_dir)
 
-    def update(self, map_id: str, payload: dict) -> dict:
-        prepared = self.prepare_update(map_id, payload)
+    def update(self, map_id: str, payload: dict, *, restore_snapshot=False) -> dict:
+        prepared = self.prepare_update(map_id, payload, restore_snapshot=restore_snapshot)
         revision = content_revision(prepared.before)
         pending = self._pending_history.get(map_id)
         if pending and pending[0] == revision:

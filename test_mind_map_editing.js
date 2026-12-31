@@ -75,6 +75,46 @@ async function main() {
     await execute(`(async () => { await applicationFeature.start(); await setPage('concept_maps'); await mindMapFeature.open(${JSON.stringify(id)}); })()`);
     assert.equal(await count(), 10);
 
+    // MM-08c: grow one branch while its opposite branch and the tree topology stay unchanged.
+    await click(node('right'));
+    await key('F2', 113);
+    const links = "Array.from(document.querySelectorAll('.mind-map-world svg > path:not(.mind-map-underline)'))";
+    const geometry = () => execute(`${links}.map(path => path.getAttribute('d'))`);
+    const initial = await geometry();
+    assert.equal(initial.length, 9);
+    await execute(`(() => {
+      const input = document.activeElement, paths = ${links};
+      const left = document.querySelector('#mindMapOverlay [data-node=left]');
+      const label = left.querySelector('.mind-map-label'), fold = left.querySelector('.mind-map-fold');
+      input.setSelectionRange(4, 4);
+      window.inputProbe = () => [
+        input === document.activeElement, input.value, input.selectionStart, input.selectionEnd,
+        paths.every(path => path.isConnected), left.isConnected && label.isConnected && fold.isConnected,
+      ];
+    })()`);
+    await client.call('Input.insertText', {text:'新'});
+    assert.deepEqual(await execute('inputProbe()'), [true, '复现条件新', 5, 5, true, true]);
+    const single = await geometry();
+    assert.notDeepEqual(single, initial);
+    const insertion = '长中文换行'.repeat(18) + '尾字';
+    await execute(`(() => {
+      const input = document.activeElement;
+      input.setRangeText(${JSON.stringify(insertion)}, 2, 4, 'select');
+      input.dispatchEvent(new InputEvent('input', {bubbles:true, inputType:'insertReplacementText'}));
+    })()`);
+    const edited = '复现' + insertion + '新';
+    assert.deepEqual(await execute('inputProbe()'), [true, edited, 2, 2 + insertion.length, true, true]);
+    const wrapped = await geometry();
+    assert.notDeepEqual(wrapped, single);
+    await key('Enter', 13, 2);
+    assert.deepEqual(await geometry(), wrapped, 'committed paths match the live preview');
+    assert.equal((await persisted()).nodes.find(item => item.id === 'right').text, edited);
+    await key('z', 90, 2);
+    assert.equal(await execute(`mindMapFeature.open(${JSON.stringify(id)})`), true);
+    assert.equal((await read()).nodes.find(item => item.id === 'right').text, '复现条件');
+    assert.equal(await execute(`document.querySelector(${JSON.stringify(node('right'))}).textContent`), '复现条件');
+    await execute('delete window.inputProbe');
+
     const compositionCases = [
       {label:'Enter candidate held past compositionend', key:'Enter', candidate:{key:'Enter', code:'Enter', isComposing:true}},
       {label:'Process/229 and physical Enter, release reported as Process', key:'Enter', candidate:{key:'Process', code:'Enter', keyCode:229}},

@@ -555,15 +555,7 @@
       element.append(controls);
     }
 
-    function render({anchor, focus = false} = {}) {
-      const graph = preview || (editor ? model.copy(state.graph) : state.graph);
-      if (editor && !editor.summary && !preview) {
-        const {id, add, input} = editor;
-        const label = [...input.value].slice(0, id === graph.root_id ? 120 : 500).join('');
-        if (add) insertTopic(graph, id, add, label || input.placeholder);
-        else model.byId(graph).get(id).text = label;
-      }
-      const activeId = editor?.id ?? selected;
+    function applyPalette(graph) {
       canvas.dataset.layout = graph.layout;
       const preset = model.themes.find(theme => theme.id === graph.theme)?.colors || [];
       const palette = graph.palette?.colors || preset.slice(1);
@@ -596,28 +588,85 @@
         }).join('');
         canvas.style.setProperty(`--mind-branch-fill-${index}`, '#' + fill);
       }
-      const before = anchor && geometry?.boxes.get(anchor);
-      const strokeWidth = Number(getComputedStyle(canvas).getPropertyValue('--mind-link-width')) || 2;
-      geometry = model.layout(graph, (text, font) => {
-        if (measuredFont !== font) {
-          measure.font = font;
-          measuredFont = font;
+      return paper;
+    }
+
+    function measureText(value, font) {
+      if (measuredFont !== font) measuredFont = measure.font = font;
+      return measure.measureText(value).width;
+    }
+
+    function linkPath(link) {
+      return `M${link.x1} ${link.y1} C${curve(link).join(' ')} ${link.x2} ${link.y2}`;
+    }
+
+    function underlinePath(line) {
+      return `M${line.x1} ${line.y} H${line.x2}`;
+    }
+
+    // Text-only edits keep topology, link order and controls. Compare the
+    // complete layout so a changed ancestor span also repositions siblings.
+    function updateTyping(previous, groups, annotations) {
+      const paint = geometry.paint = previous.paint;
+      for (const [id, box] of geometry.boxes) {
+        const old = previous.boxes.get(id);
+        const {style} = paint.nodes.get(id);
+        if (old.x !== box.x) style.left = box.x + 'px';
+        if (old.y !== box.y) style.top = box.y + 'px';
+        if (old.width !== box.width) style.width = box.width + 'px';
+        if (old.height !== box.height) style.height = box.height + 'px';
+        const fill = paint.fills.get(id);
+        if (fill) for (const key of ['x', 'y', 'width', 'height']) {
+          if (old[key] !== box[key]) fill.setAttribute(key, box[key]);
         }
-        return measure.measureText(text).width;
-      }, strokeWidth, state.textCache);
+      }
+      geometry.links.forEach((link, i) => {
+        const old = previous.links[i];
+        if (link.x1 !== old.x1 || link.x2 !== old.x2 || link.y1 !== old.y1 || link.y2 !== old.y2) {
+          paint.links[i].setAttribute('d', linkPath(link));
+        }
+      });
+      geometry.underlines.forEach((line, i) => {
+        const old = previous.underlines[i];
+        if (line.x1 !== old.x1 || line.x2 !== old.x2 || line.y !== old.y) {
+          paint.underlines[i].setAttribute('d', underlinePath(line));
+        }
+      });
+      for (const item of paint.annotations) item.remove();
+      if (annotations.length) {
+        if (paint.links.length) paint.links.at(-1).after(...annotations);
+        else connections.prepend(...annotations);
+      }
+      if (groups.boundaries.length) connections.prepend(...groups.boundaries);
+      paint.annotations = [...groups.boundaries, ...annotations];
+      viewport();
+    }
+
+    function render({anchor, focus = false, typing = false} = {}) {
+      const graph = preview || (editor ? model.copy(state.graph) : state.graph);
+      if (editor && !editor.summary && !preview) {
+        const {id, add, input} = editor;
+        const label = [...input.value].slice(0, id === graph.root_id ? 120 : 500).join('');
+        if (add) insertTopic(graph, id, add, label || input.placeholder);
+        else model.byId(graph).get(id).text = label;
+      }
+      const activeId = editor?.id ?? selected;
+      const previous = typing && editor && geometry?.input === editor.input ? geometry : null;
+      const paper = previous ? previous.paper : applyPalette(graph);
+      const before = anchor && geometry?.boxes.get(anchor);
+      const strokeWidth = previous?.strokeWidth || Number(getComputedStyle(canvas).getPropertyValue('--mind-link-width')) || 2;
+      geometry = model.layout(graph, measureText, strokeWidth, state.textCache);
+      geometry.input = editor?.input;
+      geometry.paper = paper;
       const groupModule = global.Workbench.mindMapGroup;
-      const measureGroupText = (value, font) => {
-        if (measuredFont !== font) measuredFont = measure.font = font;
-        return measure.measureText(value).width;
-      };
       if (relationSource && (preview || !geometry.boxes.has(relationSource))) setRelationSource(null);
-      geometry.groups = groupModule.layout(graph, geometry, measureGroupText);
+      geometry.groups = groupModule.layout(graph, geometry, measureText);
       if (!preview && selectedSummary && !geometry.groups.summaries.some(item => item.id === selectedSummary)) {
         clearSummarySelection();
       }
       const groups = groupModule.elements(geometry.groups, getComputedStyle(canvas).color, paper, {
         interactive:!preview, selected:selectedSummary, editor:!preview && editor?.summary ? editor : null,
-        measure:measureGroupText,
+        measure:measureText,
       });
       const after = anchor && geometry.boxes.get(anchor);
       if (before && after) {
@@ -625,31 +674,38 @@
         view.x += (before.x + before.width / 2 - after.x - after.width / 2) * view.zoom;
         view.y += (before.y + before.height / 2 - after.y - after.height / 2) * view.zoom;
       }
-      connections.replaceChildren(...groups.boundaries, ...geometry.links.map(link => {
+      const relations = global.Workbench.mindMapRelations;
+      geometry.relations = relations.layout(graph, geometry, measureText);
+      const annotations = [...geometry.relations.map(item => relations.element(item, !preview)), ...groups.summaries];
+      if (previous && previous.links.length === geometry.links.length && previous.underlines.length === geometry.underlines.length &&
+          previous.boxes.size === geometry.boxes.size && [...geometry.boxes.keys()].every(id => previous.paint.nodes.has(id))) {
+        return updateTyping(previous, groups, annotations);
+      }
+      const paint = geometry.paint = {
+        nodes:new Map(), fills:new Map(), underlines:[], annotations:[...groups.boundaries, ...annotations],
+      };
+      paint.links = geometry.links.map(link => {
         const line = svg('path');
-        line.setAttribute('d', `M${link.x1} ${link.y1} C${curve(link).join(' ')} ${link.x2} ${link.y2}`);
+        line.setAttribute('d', linkPath(link));
         line.style.stroke = `var(--mind-branch-${link.color}, ${colors[link.color]})`;
         line.style.strokeWidth = 'var(--mind-link-width, 2)';
         return line;
-      }));
-      const relations = global.Workbench.mindMapRelations;
-      geometry.relations = relations.layout(graph, geometry, (value, font) => {
-        measuredFont = measure.font = font;
-        return measure.measureText(value).width;
       });
-      connections.append(...geometry.relations.map(curve => relations.element(curve, !preview)), ...groups.summaries);
+      connections.replaceChildren(...groups.boundaries, ...paint.links, ...annotations);
       for (const box of geometry.boxes.values()) {
         if (!box.style.underline || !box.style.fill) continue;
         const rect = svg('rect');
         for (const key of ['x', 'y', 'width', 'height']) rect.setAttribute(key, box[key]);
         rect.setAttribute('fill', box.style.fill);
+        paint.fills.set(box.node.id, rect);
         connections.append(rect);
       }
       for (const underline of geometry.underlines) {
-        const {x1, x2, y, color} = underline;
+        const {color} = underline;
         const line = svg('path');
         line.setAttribute('class', 'mind-map-underline');
-        line.setAttribute('d', `M${x1} ${y} H${x2}`);
+        line.setAttribute('d', underlinePath(underline));
+        paint.underlines.push(line);
         line.style.stroke = color === -1 ? 'var(--mind-root-fill)' : `var(--mind-branch-${color}, ${colors[color]})`;
         connections.append(line);
       }
@@ -658,6 +714,7 @@
       const elements = [];
       for (const box of geometry.boxes.values()) {
         const node = existing.get(box.node.id) || document.createElement('div');
+        paint.nodes.set(box.node.id, node);
         node.className = 'mind-map-node';
         node.dataset.node = box.node.id;
         node.classList.toggle('selected', !preview && !selectionCleared && (box.node.id === activeId || selection.has(box.node.id)));
@@ -849,7 +906,7 @@
         editor.composing = false;
         editor.confirmAfterSpace = editor.spaceCandidate;
         if (!editor.observedCandidate && !editor.confirmAfterSpace) editor.unknownCandidateUntil = performance.now() + 40;
-        if (!summary) render({anchor:id});
+        if (!summary) render({anchor:id, typing:true});
         persistDraft();
       });
       input.addEventListener('input', event => {
@@ -862,7 +919,7 @@
           const box = geometry.boxes.get(id);
           const fitsMinimum = box && box.width === box.style.minWidth && box.lines.length === 1 &&
             input.scrollHeight <= input.clientHeight && input.scrollWidth <= input.clientWidth;
-          if (add || !fitsMinimum) render({anchor:id});
+          if (add || !fitsMinimum) render({anchor:id, typing:true});
         }
         persistDraft();
       });
